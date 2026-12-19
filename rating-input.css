@@ -1,0 +1,78 @@
+/* The visual stars ignore pointer events. Each labelled button owns its entire hit area. */
+.yfr-input {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  color: #fbbf24;
+  container-type: inline-size;
+}
+.yfr-track {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  max-width: 340px;
+  grid-template-columns: .7fr repeat(4, minmax(0, 1fr));
+  background: #151411;
+  border-radius: 10px;
+}
+.yfr-star {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+.yfr-star svg {
+  pointer-events: none;
+  position: absolute;
+  top: 3px;
+  height: 29px;
+  width: min(100%, 29px);
+  fill: currentColor;
+  stroke: currentColor;
+}
+.yfr-base { fill: #302e29; stroke: #938e83; }
+.yfr-half { clip-path: inset(0 0 0 50%); }
+.yfr-empty { opacity: 0; }
+.yfr-option {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 56px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  padding: 0 0 4px;
+  color: #d6d3d1;
+  border-radius: 6px;
+  touch-action: manipulation;
+}
+.yfr-option span {
+  min-width: min(21px, 100%);
+  font-size: .75rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  border-radius: 5px;
+}
+.yfr-option[aria-checked=true] span { color: #191600; background: #fbbf24; }
+.yfr-option:focus-visible { outline: 2px solid #bef264; outline-offset: -2px; }
+.yfr-track[aria-disabled=true] { opacity: .65; }
+.yfr-option[aria-disabled=true] { cursor: progress; }
+.yfr-score {
+  flex: none;
+  min-width: 2.1rem;
+  text-align: center;
+  font-size: 1.1rem;
+  font-weight: 900;
+  line-height: 1.3;
+  color: #fde68a;
+}
+@media (hover: hover) {
+  .yfr-option[aria-disabled=false]:hover { background: #fbbf2414; }
+}
+@container (max-width: 245px) {
+  .yfr-option span { font-size: .6875rem; }
+  .yfr-score { min-width: 1.6rem; font-size: .95rem; }
+}

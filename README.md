@@ -12,6 +12,12 @@ Players provide their full name, WhatsApp number, age in years and preferred foo
 
 A new player without a rating receives the roster average for the calculation, or 3 if no one has been rated.
 
+## Ratings
+
+Players and managers choose 1 to 5 stars in half-star steps. An approved player's vote has weight 1. A vote saved from the manager's דירוג tab has weight 2. Each voter can update one score per target in that role. Votes from an unverified phone cannot acquire manager privileges. The original player votes remain ordinary votes.
+
+The database uses the full weighted mean for the draw. Only display values are rounded to two decimal places. The number of votes counts submissions independently of their weight. Supabase authorizes manager votes against the initial confirmed manager account in `league_rating_admins`. Newly created login accounts have no automatic voting privileges as a manager.
+
 ## Development
 
 Use Node 24 from the repository root.

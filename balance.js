@@ -107,5 +107,6 @@
     });
   }
 
-  return { split, swap };
+  const stars = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return { split, swap, formatRating: value => stars.format(Number(value)) };
 });

@@ -5,7 +5,7 @@ const date=new Date();const today=[date.getFullYear(),String(date.getMonth()+1).
 const event={id:'11111111-1111-4111-8111-111111111111',game_date:'2099-01-23',end_time:'22:00',opens_at:null,series_id:'s',title:'משחק דוגמה',start_time:'20:00',max_players:18,status:'open',field:'מגרש לדוגמה'};
 const players=Array.from({length:15},(_,i)=>({id:'p'+i,full_name:'שחקן '+(i+1),age_years:23+(i%3)*6,age_recorded_on:'2098-05-01',pos:['GK','DEF','MID','ATT','ATT','DEF','MID'][i%7],status:'approved',rating:2+(i%4),ratings_count:2,strong_foot:'right'}));
 const db=window.testdb={games:[event,{...event,id:"second",game_date:"2099-01-24"}],league_series:[],league_declines:[],players,game_signups:players.slice(0,12).map(t=>({game_id:event.id,player_id:t.id})),members:[],registrations:[{id:'reg',team_name:'קבוצת ניסיון',captain_name:'קפטן',preferred_day:'שלישי',scheduled_day:'שלישי',scheduled_time:'20:00',scheduled_end_time:'22:00',status:'approved',match_date:today,created_at:new Date().toISOString()}],app_settings:[{key:'open_registration',value:true}]};
-const state=window.scenario={admin:false,today,updates:[],broken:false,callbacks:{},member:players[12]};
+const state=window.scenario={admin:false,today,updates:[],votes:{},managerVotes:{},writes:[],broken:false,callbacks:{},member:players[12]};
 if(sessionStorage.getItem('incomplete')){
  state.member={...state.member,needs_age:true,needs_foot:true};
  sessionStorage.removeItem('incomplete');
@@ -21,18 +21,29 @@ async rpc(name,args){
    state.member={...players[12],needs_age:false,needs_foot:false};
    return {data:state.member};
  }
- if(name==='players_public')return state.broken?{error:{message:'simulated network failure'}}:{data:players.map(({age_years,age_recorded_on,strong_foot,...rest})=>rest)};if(name==='player_lookup')return {data:state.member};if(name==='game_join'){db.game_signups.push({game_id:event.id,player_id:state.member.id});return {data:{ok:true,bench:0}}}if(name==='game_leave'){db.game_signups=db.game_signups.filter(x=>x.player_id!==state.member.id);return {data:{ok:true}}}return {data:[]}}
+ if(name==='player_my_ratings'||name==='admin_my_ratings'){
+   const ratings=name==='admin_my_ratings'?state.managerVotes:state.votes;
+   return {data:Object.entries(ratings).map(([target_id,score])=>({target_id,score}))};
+ }
+ if(name==='admin_rate_player'||name==='player_rate'){
+   const admin=name==='admin_rate_player';
+   state.writes.push([name,args]);
+   if(state.noSave||admin&&!state.admin)return {error:{message:'לא נשמר'}};
+   (admin?state.managerVotes:state.votes)[args.p_target]=args.p_score;
+   return {data:{ok:true}};
+ }
+ if(name==='players_public')return state.broken?{error:{message:'simulated network failure'}}:
+   {data:players.map(({age_years,age_recorded_on,strong_foot,...rest})=>{
+     const x=state.votes[rest.id],y=state.managerVotes[rest.id];
+     if(!state.admin)return {...rest,rating:null,ratings_count:0};
+     return !x&&!y?rest:{...rest,rating:((x||0)+2*(y||0))/((x?1:0)+(y?2:0)),ratings_count:(x?1:0)+(y?1:0)};
+   })};
+ if(name==='player_lookup')return {data:state.member};if(name==='game_join'){db.game_signups.push({game_id:event.id,player_id:state.member.id});return {data:{ok:true,bench:0}}}if(name==='game_leave'){db.game_signups=db.game_signups.filter(x=>x.player_id!==state.member.id);return {data:{ok:true}}}return {data:[]}}
 }}}
 }
 
 const base='https://league.example/';
-const mainId='11111111-1111-4111-8111-111111111111';
-test('a game link, returning player, rating, cancellation and dashboard work together',async t=>{
- const b=await chromium.launch({executablePath:process.env.CHROME_PATH});
- t.after(()=>b.close());
- const p=await b.newPage({viewport:{width:375,height:812},timezoneId:'America/New_York'});
- const errors=[];p.on('pageerror',e=>errors.push(e.message));
- p.setDefaultTimeout(2300);p.on('dialog',dialog=>dialog.accept());
+async function routeFixture(p){
  await p.route('**/*',route=>{
  const u=new URL(route.request().url());
  if (u.hostname==='cdn.jsdelivr.net'){
@@ -43,6 +54,15 @@ test('a game link, returning player, rating, cancellation and dashboard work tog
  if (u.origin+'/'===base && /^\/[\w.-]*$/.test(u.pathname))return route.fulfill({path:path.resolve(u.pathname==='/'?'index.html':u.pathname.slice(1))});
  return route.abort();
  });
+}
+const mainId='11111111-1111-4111-8111-111111111111';
+test('a game link, returning player, rating, cancellation and dashboard work together',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});
+ t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:375,height:812},timezoneId:'America/New_York'});
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));
+ p.setDefaultTimeout(2300);p.on('dialog',dialog=>dialog.accept());
+ await routeFixture(p);
  const click=async pat=>p.getByRole('button',{name:pat}).first().click();
  await p.goto(base);await click(/רישום למשחק|הרשמת שחקן/);
  await p.locator('#player-phone-input').waitFor();
@@ -108,4 +128,42 @@ test('a game link, returning player, rating, cancellation and dashboard work tog
  assert.deepEqual(await p.evaluate(()=>scenario.updates.at(-1).num),[4,4,4]);
  assert.deepEqual(errors,[]);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+});
+
+test('peer half-stars stay private and an admin can rate independently of a remembered phone', async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:320,height:760},timezoneId:'Asia/Jerusalem'});
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(3500);
+ await routeFixture(p);
+ const click=async pattern=>p.getByRole('button',{name:pattern}).first().click();
+ await p.goto(base);await click(/רישום למשחק|הרשמת שחקן/);
+ await p.locator('#player-phone-input').fill('0000000000');await click(/המשך/);
+ await click(/דירוג שחקנים/);
+ const row=p.locator('[data-rating-id="p0"]');
+ const score=n=>row.locator('button[aria-label="דירוג '+n+' מתוך 5"]');
+ await score(3.5).click();
+ await p.waitForFunction(()=>scenario.votes.p0===3.5);
+ assert.deepEqual(await p.evaluate(()=>scenario.writes.at(-1)),['player_rate',{p_phone:'0000000000',p_target:'p0',p_score:3.5}]);
+ assert.equal(await row.locator('[data-average]').count(),0);
+ assert.equal(await p.locator('[data-rating-id="p12"]').count(),0);
+ await click(/חזרה לרישום/);await click(/לא אתה/);
+ await p.evaluate(()=>{scenario.member=null;scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
+ await click(/ניהול$/);await click(/שחקנים, דירוג ומשחקים/);await click(/^דירוג$/);
+ await p.getByText(/משקל כפול/).first().waitFor();
+ await p.getByText('מה אומר כל ציון?').click();
+ await p.getByText('מעל הממוצע',{exact:true}).waitFor();
+ await p.getByText('מה אומר כל ציון?').click();
+ assert.equal(await score(3.5).getAttribute('aria-checked'),'false');
+ await score(4.5).click();
+ await row.locator('[data-average]').filter({hasText:'4.17'}).waitFor();
+ assert.deepEqual(await p.evaluate(()=>scenario.writes.at(-1)),['admin_rate_player',{p_target:'p0',p_score:4.5}]);
+ await p.evaluate(()=>{scenario.noSave=true});
+ await score(3).click();
+ await p.waitForFunction(()=>scenario.writes.length===3);
+ await row.locator('button[aria-label="דירוג 4.5 מתוך 5"][aria-checked=true]').waitFor();
+ assert.equal(await p.evaluate(()=>scenario.managerVotes.p0),4.5);
+ await click(/^משחקים$/);await click(/^דירוג$/);
+ await row.locator('button[aria-label="דירוג 4.5 מתוך 5"][aria-checked=true]').waitFor();
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ assert.deepEqual(errors,[]);
 });

@@ -45,3 +45,22 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,su
 .league-profile .league-profile-input::placeholder{color:#a8a29e}
 .league-profile input[type=number]{appearance:textfield;-moz-appearance:textfield}
 .league-profile input[type=number]::-webkit-inner-spin-button{appearance:none}
+.league-ratings{display:grid;gap:12px}
+.league-rating-info,.league-rating-card{background:#181715;border:1px solid #34332e;border-radius:14px;padding:14px;min-width:0}
+.league-rating-info{color:#d6d3d1;font-size:14px;line-height:1.6}
+.league-rating-info strong{color:#bef264;font-size:17px}
+.league-rating-info p{margin-top:4px}
+.league-rating-summary,.league-rating-head,.league-rate-control{display:flex;align-items:center;gap:10px}
+.league-rating-summary{margin-top:12px;align-items:start;justify-content:space-between;font-weight:700;color:#bef264;flex-wrap:wrap}
+.league-rating-summary summary{cursor:pointer;list-style:revert;color:#f5f5f4}
+.league-rating-summary dl{font-size:14px;font-weight:400;margin-top:8px;color:#d6d3d1}
+.league-rating-summary dl div{display:flex;gap:10px;padding-block:2px}
+.league-rating-summary dt{width:3em;color:#fbbf24;text-align:right}
+.league-rating-rank{font-size:18px;color:#a8a29e;min-width:22px;text-align:center}
+.league-rating-head strong{flex:1;overflow-wrap:anywhere;font-size:17px}
+.league-rating-mean,.league-rate-label{color:#b6b2ab;font-size:13px;white-space:nowrap}
+.league-rating-mean{text-align:center;line-height:1.2}
+.league-rating-mean bdi{display:block;color:#fbbf24;font-weight:800;font-size:19px;font-variant-numeric:tabular-nums}
+.league-rate-control{border-top:1px solid #302e29;margin-top:10px;padding-top:10px;justify-content:space-between}
+.league-rate-control .yfr-input{max-width:390px}
+@media(max-width:540px){.league-rate-control{flex-direction:column;align-items:stretch;gap:4px}.league-rating-card{padding:12px}}

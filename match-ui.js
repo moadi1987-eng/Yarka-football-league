@@ -277,15 +277,15 @@ window.LeagueMatchUI = function (helpers) {
           h('section', { className: 'yfm-team', key: i, role: 'group', 'aria-label': TEAM_STYLES[i].name },
             h('h4', null, TEAM_STYLES[i].name, ' (' + t.players.length + ')',
               h('span', { className: 'yfm-averages' },
-                h('span', null, 'דירוג ממוצע ', h('bdi', { dir: 'ltr' }, t.avg.toFixed(2) + ' ★')),
+                h('span', null, 'דירוג ממוצע ', h('bdi', { dir: 'ltr' }, balance.formatRating(t.avg) + ' ★')),
                 h('span', null, 'גיל ממוצע ', h('bdi', { dir: 'ltr' }, Number.isFinite(t.avgAge) ? t.avgAge.toFixed(1) : '—')))),
             t.players.map(p => h('button', {
               type: 'button', key: p.id, className: 'yfm-player', disabled,
               onClick: () => select(p, i), 'aria-pressed': p.id === selected?.player.id
             },
             h('bdi', null, p.name),
-            h('span', { className: p.rated ? 'yfm-rating' : 'yfm-note', dir: 'ltr' }, p.r.toFixed(1) + (p.rated ? '' : '*'))))))),
-        teams.length > 0 && h('p', { className: 'yfm-note' }, 'הפרש בין ממוצעי הקבוצות · ' + gap.toFixed(2) + ' ★'),
+            h('span', { className: p.rated ? 'yfm-rating' : 'yfm-note', dir: 'ltr' }, balance.formatRating(p.r) + (p.rated ? '' : '*'))))))),
+        teams.length > 0 && h('p', { className: 'yfm-note' }, 'הפרש בין ממוצעי הקבוצות · ' + balance.formatRating(gap) + ' ★'),
         unrated > 0 && h('p', { className: 'yfm-note' }, '* לשחקנים ללא דירוג ניתן ממוצע המדורגים, או 3 אם אין דירוגים.')),
       h('footer', null,
         (locked || stale || active.length < 3 || error) && h('p', { role: 'alert', className: 'yfm-warning' },

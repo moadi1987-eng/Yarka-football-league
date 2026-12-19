@@ -1,0 +1,82 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { PGlite } = require('@electric-sql/pglite');
+const fs = require('node:fs');
+const { split } = require('../balance.js');
+
+test('half-star votes, restricted manager writes and weighted ratings carried into the draw', async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  const query = async (sql, args) => (await db.query(sql, args)).rows;
+  const one = async (sql, args) => (await query(sql, args))[0];
+  const uid = i => '00000000-0000-4000-8000-' + String(i).padStart(12,'0');
+  await db.exec(`
+    create role anon; create role authenticated;
+    create schema auth;
+    create table auth.users(id uuid primary key, email_confirmed_at timestamptz, deleted_at timestamptz, is_anonymous boolean);
+    insert into auth.users values ('${uid(10)}',now(),null,false);
+    create function auth.uid() returns uuid language sql as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+    create function yfl_norm_phone(text) returns text language sql as $$select $1$$;
+    create table players(id uuid primary key, full_name text, phone text unique, status text);
+    insert into players values ${[1,2,3,4,5,6].map(i=>"('"+uid(i)+"','Player "+i+"','phone"+i+"','"+(i===5?'blocked':'approved')+"')").join(',')};
+    create table player_ratings(rater_id uuid references players on delete cascade, target_id uuid references players on delete cascade,
+      score smallint not null check(score between 1 and 5),updated_at timestamptz default now(),primary key(rater_id,target_id),check(rater_id<>target_id));
+    alter table player_ratings enable row level security;
+    insert into player_ratings(rater_id,target_id,score) values ('${uid(1)}','${uid(2)}',4);
+    create function player_rate(p_phone text,p_target uuid,p_score integer) returns json language sql as $$select null::json$$;
+    create function player_my_ratings(p_phone text) returns table(target_id uuid,score integer) language sql as $$select null::uuid,0$$;
+    create function players_public() returns table(id uuid,full_name text,pos text,strong_foot text,rating numeric,ratings_count integer)
+      language sql as $$select null::uuid,''::text,null::text,null::text,null::numeric,0$$;`);
+  await db.exec(fs.readFileSync('supabase/migrations/20261219220000_half_star_ratings.sql','utf8'));
+  const peer = (rater,target,score) => query('select player_rate($1,$2,$3)', ['phone'+rater,uid(target),score]);
+  const admin = (target,score) => query('select admin_rate_player($1,$2)', [uid(target),score]);
+  const adminUser = id => db.exec("reset role;set request.jwt.claim.sub = '"+uid(id)+"';set role authenticated");
+  const get = id => one('select * from players_public() where id=$1',[uid(id)]);
+  const own = () => one("select score from player_my_ratings('phone1') where target_id=$1",[uid(2)]);
+  await db.exec(`insert into auth.users values ('${uid(11)}',now(),null,false);set role anon`);
+  assert.equal(Number((await own()).score),4);
+  await assert.rejects(admin(2,4), /permission denied/);
+  await assert.rejects(query('select * from admin_my_ratings()'),/permission denied/);
+  await assert.rejects(query('select * from admin_player_ratings'),/permission denied/);
+  await assert.rejects(peer(1,1,3.5),/עצמך/);
+  await assert.rejects(peer(5,2,3.5),/מאושר/);
+  await assert.rejects(peer(1,5,3.5),/לא נמצא/);
+  for (const invalid of [0,0.5,2.25,3.49,5.5,null]) await assert.rejects(peer(1,2,invalid),/דירוג/);
+  for(const value of [1,1.5,2,2.5,3,3.5,4,4.5,5]) {
+    await peer(1,2,value);
+    assert.equal(Number((await own()).score),value);
+  }
+  await peer(1,2,3.5);
+  assert.equal((await get(2)).rating,null);
+  assert.equal((await get(2)).ratings_count,0);
+  await adminUser(11);
+  assert.equal((await get(2)).rating,null);
+  await assert.rejects(admin(2,4),/מנהל/);
+  await assert.rejects(query('select * from league_rating_admins'),/permission denied/);
+  await assert.rejects(query('select * from admin_player_ratings'),/permission denied/);
+  await adminUser(10);
+  assert.equal(Number((await get(2)).rating),3.5);
+  assert.equal((await get(2)).ratings_count,1);
+  for (const invalid of [0.5,3.75,5.5,null]) await assert.rejects(admin(2,invalid),/דירוג/);
+  await assert.rejects(admin(5,3.5),/לא נמצא/);
+  await admin(2,5);
+  await admin(2,4.5);
+  assert.equal(Number((await one("select score from admin_my_ratings() where target_id=$1",[uid(2)])).score),4.5);
+  assert.equal(Number((await own()).score),3.5);
+  const result=await get(2);
+  assert.equal(result.ratings_count,2);
+  assert.ok(Math.abs(Number(result.rating)-(3.5+4.5*2)/3)<1e-12);
+  await admin(3,2.5);
+  assert.equal((await get(3)).ratings_count,1);
+  assert.equal(Number((await get(3)).rating),2.5);
+  assert.equal((await get(4)).rating,null);
+  const draw=split(await query('select * from players_public()'));
+  const p=draw.flatMap(team=>team.players).find(p=>p.id===uid(2));
+  assert.equal(p.r,Number(result.rating));
+  assert.equal(p.rated,true);
+  await db.exec("reset role;update players set status='blocked' where phone='phone1'");
+  assert.equal((await get(2)).ratings_count,1);
+  assert.equal(Number((await get(2)).rating),4.5);
+  await db.exec("delete from players where phone='phone2'");
+  assert.equal((await query('select * from admin_player_ratings')).length,1);
+});

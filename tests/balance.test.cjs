@@ -33,6 +33,13 @@ function range(values) {
   return Math.max(...values) - Math.min(...values);
 }
 
+test('ratings round to two decimal places only when displayed', () => {
+  const { formatRating } = require(script);
+  assert.equal(formatRating(12.5 / 3), '4.17');
+  assert.equal(formatRating('4.335'), '4.34');
+  assert.equal(formatRating(3.5), '3.50');
+});
+
 test('uses each of the first 18 signups exactly once and never edits the roster', () => {
   const { split } = require(script);
   for (const n of [0, 1, 2]) assert.deepEqual(split(roster(n)), []);
