@@ -1957,46 +1957,65 @@ isAdmin ? (__h("p", { className: "text-amber-200 leading-relaxed" },
 __h("span", { dir: "ltr", className: "font-bold" }, "supabase_players.sql"),
 " \u05D1-Supabase (SQL Editor \u2190 New query \u2190 \u05D4\u05D3\u05D1\u05E7 \u2190 Run), \u05D5\u05D0\u05D6 \u05DC\u05E8\u05E2\u05E0\u05DF \u05D0\u05EA \u05D4\u05D3\u05E3.")) : (__h("p", { className: "text-amber-200" }, "\u05DE\u05E0\u05D4\u05DC \u05D4\u05DE\u05D2\u05E8\u05E9 \u05E2\u05D5\u05D3 \u05DC\u05D0 \u05E1\u05D9\u05D9\u05DD \u05D0\u05EA \u05D4\u05D4\u05D2\u05D3\u05E8\u05D4. \u05E0\u05E1\u05D4 \u05E9\u05D5\u05D1 \u05DE\u05D0\u05D5\u05D7\u05E8 \u05D9\u05D5\u05EA\u05E8."))));
 }
-function PlayerRegisterForm({ prefilledPhone, onCancel, onSubmit }) {
-const [form, setForm] = useState({full_name:'', phone:prefilledPhone || ''});
-const [errors, setErrors] = useState({});
-const [submitting, setSubmitting] = useState(false);
-const submit = async () => {
-const errs = {};
-if (form.full_name.trim().length < 2 || form.full_name.trim().length>60)
-errs.full_name = 'הזינו שם באורך 2–60 תווים';
-if (form.phone.replace(/\D/g, '').length < 9)
-errs.phone = 'טלפון לא תקין';
-setErrors(errs);
-if (Object.keys(errs).length)
-return;
-setSubmitting(true);
-const ok = await onSubmit({full_name:form.full_name.trim(),phone:form.phone});
-if (!ok)
-setSubmitting(false);
-};
-const inputCls = "w-full bg-stone-900/60 border-2 border-lime-500/20 focus:border-lime-400 text-stone-100 px-4 py-3 rounded-md outline-none text-base placeholder-stone-500";
-const labelCls = "block text-lime-400 mb-2 font-bold text-sm tracking-wide uppercase";
-return (__h("div", { className: "bg-stone-900/40 border border-lime-500/20 rounded-lg p-4" },
-__h("div", { className: "flex items-start justify-between mb-4" },
-__h("div", null,
-__h("h2", { className: "text-3xl font-black text-lime-400 font-display leading-none" }, "\u05D4\u05E8\u05E9\u05DE\u05EA \u05E9\u05D7\u05E7\u05DF"),
-__h("p", { className: "text-stone-400 text-sm mt-1" }, "\u05E4\u05E2\u05DD \u05E8\u05D0\u05E9\u05D5\u05E0\u05D4? \u05DB\u05DE\u05D4 \u05E4\u05E8\u05D8\u05D9\u05DD \u05D5\u05DE\u05E0\u05D4\u05DC \u05D4\u05DE\u05D2\u05E8\u05E9 \u05D9\u05D0\u05E9\u05E8 \u05D0\u05D5\u05EA\u05DA")),
-__h("button", { onClick: onCancel, className: "text-stone-500 hover:text-stone-300 text-sm" }, "\u05D1\u05D9\u05D8\u05D5\u05DC")),
-__h("div", { className: "space-y-5" },
-__h("div", null,
-__h("label", { className: labelCls, htmlFor:"new-player-name" }, "\u05E9\u05DD \u05DE\u05DC\u05D0 *"),
-__h("input", { className: inputCls,id:"new-player-name",autoComplete:"name",maxLength:60, value: form.full_name, onChange: e => setForm(Object.assign(Object.assign({}, form), { full_name: e.target.value })), placeholder: "\u05D9\u05E9\u05E8\u05D0\u05DC \u05D9\u05E9\u05E8\u05D0\u05DC\u05D9" }),
-errors.full_name && __h("p", { className: "text-red-400 text-sm mt-1" }, errors.full_name)),
-__h("div", null,
-__h("label", { className: labelCls, htmlFor:"new-player-phone" }, "\u05D5\u05D5\u05D0\u05D8\u05E1\u05D0\u05E4 *"),
-__h("input", { type: "tel", inputMode: "tel", className: inputCls,id:"new-player-phone",autoComplete:"tel", value: form.phone, onChange: e => setForm(Object.assign(Object.assign({}, form), { phone: e.target.value })), placeholder: "050-1234567", dir: "ltr" }),
-errors.phone && __h("p", { className: "text-red-400 text-sm mt-1" }, errors.phone)),
-__h(RememberChoice, { identity: remember.player, disabled: submitting }),
-__h("button", { onClick: submit, disabled: submitting, className: "w-full bg-lime-400 hover:bg-lime-300 text-stone-950 font-black py-4 rounded-md text-lg uppercase tracking-wider font-display disabled:opacity-50" }, submitting ? 'שולח...' : 'שלח הרשמה'),
-__h("p", { className: "text-stone-400 text-xs text-center" }, "אחרי אישור ההרשמה אפשר לדרג את שאר השחקנים."))));
+const FOOT_LABELS={right:'ימין',left:'שמאל',both:'שתיהן'};
+const missingProfile=p=>!!p && p.status!=='blocked' && (p.needs_age || p.needs_foot);
+function playerAge(p,asOf) {
+ if(!p) return null;
+ // Advance an age on the anniversary of reporting it. Never assume a January birthday.
+ if(Number.isInteger(p.age_years) && p.age_recorded_on) {
+   const recorded=p.age_recorded_on;
+   const years=Number(asOf.slice(0,4))-Number(recorded.slice(0,4))-(asOf.slice(5)<recorded.slice(5)?1:0);
+   return p.age_years+Math.max(0,years);
+ }
+ const estimated=Number(asOf.slice(0,4))-p.birth_year;
+ return p.birth_year && estimated>0 && estimated<=120?estimated:null;
 }
-function PlayerIdentity({ me, meLoading, onIdentify, onRegister, onSignOut, onRefresh }) {
+function PlayerRegisterForm({ prefilledPhone, existing, onCancel, onSubmit }) {
+ const [form,setForm]=useState({full_name:existing?.full_name||'',phone:prefilledPhone||'',age:'',strong_foot:''});
+ const [errors,setErrors]=useState({});
+ const [submitting,setSubmitting]=useState(false);
+ const needsAge=!existing||existing.needs_age;
+ const needsFoot=!existing||existing.needs_foot;
+ const field=(key,value)=>{setForm(f=>({...f,[key]:value}));setErrors(e=>({...e,[key]:null}));};
+ const submit=async e=>{
+   e.preventDefault();
+   if(submitting)return;
+   const errs={};
+   const age=Number(form.age);
+   if(!existing && (form.full_name.trim().length<2||form.full_name.trim().length>60)) errs.full_name='הזינו שם מלא באורך 2–60 תווים';
+   if(!existing && !/^[0-9]{9,15}$/.test(form.phone.replace(/\D/g,'').replace(/^972/,'0'))) errs.phone='מספר טלפון לא תקין';
+   if(needsAge && (!Number.isInteger(age)||age<1||age>120)) errs.age='הזינו גיל בשנים שלמות';
+   if(needsFoot && !form.strong_foot) errs.strong_foot='בחרו רגל חזקה';
+   setErrors(errs);
+   if(Object.keys(errs).length)return;
+   setSubmitting(true);
+   try{
+     await onSubmit({full_name:form.full_name.trim(),phone:form.phone,age:needsAge?age:null,strong_foot:needsFoot?form.strong_foot:null});
+   }finally{setSubmitting(false);}
+ };
+ const error=key=>errors[key]&&__h('p',{role:'alert',className:'text-red-400 text-sm mt-1'},errors[key]);
+ const input=(key,id,label,attrs)=>__h('div',null,
+   __h('label',{className:'league-profile-label',htmlFor:id},label),
+   __h('input',{className:'league-profile-input',id,required:true,value:form[key],...attrs,
+     'aria-invalid':!!errors[key],onChange:e=>field(key,e.target.value)}),error(key));
+ return __h('form',{className:'league-profile',onSubmit:submit,noValidate:true},
+   __h('div',{className:'flex items-center justify-between gap-2'},
+     __h('h2',{className:'text-xl font-bold'},existing?'השלמת פרטים · '+existing.full_name:'פרטי השחקן'),
+     __h('button',{type:'button',onClick:onCancel,disabled:submitting,className:'league-profile-cancel'},existing?'החלפת שחקן':'ביטול')),
+   __h('p',{className:'text-sm text-stone-300'},existing?'נשלים רק את מה שחסר בפרופיל שלך.':'כל השדות נדרשים. הפרטים נשמרים לפעם הבאה.'),
+   !existing&&input('full_name','new-player-name','שם מלא',{autoComplete:'name',maxLength:60,placeholder:'ישראל ישראלי'}),
+   !existing&&input('phone','new-player-phone','טלפון וואטסאפ',{autoComplete:'tel',type:'tel',inputMode:'tel',dir:'ltr',placeholder:'050-1234567'}),
+   needsAge&&input('age','new-player-age','גיל',{type:'number',inputMode:'numeric',min:1,max:120,step:1,placeholder:'גיל בשנים'}),
+   needsFoot&&__h('fieldset',null,
+      __h('legend',{className:'league-profile-label'},'רגל חזקה'),
+      __h('div',{className:'league-feet'},Object.entries(FOOT_LABELS).map(([key,label])=>
+         __h('button',{key,type:'button','aria-pressed':form.strong_foot===key,onClick:()=>field('strong_foot',key)},label))),
+      error('strong_foot')),
+   !existing&&__h(RememberChoice,{identity:remember.player,disabled:submitting}),
+   __h('button',{className:'league-button',type:'submit',disabled:submitting},submitting?'שומר…':existing?'שמירת פרטים':'שלח הרשמה'),
+   __h('p',{className:'text-stone-400 text-xs text-center'},'הגיל והדירוג עוזרים לאזן את הקבוצות. אחרי האישור אפשר לדרג שחקנים אחרים.'));
+}
+function PlayerIdentity({ me, phone, meLoading, onIdentify, onRegister, onSignOut, onRefresh }) {
 const [input, setInput] = useState('');
 const [busy, setBusy] = useState(false);
 const [error, setError] = useState('');
@@ -2004,6 +2023,8 @@ const [regPhone, setRegPhone] = useState(null);
 if (meLoading) {
 return __h("div", { className: "bg-stone-900/40 border border-stone-800 rounded-lg p-4 text-stone-500 text-sm animate-pulse" }, "\u05DE\u05D6\u05D4\u05D4 \u05D0\u05D5\u05EA\u05DA...");
 }
+if(missingProfile(me))return __h(PlayerRegisterForm,{key:me.id,prefilledPhone:phone,existing:me,
+  onCancel:()=>{setInput('');setRegPhone(null);setError('');onSignOut()},onSubmit:onRegister});
 if (me) {
 const st = MEMBER_STATUS_STYLES[me.status] || MEMBER_STATUS_STYLES.pending;
 return (__h("div", { className: `${st.bg} border ${st.border} rounded-lg p-4` },
@@ -2037,7 +2058,7 @@ setRegPhone(input);
 };
 return (__h("div", { className: "bg-stone-900/40 border border-lime-500/20 rounded-lg p-4" },
 __h("div", { className: "text-lime-400 font-bold text-sm mb-1" }, "\uD83D\uDCF1 \u05DE\u05D9 \u05D0\u05EA\u05D4?"),
-__h("p",{className:"text-stone-300 text-sm mb-3"},"הזינו מספר וואטסאפ. בפעם הראשונה נבקש גם שם."),
+__h("p",{className:"text-stone-300 text-sm mb-3"},"הזינו מספר וואטסאפ. בפעם הראשונה נבקש גם שם מלא, גיל ורגל חזקה."),
 __h("div", { className: "flex gap-2" },
 __h("input", { id: "player-phone-input", "aria-label":"טלפון וואטסאפ", autoComplete:"tel", type: "tel", inputMode: "tel", className: "flex-1 min-w-0 bg-stone-900/60 border-2 border-lime-500/20 focus:border-lime-400 text-stone-100 px-4 py-3 rounded-md outline-none text-lg placeholder-stone-500", placeholder: "050-1234567", value: input, onChange: e => { setInput(e.target.value); setError(''); }, onKeyDown: e => e.key === 'Enter' && submit(), dir: "ltr" }),
 __h("button", { onClick: submit, disabled: busy, className: "bg-lime-400 hover:bg-lime-300 text-stone-950 font-black px-4 rounded-md font-display text-xl disabled:opacity-50" }, busy ? '...' : 'המשך')),
@@ -2175,7 +2196,8 @@ __h("div", { className: "flex items-start justify-between gap-2" },
 __h("div", { className: "flex-1 min-w-0" },
 __h("div", { className: `text-base font-bold ${style.text}` }, player.full_name),
 __h("div", { className: "text-stone-400 text-xs mt-0.5", dir: "ltr" }, player.phone),
-null),
+__h("div",{className:"text-stone-300 text-sm mt-1"},[playerAge(player,T.today())?'גיל '+playerAge(player,T.today()):'חסר גיל',
+  FOOT_LABELS[player.strong_foot]?'רגל חזקה · '+FOOT_LABELS[player.strong_foot]:'חסרה רגל חזקה'].join(' · '))),
 __h("span", { className: `text-xs px-2 py-0.5 rounded ${style.bg} ${style.text} border ${style.border}` }, style.label)),
 __h("div", { className: "flex gap-2 mt-3 flex-wrap" },
 onApprove && __h("button", { onClick: () => onApprove(player), className: "flex-1 bg-lime-500 hover:bg-lime-400 text-stone-950 font-bold py-1.5 px-3 rounded text-sm" }, "\u2713 \u05D0\u05E9\u05E8"),
@@ -2282,8 +2304,8 @@ setLoading(false);
 }
 async function loadPlayersOnly() {
 const { data, error } = await supabase.rpc('players_public');
-if (!error)
-setPlayers(data || []);
+if (!error) setPlayers(data || []);
+return !error;
 }
 async function loadMyRatings(rawPhone) {
 const { data, error } = await supabase.rpc('player_my_ratings', { p_phone: rawPhone });
@@ -2295,8 +2317,8 @@ setMyRatings(map);
 }
 async function loadAdminPlayers() {
 const { data, error } = await supabase.from('players').select('*').order('created_at', { ascending: false });
-if (!error)
-setAdminPlayers(data || []);
+if (!error) setAdminPlayers(data || []);
+return !error;
 }
 async function identify(rawPhone, silent) {
 const attempt = ++identification.current;
@@ -2329,7 +2351,7 @@ identification.current++;
 remember.player.forget();
 }
 async function registerPlayer(form) {
-const { data,error } = await supabase.rpc('league_register',{p_full_name:form.full_name,p_phone:form.phone});
+const { data,error } = await supabase.rpc('league_register',{p_full_name:form.full_name,p_phone:form.phone,p_age:form.age,p_strong_foot:form.strong_foot});
 if (error) {
 fail(error, 'שגיאה בהרשמה');
 return false;
@@ -2338,11 +2360,12 @@ setMe(data);
 setPhone(form.phone);
 remember.player.save(form.phone);
 if (data && data.status === 'approved') {
-showToast('נרשמת בהצלחה! אפשר לסמן הגעה ולדרג שחקנים');
+showToast(me?'הפרטים נשמרו':'נרשמת בהצלחה! אפשר לדרג שחקנים');
+loadMyRatings(form.phone);
 loadPlayersOnly();
 }
 else {
-showToast('ההרשמה נשלחה לאישור המנהל');
+showToast(data?.status==='blocked'?'החשבון חסום':'ההרשמה נשלחה לאישור המנהל');
 }
 return true;
 }
@@ -2499,6 +2522,7 @@ const map = {};
 players.forEach(p => { map[p.id] = p; });
 return map;
 }, [players]);
+const privateProfiles = useMemo(()=>new Map(adminPlayers.map(p=>[p.id,p])),[adminPlayers]);
 const today = T.today(now);
 const gameLists = games
 .filter(g=>!g.cancelled && !g.series_paused && (selectedGame ? g.id===selectedGame : managing))
@@ -2510,7 +2534,7 @@ all.forEach(p => { signedIds[p.id] = true; });
 return {
 game: g,
 isPast:g.game_date<today || (g.end_time && T.starts({...g,start_time:g.end_time})<=now),
-roster: all.slice(0, max),
+roster: all.slice(0, max).map(p=>managing?{...p,age:playerAge(privateProfiles.get(p.id),g.game_date)}:p),
 waitlist: all.slice(max),
 freePlayers: players.filter(p => !signedIds[p.id])
 };
@@ -2526,7 +2550,11 @@ const gameCard=x=>__h(GameCard,{
  key:x.game.id,...x,me,isAdmin:managing,busy:busyGame===x.game.id,now,
  onJoin:joinGame,onLeave:leaveGame,onDecline:declineGame,meDeclined:declines.includes(x.game.id),
  declinedCount:adminDeclines.filter(d=>d.game_id===x.game.id).length,
- onRate:showRating,onSplit:async g=>{await loadPlayersOnly();setSplitGame(g.id)},
+ onRate:showRating,onSplit:async g=>{
+   const fresh=await Promise.all([loadPlayersOnly(),loadAdminPlayers()]);
+   if(!fresh.every(Boolean)){showToast('טעינת הגילים והדירוגים נכשלה. נסו שוב','error');return;}
+   setSplitGame(g.id);
+ },
  onClearTeams:g=>confirm('לבטל את ההרכב שפורסם ולחלק מחדש?') && updateGame(g,{teams:null},'החלוקה הוסרה'),
  onToggleStatus:g=>updateGame(g,{status:g.status==='open'?'closed':'open'},g.status==='open'?'הרישום נסגר':'שער ההרשמה חזר לתזמון הרגיל'),
  onEdit:setEditGame,onSchedule:(g,patch)=>updateGame(g,{...patch,opening_custom:true},'מועד פתיחת ההרשמה נשמר'),
@@ -2535,7 +2563,7 @@ const gameCard=x=>__h(GameCard,{
 const ranking=()=>__h(RankingList,{players,isAdmin:managing,me,myRatings,ratingBusy,onRate:ratePlayer});
 const ratingOffer=()=>me?.status==='approved' && __h('section',{className:'league-offer'},
  __h('strong',null,'רוצה לדרג את שאר השחקנים?'),
- __h('p',null,'הדירוג עוזר לאזן את שלוש הקבוצות. אפשר לדלג ולחזור בהמשך.'),
+ __h('p',null,'הדירוג והגיל עוזרים לאזן את שלוש הקבוצות. אפשר לדלג ולחזור בהמשך.'),
  __h('button',{className:'league-button',onClick:showRating},'★ דירוג שחקנים'),
  __h('button',{className:'league-muted',onClick:onBack},'אולי אחר כך'));
 const selected=gameLists.find(x=>x.game.id===selectedGame);
@@ -2549,6 +2577,7 @@ const admins=()=>__h(PlayersAdmin,{players:adminPlayers,
 const management=()=>__h(React.Fragment,null,
  __h('div',{className:'league-tabs'},tabBtn('games','משחקים'),tabBtn('ranking','דירוג'),tabBtn('admin','שחקנים'+(pendingPlayers?' ('+pendingPlayers+')':''))),
  tab==='admin'?admins():ratingTab?ranking():__h(React.Fragment,null,
+ __h('p',{className:'text-sm text-stone-300 mb-4'},'לשליחת סקר בוואטסאפ, לשינוי שעת ההרשמה ולחלוקה לקבוצות, פתחו את ״ניהול המשחק״ בתאריך הרצוי.'),
  newGame(),upcoming.length===0 && blank('אין משחקים קרובים'),
  __h('div',{className:'space-y-4'},(more?upcoming:upcoming.slice(0,2)).map(gameCard)),
  upcoming.length>2 && __h('button',{className:'league-muted',onClick:()=>setMore(!more)},more?'הצג פחות':'הצג עוד '+(upcoming.length-2)+' משחקים'),
@@ -2559,16 +2588,17 @@ return __h('div',{className:'max-w-2xl mx-auto px-4 py-8'},
  __h('h1',{className:'text-5xl font-black font-display text-lime-400 leading-none mb-4'},
  managing?'ניהול משחקים':ratingTab?'דירוג שחקנים':selectedGame?'רישום למשחק':'הרשמת שחקן'),
  setupMissing?__h(PlayerSetupNotice,{isAdmin}):__h(React.Fragment,null,
- !managing && selectedGame && selected && me?.status!=='approved' && !ratingTab &&
+ !managing && selectedGame && selected && (me?.status!=='approved'||missingProfile(me)) && !ratingTab &&
  __h('div',{className:'league-match-date','data-game-id':selected.game.id},
  __h('strong',null,formatGameDate(selected.game.game_date),' · ',__h('bdi',{dir:'ltr'},selected.game.start_time,'–',selected.game.end_time||'')),
  __h('p',{className:'text-stone-300 text-sm'},selected.game.field,selected.game.field?' · ':'',selected.roster.length,' מתוך ',Math.min(selected.game.max_players||18,18),' שחקנים'),
  __h('p',{className:'text-lime-400 text-sm'},selected.game.status!=='open'||T.starts(selected.game)<=now?'ההרשמה סגורה':
  selected.game.opens_at && Date.parse(selected.game.opens_at)>now ?
  'פתיחת ההרשמה '+formatGameDate(T.today(Date.parse(selected.game.opens_at)))+' בשעה '+T.hm(selected.game.opens_at):'ההרשמה פתוחה')),
- !managing && (!selectedGame || selected) && __h(PlayerIdentity,{me,meLoading,onIdentify:identify,onRegister:registerPlayer,onSignOut:signOut,onRefresh:()=>identify(phone)}),
+ !managing && (!selectedGame || selected) && __h(PlayerIdentity,{me,phone,meLoading,onIdentify:identify,onRegister:registerPlayer,onSignOut:signOut,onRefresh:()=>identify(phone)}),
  loading?blank('טוען…'):loadFailed?__h('div',{role:'alert',className:'league-offer'},'טעינת הנתונים נכשלה.',__h('button',{className:'league-button',onClick:loadPublic},'נסה שוב')):
  managing?management():
+ missingProfile(me)?null:
  ratingTab && me?.status==='approved'?__h('div',{className:'mt-6'},ranking(),__h('button',{className:'league-muted',onClick:()=>setTab('games')},selectedGame?'סיום וחזרה למשחק':'סיום הדירוג')):
  selectedGame?selected?me?.status==='approved' && __h('div',{className:'mt-4'},gameCard(selected),
  !selectedIsSigned && selected.waitlist.some(p=>p.id===me?.id) && ratingOffer()):blank('המשחק בוטל או שאינו זמין. אפשר לחזור ללוח ולבחור מועד אחר.'):

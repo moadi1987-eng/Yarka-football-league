@@ -123,7 +123,18 @@ body:has(.yfm-dialog[open]) { overflow: hidden; }
 .yfm-team { --team: #bef264; background: #141411; border-radius: 9px; border-top: 3px solid var(--team); padding: 8px; }
 .yfm-team:nth-child(2) { --team: #fcd34d; }
 .yfm-team:nth-child(3) { --team: #7dd3fc; }
-.yfm-team h4 { display: flex; justify-content: space-between; gap: 6px; color: var(--team); }
+.yfm-team h4 { color: var(--team); }
+.yfm-averages {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  margin-top: 4px;
+  color: var(--yfm-dim);
+  font-size: .81rem;
+  font-weight: 400;
+}
+.yfm-averages bdi { color: var(--team); font-weight: 700; font-variant-numeric: tabular-nums; }
 .yfm-player {
   width: 100%;
   gap: 5px;

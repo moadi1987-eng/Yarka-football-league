@@ -13,9 +13,18 @@
     return result;
   }
 
+  function averageAge(players) {
+    const known = players.filter(p => Number.isFinite(p.age) && p.age > 0);
+    return known.length ? known.reduce((sum, p) => sum + p.age, 0) / known.length : null;
+  }
+
   function displayTeam(players) {
     const ordered = players.slice().sort((a, b) => b.r - a.r);
-    return { players: ordered, avg: ordered.reduce((sum, p) => sum + p.r, 0) / ordered.length };
+    return {
+      players: ordered,
+      avg: ordered.reduce((sum, p) => sum + p.r, 0) / ordered.length,
+      avgAge: averageAge(ordered)
+    };
   }
 
   // Only the two teams involved in a proposed swap can change their score.
@@ -44,17 +53,25 @@
     const pool = players.slice(0, 18).map(p => {
       const r = Number(p.rating);
       const rated = p.ratings_count > 0 && r >= 1 && r <= 5;
-      return { id: p.id, name: p.full_name, pos: null, r, rated };
+      const age = Number.isFinite(p.age) && p.age > 0 ? p.age : null;
+      return { id: p.id, name: p.full_name, pos: null, r, rated, age };
     });
     const rated = pool.filter(p => p.rated);
     const mean = rated.length ? rated.reduce((sum, p) => sum + p.r, 0) / rated.length : 3;
+    const meanAge = averageAge(pool);
     for (const p of pool) if (!p.rated) p.r = mean;
 
     function cost(team) {
-      const sum = team.reduce((total, p) => total + p.r, 0);
+      let sum = 0, ageDifference = 0;
+      for (const p of team) {
+        sum += p.r;
+        // Unknown ages contribute zero deviation from the active roster mean.
+        if (p.age !== null) ageDifference += p.age - meanAge;
+      }
       // Aim for ~0.18 extra stars per player on a team short one player.
       const target = mean + 0.18 * (pool.length / 3 - team.length);
-      return (sum / team.length - target) ** 2;
+      // A five-year difference in average age carries the weight of 0.2 stars.
+      return (sum / team.length - target) ** 2 + (0.04 * ageDifference / team.length) ** 2;
     }
 
     const candidates = [];

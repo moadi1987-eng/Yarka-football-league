@@ -58,20 +58,69 @@ test('uses only active ratings for missing values and preserves display fields',
   Object.assign(list[18], { rating: 1, ratings_count: 8 });
   const players = split(list).flatMap(t => t.players);
   assert.deepEqual(players.find(p => p.id === 'p0'),
-    { id: 'p0', name: 'Player 0', pos: null, r: 4.5, rated: true });
+    { id: 'p0', name: 'Player 0', pos: null, r: 4.5, rated: true, age: null });
   assert.equal(players.filter(p => p.rated).length, 2);
   assert.ok(players.filter(p => !p.rated).every(p => p.r === 3.5));
   const unrated = roster(13).map(p => ({ ...p, rating: null, ratings_count: 0 }));
   assert.ok(split(unrated).every(t => t.avg === 3 && t.players.every(p => !p.rated)));
 });
 
-test('the same futsal draw ignores all legacy positions including goalkeepers', () => {
+test('the same futsal draw ignores legacy positions and preferred feet', () => {
   for (const n of [13, 16, 18]) {
-    const list = roster(n).map((p, i) => ({ ...p, rating: 1 + i % 5 }));
-    const legacy = list.map((p, i) => ({ ...p, pos: ['GK', 'DEF', 'MID', 'ATT'][i % 4] }));
+    const list = roster(n).map((p, i) => ({ ...p, rating: 1 + i % 5, age: 18 + i }));
+    const legacy = list.map((p, i) => ({
+      ...p, pos: ['GK', 'DEF', 'MID', 'ATT'][i % 4], strong_foot: i % 2 ? 'left' : 'right'
+    }));
     const draw = players => structuredClone(browser(123).split(players));
     assert.deepEqual(draw(legacy), draw(list));
   }
+});
+
+test('balances ages and ratings together without preferring older or younger players', () => {
+  const list = roster(18).map((p, i) => ({
+    ...p, age: i < 9 ? 18 : 48, rating: [1, 3, 5][i % 3]
+  }));
+  const draw = players => Array.from(browser(77).split(players));
+  const teams = draw(list);
+  assert.deepEqual(teams.map(t => t.avgAge), [33, 33, 33]);
+  assert.deepEqual(teams.map(t => t.avg), [3, 3, 3]);
+  for (const t of teams) {
+    assert.equal(t.players.filter(p => p.age === 18).length, 3);
+    assert.equal(t.players.filter(p => p.age === 48).length, 3);
+  }
+  const ids = groups => groups.map(t => Array.from(t.players, p => p.id));
+  assert.deepEqual(ids(draw(list.map(p => ({ ...p, age: 66 - p.age })))), ids(teams));
+});
+
+test('retains skill balance when equal ages would force a full star between teams', () => {
+  const list = roster(6).map((p, i) => ({
+    ...p, age: [20, 20, 40, 40, 30, 30][i], rating: [1, 5, 2, 4, 3, 3][i]
+  }));
+  assert.ok(browser(18).split(list).every(t => t.avg === 3));
+});
+
+test('unknown ages count neutrally in the draw but never become displayed ages', () => {
+  const list = roster(18).map((p, i) => ({
+    ...p, age: [20, 40, 30][i % 3], rating: 1 + i % 5
+  }));
+  const missing = list.map(p => p.age === 30 ? { ...p, age: null } : p);
+  const draw = players => Array.from(browser(831).split(players), t => Array.from(t.players, p => p.id));
+  assert.deepEqual(draw(missing), draw(list));
+
+  const sparse = roster(19);
+  Object.assign(sparse[0], { age: 27, phone: 'private', birth_date: 'private' });
+  sparse[1].age = NaN;
+  sparse[2].age = 0;
+  sparse[3].age = Infinity;
+  sparse[18].age = 81;
+  const teams = require(script).split(sparse);
+  assert.equal(teams.filter(t => t.avgAge === null).length, 2);
+  const known = teams.find(t => t.avgAge !== null);
+  assert.equal(known.avgAge, 27);
+  assert.deepEqual(known.players.find(p => p.id === 'p0'),
+    { id: 'p0', name: 'Player 0', pos: null, r: 3, rated: true, age: 27 });
+  assert.ok(teams.flatMap(t => t.players).filter(p => p.id !== 'p0').every(p => p.age === null));
+  assert.ok(require(script).split(roster(13)).every(t => t.avgAge === null));
 });
 
 test('can pair two former goalkeepers when that gives every team an average of 3', () => {
@@ -128,15 +177,16 @@ test('gives the smaller teams a modest skill advantage without inflating display
 test('manual swaps exchange only the selected players and recompute both averages immutably', () => {
   const { swap } = require(script);
   const teams = [
-    { name: 'A', avg: 4, players: [{ id: 1, r: 5, pos: 'MID' }, { id: 2, r: 3, pos: 'ATT' }] },
-    { name: 'B', avg: 2, players: [{ id: 3, r: 2, pos: 'GK' }] },
-    { name: 'C', avg: 4, players: [{ id: 4, r: 4, pos: 'DEF' }] }
+    { name: 'A', avg: 4, avgAge: 21, players: [{ id: 1, r: 5, age: null }, { id: 2, r: 3, age: 21 }] },
+    { name: 'B', avg: 2, avgAge: 38, players: [{ id: 3, r: 2, age: 38 }] },
+    { name: 'C', avg: 4, avgAge: 42, players: [{ id: 4, r: 4, age: 42 }] }
   ];
   const before = structuredClone(teams);
   const after = swap(teams, 1, 3);
   assert.deepEqual(teams, before);
   assert.deepEqual(after.map(t => t.name), ['A', 'B', 'C']);
   assert.deepEqual(after.map(t => t.avg), [2.5, 5, 4]);
+  assert.deepEqual(after.map(t => t.avgAge), [29.5, null, 42]);
   assert.deepEqual(after.map(t => t.players.map(p => p.id)), [[2, 3], [1], [4]]);
   for (const id of [1, 2, 99]) assert.deepEqual(swap(teams, 1, id), before);
 });

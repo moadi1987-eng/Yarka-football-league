@@ -33,3 +33,15 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,su
  .league-week + p {font-size:13px}
  .toast{width:calc(100% - 30px);max-width:380px}
 }
+.league-profile{display:grid;gap:14px;padding:18px;background:#161514;border:1px solid #3f4b24;border-radius:14px}
+.league-profile fieldset{min-width:0}
+.league-profile-label{display:block;margin-bottom:6px;font-weight:700;color:#bef264}
+.league-profile-input,.league-feet button{width:100%;min-width:0;background:#211f1c;border:1px solid #505248;border-radius:9px;padding:10px 12px;min-height:46px;color:#fafaf9;font-size:16px}
+.league-feet{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.league-feet button[aria-pressed=true]{background:#2c3d16;color:#d9f99d;border-color:#a3e635;box-shadow:inset 0 0 0 1px #a3e635;font-weight:800}
+.league-profile .league-button{margin-top:0}
+.league-profile-cancel{font-size:14px;color:#d6d3d1;white-space:nowrap;padding:8px 0}
+.league-profile .league-profile-input[aria-invalid=true]{border-color:#f87171}
+.league-profile .league-profile-input::placeholder{color:#a8a29e}
+.league-profile input[type=number]{appearance:textfield;-moz-appearance:textfield}
+.league-profile input[type=number]::-webkit-inner-spin-button{appearance:none}

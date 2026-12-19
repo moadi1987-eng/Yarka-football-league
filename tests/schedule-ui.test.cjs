@@ -118,6 +118,7 @@ test('schedule controls on a narrow screen outside Israel', {
     assert.deepEqual(await page.evaluate(() => actions.at(-1)), ['league_add_series', {
       p_weekday: 1, p_start: '17:30', p_end: '19:00', p_opening: '12:00', p_title: 'משחק שני', p_field: 'דשא'
     }]);
+    assert.match(await page.locator('.ys-single').innerText(),/סקר בוואטסאפ/);
     await button('ניהול משחק בודד').click();
     assert.equal(await page.evaluate(() => opened), 1);
   });

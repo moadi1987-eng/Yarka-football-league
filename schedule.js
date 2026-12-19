@@ -239,7 +239,7 @@
           : h('button', { type: 'button', className: 'ys-primary', onClick: () => setAdding(true), disabled: busy },
             'הוספת משחק קבוע'),
         h('div', { className: 'ys-single' },
-          caption('לשינוי תאריך, שעות או פתיחת הרשמה למשחק אחד בלבד, בחרו את המשחק במסך השחקנים.'),
+          caption('לשליחת סקר בוואטסאפ, לקביעת שעת פתיחה לתאריך מסוים או לחלוקה לקבוצות, לחצו על ״ניהול משחק בודד״.'),
           h('button', { type: 'button', onClick: () => onOpenGame(), disabled: busy }, 'ניהול משחק בודד')));
     }
 

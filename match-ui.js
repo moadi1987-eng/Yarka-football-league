@@ -12,6 +12,15 @@ window.LeagueMatchUI = function (helpers) {
   const action = (label, onClick, disabled, style = '') =>
     h('button', { type: 'button', className: 'yfm-btn ' + style, onClick, disabled }, label);
 
+  // Use the same public fields for new saves, older lineups and WhatsApp.
+  function publicTeam(team, i) {
+    return {
+      name: team.name || TEAM_STYLES[i % TEAM_STYLES.length].name,
+      avg: Math.round(team.avg * 100) / 100,
+      players: (team.players || []).map(({ id, name }) => ({ id, name }))
+    };
+  }
+
   function Share({ text, label }) {
     const [copied, setCopied] = useState(false);
     const [manual, setManual] = useState(false);
@@ -125,9 +134,9 @@ window.LeagueMatchUI = function (helpers) {
     const full = roster.length === capacity;
     const place = waitlist.findIndex(p => p.id === me?.id) + 1;
     const joined = !!place || roster.some(p => p.id === me?.id);
-    const teams = Array.isArray(game.teams) && game.teams.length ? game.teams : null;
+    const teams = Array.isArray(game.teams) && game.teams.length ? game.teams.map(publicTeam) : null;
     const stale = teams && names(teams.flatMap(team => team.players || [])) !== names(roster);
-    const teamText = teams && !stale && (buildTeamsShareText(game, teams) +
+    const teamText = teams && !stale && (buildTeamsShareText({ ...game, teams }, teams) +
       (waitlist.length ? '\n\n*ספסל · רשימת המתנה*\n' + waitlist.map((p, i) => (i + 1) + '. ' + p.full_name).join('\n') : ''));
     const status = started ? (isPast ? 'המשחק הסתיים' : 'המשחק התחיל')
       : game.status !== 'open' ? 'הרישום סגור'
@@ -170,7 +179,7 @@ window.LeagueMatchUI = function (helpers) {
 
   function TeamSplitDialog({ game, roster, onClose, onSave }) {
     const active = roster.slice(0, limit(game));
-    const version = JSON.stringify([game.id, active.map(p => [p.id, p.full_name, p.rating, p.ratings_count])]);
+    const version = JSON.stringify([game.id, active.map(p => [p.id, p.full_name, p.rating, p.ratings_count, p.age])]);
     const createPreview = () => ({ version, teams: balance.split(active) });
     const [preview, setPreview] = useState(createPreview);
     const [selected, setSelected] = useState(null);
@@ -211,10 +220,7 @@ window.LeagueMatchUI = function (helpers) {
       setSaving(true);
       setError(false);
       try {
-        const ok = await onSave(game, teams.map((t, i) => ({
-          name: TEAM_STYLES[i].name, avg: Math.round(t.avg * 100) / 100,
-          players: t.players.map(({ id, name }) => ({ id, name }))
-        })));
+        const ok = await onSave(game, teams.map(publicTeam));
         if (!ok) setError(true);
       } catch {
         setError(true);
@@ -236,7 +242,9 @@ window.LeagueMatchUI = function (helpers) {
         h('div', { className: 'yfm-teams' }, teams.map((t, i) =>
           h('section', { className: 'yfm-team', key: i, role: 'group', 'aria-label': TEAM_STYLES[i].name },
             h('h4', null, TEAM_STYLES[i].name, ' (' + t.players.length + ')',
-              h('span', { dir: 'ltr' }, t.avg.toFixed(2) + ' ★')),
+              h('span', { className: 'yfm-averages' },
+                h('span', null, 'דירוג ממוצע ', h('bdi', { dir: 'ltr' }, t.avg.toFixed(2) + ' ★')),
+                h('span', null, 'גיל ממוצע ', h('bdi', { dir: 'ltr' }, Number.isFinite(t.avgAge) ? t.avgAge.toFixed(1) : '—')))),
             t.players.map(p => h('button', {
               type: 'button', key: p.id, className: 'yfm-player', disabled,
               onClick: () => select(p, i), 'aria-pressed': p.id === selected?.player.id
@@ -249,7 +257,7 @@ window.LeagueMatchUI = function (helpers) {
         (locked || stale || active.length < 3 || error) && h('p', { role: 'alert', className: 'yfm-warning' },
           locked ? 'הקבוצות כבר פורסמו. יש לבטל את החלוקה לפני פרסום חוזר.'
             : active.length < 3 ? 'צריך לפחות שלושה שחקנים.'
-            : stale ? 'רשימת השחקנים או הדירוגים השתנו. ערבבו מחדש לפני השמירה.'
+            : stale ? 'הרשמה או פרטי שחקנים השתנו. ערבבו מחדש לפני השמירה.'
             : 'לא הצלחנו לשמור את החלוקה. נסו שוב.'),
         h('div', { className: 'yfm-row' },
           action('ערבב מחדש', shuffle, locked || saving || active.length < 3),

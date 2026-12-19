@@ -30,7 +30,8 @@ before(async () => {
   await page.addStyleTag({ path: local('match-ui.css') });
   await page.evaluate(() => {
     window.players = Array.from({ length: 21 }, (_, i) => ({
-      id: 'p' + (i + 1), full_name: 'שחקן ' + (i + 1), rating: 1 + i % 5, ratings_count: 1, pos: i < 3 ? 'GK' : 'MID'
+      id: 'p' + (i + 1), full_name: 'שחקן ' + (i + 1), rating: 1 + i % 5, ratings_count: 1,
+      pos: i < 3 ? 'GK' : 'MID', age: i < 2 ? [21, 38][i] : null, strong_foot: 'left'
     }));
     window.game = {
       id: 'a1', field: 'ירכא & מרכז', game_date: '2026-12-23', start_time: '20:00:00',
@@ -41,9 +42,15 @@ before(async () => {
     window.reset = () => { actions.length = 0; ReactDOM.flushSync(() => root.render(null)); };
     const ui = LeagueMatchUI({
       formatGameDate: day => LeagueTime.day(day) + ' ' + day.slice(8) + '/' + day.slice(5, 7),
-      buildTeamsShareText: (_, teams) => teams.flatMap(t => t.players.map(p => p.name)).join('\n'),
+      buildTeamsShareText: (_, teams) => {
+        window.sharedLineup = teams;
+        return teams.flatMap(t => t.players.map(p => p.name)).join('\n');
+      },
       TEAM_STYLES: ['א', 'ב', 'ג'].map(s => ({ name: 'קבוצה ' + s })),
-      TeamsView: () => React.createElement('div', null, 'הקבוצות שפורסמו')
+      TeamsView: ({ teams }) => {
+        window.publicLineup = teams;
+        return React.createElement('div', null, 'הקבוצות שפורסמו');
+      }
     });
     const record = action => (...args) => { actions.push([action, ...args]); return true; };
     window.renderCard = (props = {}) => ReactDOM.flushSync(() => root.render(React.createElement(ui.GameCard, {
@@ -208,4 +215,46 @@ test('confirmed attendance offers ratings before the roster and ignores legacy p
   assert.deepEqual(await last(), ['rate']);
   await page.evaluate(() => renderCard({ roster: players.slice(0, 18), onRate: undefined }));
   assert.equal(await cta.count(), 0);
+});
+
+test('admin preview updates average ages on swaps and rejects changed ages on refresh', async () => {
+  await page.evaluate(() => renderSplit(3));
+  const groups = page.getByRole('dialog').getByRole('group');
+  const groupFor = n => groups.filter({ hasText: 'שחקן ' + n });
+  const first = groups.getByRole('heading').nth(0);
+  const rating = await first.innerText();
+  assert.match(rating, /★/);
+  assert.match(await groupFor(1).innerText(), /גיל ממוצע\s+21\.0/);
+  assert.match(await groupFor(2).innerText(), /גיל ממוצע\s+38\.0/);
+  assert.match(await groupFor(3).innerText(), /גיל ממוצע\s+—/);
+  const original = await groupFor(1).getAttribute('aria-label');
+  await groupFor(1).getByRole('button').click();
+  await groupFor(2).getByRole('button').click();
+  assert.match(await page.getByRole('group', { name: original }).innerText(), /גיל ממוצע\s+38\.0/);
+  assert.match(await groupFor(1).innerText(), /גיל ממוצע\s+21\.0/);
+  await fits();
+  await page.evaluate(() => renderSplit(3, { roster: [{ ...players[0], age: 22 }, players[1], players[2]] }));
+  assert.equal(await button(/שמור.*נעל/).isDisabled(), true);
+  await button(/ערבב/).click();
+  assert.match(await groupFor(1).innerText(), /גיל ממוצע\s+22\.0/);
+});
+
+test('public views and WhatsApp receive no age, dominant foot or personal rating from legacy team data', async () => {
+  await page.evaluate(() => {
+    const teams = players.slice(0, 3).map(p => ({
+      name: p.full_name, avg: 3, avgAge: 27.5,
+      players: [{ id: p.id, name: p.full_name, age: p.age, strong_foot: p.strong_foot, r: 4.7, rated: true }]
+    }));
+    renderCard({ game: { ...game, teams }, roster: players.slice(0, 3) });
+  });
+  for (const teams of await page.evaluate(() => [publicLineup, sharedLineup])) {
+    assert.equal(teams.length, 3);
+    for (const t of teams) {
+      assert.deepEqual(Object.keys(t).sort(), ['avg', 'name', 'players']);
+      assert.deepEqual(Object.keys(t.players[0]).sort(), ['id', 'name']);
+    }
+  }
+  const href = await page.getByRole('link', { name: /שתף.*קבוצות/ }).getAttribute('href');
+  assert.equal(new URL(href).searchParams.get('text'), 'שחקן 1\nשחקן 2\nשחקן 3');
+  assert.doesNotMatch(await page.locator('article').innerText(), /גיל ממוצע|4\.7|27\.5|left/);
 });
