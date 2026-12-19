@@ -99,7 +99,7 @@ test('a game link, returning player, rating, cancellation and dashboard work tog
  await p.getByText(/שליחת סקר בוואטסאפ/).first().waitFor();
  const card=p.locator('[data-game-id]').first();
  await card.locator('summary').first().click();
- assert.ok(decodeURIComponent(await card.locator('a[href*="wa.me"]').first().getAttribute('href')).includes('/?game='+mainId));
+ assert.ok(decodeURIComponent(await card.getByRole('link',{name:'שלח סקר בוואטסאפ'}).first().getAttribute('href')).includes('/?game='+mainId));
  await card.getByRole('button',{name:/חלוקה ל/}).click();
  await p.getByRole('dialog').waitFor();
  assert.match(await p.getByRole('dialog').innerText(),/גיל[^\n]*[1-9][0-9]/);

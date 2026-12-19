@@ -95,6 +95,15 @@
 .yfm-admin summary { padding-block: 12px; margin-bottom: -10px; min-height: 44px; cursor: pointer; font-weight: 700; color: var(--yfm-lime); }
 .yfm-admin-content, .yfm-timing, .yfm-share { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
 .yfm-admin-content { padding-top: 12px; }
+.yfm-admin .yfm-invite > summary {
+  color: var(--yfm-dim); font-weight: 500; font-size: .9rem; margin: 0; padding: 8px 0; min-height: 38px;
+}
+.yfm-invite img { width: 100%; height: auto; max-height: 180px; object-fit: cover; border-radius: 14px 2px 0 0; }
+.yfm-invite-body {
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: .94rem; line-height: 1.52;
+  background: #104133; color: #edfff4; border-radius: 0 0 14px 14px; padding: 14px 16px;
+}
+.yfm-invite-body bdi { color: #86efc3; text-decoration: underline; }
 .yfm-input { background: #141411; text-align: start; color-scheme: dark; display: block; min-width: 0; width: 100%; font-size: 1rem; font-weight: 400; }
 .yfm-timing { border-block: 1px solid var(--yfm-line); padding-block: 14px; }
 .yfm-timing label { font-size: .88rem; }

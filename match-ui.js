@@ -21,7 +21,47 @@ window.LeagueMatchUI = function (helpers) {
     };
   }
 
-  function Share({ text, label }) {
+  function kickoff(start, end) {
+    if (!start) return '';
+    const [hour, minute] = start.split(':').map(Number);
+    // Unicode has clock faces for each hour and half-hour, starting from one.
+    const face = minute === 0 || minute === 30
+      ? String.fromCodePoint((minute === 30 ? 0x1f55c : 0x1f550) + (hour + 11) % 12)
+      : '⏱️';
+    // Separate numbers with Hebrew words so chat clients keep the start and end in order.
+    return face + ' ' + (end ? 'מ־' + start.slice(0, 5) + ' עד ' + end.slice(0, 5) : 'בשעה ' + start.slice(0, 5));
+  }
+
+  function invitation(game, scheduled, full) {
+    const field = (game.field || '').trim();
+    const title = (game.title || '').replace(/[\r\n*]+/g, ' ').trim() || 'קטרגל בירכא';
+    const venue = field && '🏟️ ' + (/^(ה?מגרש)(\s|$)/.test(field) ? field : 'מגרש ' + field);
+    const details = ['📅 *' + formatGameDate(game.game_date) + '*',
+      kickoff(game.start_time, game.end_time), venue].filter(Boolean).join('\n');
+    const status = scheduled ? '⏰ *פתיחת ההרשמה*\n' + opening(game)
+      : full ? '⏳ *הסגל מלא, אפשר להצטרף לרשימת ההמתנה*' : '✅ *ההרשמה פתוחה עכשיו!*';
+    const places = full ? 'אם יתפנה מקום, הבא בתור ייכנס למשחק.'
+      : limit(game) + ' הראשונים משחקים, השאר ברשימת ההמתנה.';
+    return [
+      '⚽ *' + title + '* 🔥\nמי עולה איתנו למגרש?',
+      details,
+      status + '\n' + places,
+      '👇 *סמנו אם אתם מגיעים*\n' + window.location.origin + '/?game=' + encodeURIComponent(game.id) + '&invite=1'
+    ].join('\n\n');
+  }
+
+  function InvitePreview({ text }) {
+    const splitAt = text.lastIndexOf('\n');
+    const message = text.slice(0, splitAt), url = text.slice(splitAt + 1);
+    return h('details', { className: 'yfm-invite' },
+      h('summary', null, 'תצוגה מקדימה של ההזמנה'),
+      h('img', { src: '/futsal-share.jpg', width: 1200, height: 630, loading: 'lazy', alt: 'כדור קטרגל על המגרש המואר' }),
+      h('div', { className: 'yfm-invite-body', dir: 'rtl' },
+        message.split(/(\*[^*\n]+\*)/).map((part, i) => i % 2 ? h('strong', { key: i }, part.slice(1, -1)) : part),
+        '\n', h('bdi', { dir: 'ltr' }, url)));
+  }
+
+  function Share({ text, label, preview }) {
     const [copied, setCopied] = useState(false);
     const [manual, setManual] = useState(false);
     useEffect(() => {
@@ -38,8 +78,9 @@ window.LeagueMatchUI = function (helpers) {
       }
     }
     return h('div', { className: 'yfm-share' },
+      preview && h(InvitePreview, { text }),
       h('div', { className: 'yfm-row' },
-        h('a', { className: 'yfm-btn yfm-whatsapp', href: 'https://wa.me/?text=' + encodeURIComponent(text),
+        h('a', { className: 'yfm-btn yfm-whatsapp', href: 'https://api.whatsapp.com/send/?text=' + encodeURIComponent(text),
           target: '_blank', rel: 'noopener noreferrer' }, label),
         action(copied ? 'הועתק ✓' : 'העתקה', copy, false, 'yfm-small')),
       manual && h('label', { className: 'yfm-note' }, 'אפשר לסמן ולהעתיק את ההודעה מכאן',
@@ -82,14 +123,7 @@ window.LeagueMatchUI = function (helpers) {
     const toRemove = all.find(p => String(p.id) === removeId);
     const toAdd = freePlayers.find(p => String(p.id) === addId);
     const open = game.status === 'open';
-    const poll = [
-      '⚽ ' + (game.title || 'מי מגיע למשחק?'),
-      formatGameDate(game.game_date) + ' · ' + hours(game) + ' (שעון ישראל)',
-      game.field && 'מגרש · ' + game.field,
-      scheduled && 'ההרשמה תיפתח ב' + opening(game),
-      'מסמנים באתר אם מגיעים. ' + limit(game) + ' הראשונים משחקים, השאר ברשימת המתנה.',
-      window.location.origin + '/?game=' + encodeURIComponent(game.id)
-    ].filter(Boolean).join('\n');
+    const poll = invitation(game, scheduled, roster.length >= limit(game));
 
     function playerPicker(players, value, setValue, selected, label, button, callback) {
       return players.length > 0 && h('div', { className: 'yfm-row' },
@@ -103,7 +137,7 @@ window.LeagueMatchUI = function (helpers) {
     return h('details', { className: 'yfm-admin' },
       h('summary', null, 'ניהול המשחק'),
       h('div', { className: 'yfm-admin-content' },
-        !started && open && h(Share, { key: poll, label: 'שלח סקר בוואטסאפ', text: poll }),
+        !started && open && h(Share, { key: poll, label: 'שלח סקר בוואטסאפ', text: poll, preview: true }),
         declinedCount != null && h('p', { className: 'yfm-note' }, 'סימנו שלא מגיעים · ' + declinedCount),
         locked
           ? action('בטל חלוקה והסר נעילה', () => onClearTeams(game), busy)

@@ -112,12 +112,12 @@ test('capacity and waitlist show actual queue numbers and cancellation stays sep
 
 test('only admins can share a poll or move its previous-day opening, even in another client timezone', async () => {
   await page.evaluate(() => renderCard());
-  assert.equal(await page.locator('a[href*="wa.me"]').count(), 0);
+  assert.equal(await page.locator('a[href*="whatsapp.com/send"]').count(), 0);
   await page.evaluate(() => renderCard({ isAdmin: true, now: Date.parse(game.opens_at) - 1 }));
   await page.locator('summary').first().click();
   const share = page.getByRole('link', { name: 'שלח סקר בוואטסאפ' });
   const url = new URL(await share.getAttribute('href'));
-  assert.equal(url.origin, 'https://wa.me');
+  assert.equal(url.origin + url.pathname, 'https://api.whatsapp.com/send/');
   const msg = url.searchParams.get('text');
   for (const s of ['ירכא & מרכז', '20:00', '22:00', '12:00', '23/12', 'https://league.example/?game=a1']) assert.ok(msg.includes(s), s);
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }));
@@ -129,6 +129,62 @@ test('only admins can share a poll or move its previous-day opening, even in ano
   await button('הסר תזמון').click();
   assert.deepEqual((await last()).slice(2), [{ opens_at: null }]);
   await fits();
+});
+
+test('WhatsApp invitation retains the icons, RTL reading order and one direct game URL', async () => {
+  await page.evaluate(() => renderCard({
+    isAdmin: true, game: { ...game, title: 'קטרגל & חברים' }, now: Date.parse(game.opens_at) - 1
+  }));
+  await page.locator('.yfm-admin > summary').click();
+  const invite = new URL(await page.getByRole('link', { name: 'שלח סקר בוואטסאפ' }).getAttribute('href'));
+  const text = invite.searchParams.get('text');
+  assert.doesNotMatch(text, /�|undefined|null|%F0%9F/);
+  assert.ok(text.includes('⚽ *קטרגל & חברים*'));
+  assert.match(text, /📅 .*23\/12/);
+  assert.match(text, /🕗 מ־20:00 עד 22:00/);
+  assert.match(text, /🏟️ מגרש ירכא & מרכז/);
+  assert.match(text, /⏰ \*פתיחת ההרשמה\*\n.*22\/12.*12:00/);
+  assert.match(text, /18 הראשונים.*המתנה/);
+  assert.equal(text.split('https://').length, 2);
+  assert.equal(new URL(text.split('\n').at(-1)).searchParams.get('game'), 'a1');
+  await page.locator('.yfm-invite > summary').click();
+  assert.equal(await page.locator('.yfm-invite img').getAttribute('src'), '/futsal-share.jpg');
+  const preview = page.locator('.yfm-invite-body');
+  assert.equal((await preview.innerText()).trim(), text.replaceAll('*',''));
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { async writeText(s) { window.copiedText = s; } }, configurable: true
+  }));
+  await button('העתקה').click();
+  assert.equal(await page.evaluate(() => copiedText), text);
+  await fits();
+});
+
+test('morning, full, half-hour and fieldless invitations stay accurate', async () => {
+  const read = async () => new URL(await page.locator('.yfm-admin a').getAttribute('href')).searchParams.get('text');
+  await page.evaluate(() => renderCard({ isAdmin: true,
+    game: { ...game, field: 'מגרש סינטטי', start_time: '08:00', end_time: '10:00', opens_at: null, max_players: 12 }
+  }));
+  const sat = await read();
+  assert.match(sat, /🕗 מ־08:00 עד 10:00/);
+  assert.match(sat, /ההרשמה פתוחה/);
+  assert.match(sat, /12 הראשונים/);
+  assert.doesNotMatch(sat, /מגרש מגרש|22\/12/);
+  await page.evaluate(() => renderCard({ isAdmin: true, roster: players.slice(0,18),
+    game: { ...game, field: '', start_time: '18:30', end_time: null }
+  }));
+  const full = await read();
+  assert.match(full, /🕡 .*18:30/);
+  assert.match(full, /רשימת ההמתנה/);
+  assert.doesNotMatch(full, /🏟|עד null|עד undefined|ההרשמה פתוחה/);
+});
+
+test('link preview exposes a real, compact football image in the static HTML', () => {
+  const meta = key => index.match(new RegExp('<meta property="og:' + key + '" content="([^"]+)"'))?.[1];
+  const image = new URL(meta('image'));
+  assert.equal(image.origin,'https://yarka-football-league.vercel.app');
+  assert.match(meta('title'),/⚽/);
+  assert.match(meta('description'),/מגרש/);
+  assert.ok(fs.statSync(local(image.pathname.slice(1))).size < 300000);
 });
 
 test('preview swaps two players, blocks a stale save, and publishes only active players and team averages', async () => {
