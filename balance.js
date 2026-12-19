@@ -1,0 +1,94 @@
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.LeagueBalance = factory();
+})(globalThis, function () {
+  'use strict';
+
+  function shuffle(items) {
+    const result = items.slice();
+    for (let i = result.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [result[i], result[j]] = [result[j], result[i]];
+    }
+    return result;
+  }
+
+  function displayTeam(players) {
+    const ordered = players.slice().sort((a, b) => b.r - a.r);
+    return { players: ordered, avg: ordered.reduce((sum, p) => sum + p.r, 0) / ordered.length };
+  }
+
+  // Only the two teams involved in a proposed swap can change their score.
+  function improvePair(a, b, cost) {
+    const initial = cost(a) + cost(b);
+    let best = initial;
+    for (let x = 0; x < a.length; x++) {
+      for (let y = 0; y < b.length; y++) {
+        const first = a[x], second = b[y];
+        a[x] = second;
+        b[y] = first;
+        const score = cost(a) + cost(b);
+        if (score < best - 1e-9) {
+          best = score;
+        } else {
+          a[x] = first;
+          b[y] = second;
+        }
+      }
+    }
+    return best < initial;
+  }
+
+  function split(players) {
+    if (players.length < 3) return [];
+    const pool = players.slice(0, 18).map(p => {
+      const r = Number(p.rating);
+      const rated = p.ratings_count > 0 && r >= 1 && r <= 5;
+      return { id: p.id, name: p.full_name, pos: null, r, rated };
+    });
+    const rated = pool.filter(p => p.rated);
+    const mean = rated.length ? rated.reduce((sum, p) => sum + p.r, 0) / rated.length : 3;
+    for (const p of pool) if (!p.rated) p.r = mean;
+
+    function cost(team) {
+      const sum = team.reduce((total, p) => total + p.r, 0);
+      // Aim for ~0.18 extra stars per player on a team short one player.
+      const target = mean + 0.18 * (pool.length / 3 - team.length);
+      return (sum / team.length - target) ** 2;
+    }
+
+    const candidates = [];
+    // Deal round-robin to fix team sizes, then limit search to keep rerolls cheap.
+    for (let draw = 0; draw < 32; draw++) {
+      const teams = [[], [], []];
+      shuffle(pool).forEach((p, i) => teams[i % 3].push(p));
+      for (let pass = 0; pass < 12; pass++) {
+        let improved = false;
+        for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
+          if (improvePair(teams[i], teams[j], cost)) improved = true;
+        }
+        if (!improved) break;
+      }
+      candidates.push({ teams, score: cost(teams[0]) + cost(teams[1]) + cost(teams[2]) });
+    }
+
+    const best = Math.min(...candidates.map(c => c.score));
+    const close = candidates.filter(c => c.score <= best + 0.003);
+    return close[Math.floor(Math.random() * close.length)].teams.map(displayTeam);
+  }
+
+  function swap(teams, firstPlayerId, secondPlayerId) {
+    const first = teams.find(t => t.players.some(p => p.id === firstPlayerId));
+    const second = teams.find(t => t.players.some(p => p.id === secondPlayerId));
+    if (!first || !second || first === second) return teams;
+    const a = first.players.find(p => p.id === firstPlayerId);
+    const b = second.players.find(p => p.id === secondPlayerId);
+    return teams.map(t => {
+      if (t !== first && t !== second) return t;
+      const players = t.players.map(p => p === a ? b : p === b ? a : p);
+      return { ...t, ...displayTeam(players) };
+    });
+  }
+
+  return { split, swap };
+});

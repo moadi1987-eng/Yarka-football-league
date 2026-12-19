@@ -1,0 +1,35 @@
+.league-next,.league-offer,.league-list button,.league-week,.league-tabs,.league-match-date,.league-past{margin:16px 0}
+.league-next,.league-offer,.league-list button,.league-match-date{background:#181916;border:1px solid #353a2d;border-radius:14px;padding:16px;color:#fafaf9}
+.league-next,.league-list button,.league-week,.league-tabs{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:right}
+.league-next{margin:-8px 0 28px;border-color:#49601f;background:linear-gradient(105deg,#232f14,#141610)}
+.league-next span:last-child,.league-week button:nth-child(2),.league-muted,.league-past summary{color:#bef264;font-weight:700}
+.league-next small,.league-list small{display:block;color:#c6c9be;font-size:13px}
+.league-week button,.league-muted,.league-tab,.league-past summary{min-height:44px;padding:8px 12px;font-size:14px;border-radius:9px;cursor:pointer}
+.league-week{gap:4px;background:#171815;padding:3px;border-radius:12px}
+.league-week button:disabled{opacity:.4;cursor:default}
+.league-week button:hover:not(:disabled),.league-muted:hover{background:#30342a}
+.league-date{display:block;font:500 12px Heebo,sans-serif;color:#d6d3d1;direction:ltr}
+.league-date-input{display:block;background:#171815;color:white;border:1px solid #58663d;border-radius:9px;padding:12px;width:100%;margin:6px 0 16px}
+.league-tab{flex:1;background:#22251c;border:1px solid #444737}
+.league-tab.current,.league-button{background:#a3e635;color:#142006;font-weight:900}
+.league-button{display:block;width:100%;padding:13px;border-radius:10px;margin-top:12px;min-height:46px}
+.league-offer strong{font-size:20px}
+.league-offer p{color:#d6d3d1;font-size:15px;margin-top:4px}
+.league-list{display:none}
+.league-past summary{list-style:revert}
+.league-match-date{padding:10px 14px;font-weight:700}
+input[type=date],input[type=time]{color-scheme:dark;min-width:0}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid #bef264;outline-offset:3px}
+@media(max-width:740px){
+ .league-list{display:block}
+ .league-list button{border-inline-start:3px solid #a3e635}
+ .league-list button span:last-child{text-align:left}
+ .league-week button{padding:6px;font-size:13px}
+ .league-next{font-size:14px;padding:13px}
+ .league-next strong,.league-next span{display:block}
+ .league-next span:last-child{font-size:13px}
+ .league-tabs{gap:4px}
+ .league-tab{padding:6px;font-size:13px}
+ .league-week + p {font-size:13px}
+ .toast{width:calc(100% - 30px);max-width:380px}
+}

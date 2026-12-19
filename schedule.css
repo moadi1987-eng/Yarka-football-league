@@ -1,0 +1,131 @@
+/* Weekly schedule and the single-game editor. Keep native date/time controls
+   readable on dark backgrounds and narrow mobile screens. */
+.ys-panel,
+.ys-dialog {
+  --ys-lime: #a3e635;
+  --ys-border: #44403c;
+  color-scheme: dark;
+  color: #f5f5f4;
+  background: #171614;
+  border: 1px solid #3d482a;
+  border-radius: 12px;
+  padding: clamp(12px, 3vw, 20px);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.ys-panel {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  margin-block-end: 24px;
+}
+.ys-dialog {
+  width: min(28rem, calc(100vw - 24px));
+  max-height: 90vh;
+  max-height: 90dvh;
+  margin: auto;
+  overscroll-behavior: contain;
+}
+.ys-dialog::backdrop { background: rgb(0 0 0 / 76%); }
+.ys-dialog h2, .ys-panel h2 { font-size: 1.35rem; font-weight: 900; }
+.ys-panel h3 { font-weight: 800; font-size: 1.05rem; }
+.ys-panel bdi { display: inline-block; font-variant-numeric: tabular-nums; }
+.ys-panel > h2 + p { margin-block-start: -8px; }
+.ys-hint { font-size: .875rem; color: #bab7b3; }
+.ys-error { font-size: .9rem; color: #fca5a5; }
+.ys-list, .ys-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 10px;
+}
+.ys-card {
+  background: #211f1d;
+  padding: 12px;
+  border: 1px solid #383430;
+  border-radius: 9px;
+  min-width: 0;
+}
+.ys-row, .ys-opening, .ys-single, .ys-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ys-active, .ys-paused {
+  font-size: .78rem;
+  font-weight: 700;
+  border-radius: 5px;
+  padding: 2px 8px;
+}
+.ys-active { color: #bef264; background: #35411e; }
+.ys-paused { color: #fcd34d; background: #49381a; }
+.ys-time { align-items: flex-end; margin-block-start: 12px; }
+.ys-time label { flex: 1 1 7.4rem; }
+.ys-single {
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--ys-border);
+}
+.ys-single p { flex: 1 1 16rem; }
+.ys-form fieldset { display: grid; gap: 12px; margin-block-start: 16px; min-width: 0; }
+.ys-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ys-opening {
+  background: rgb(163 230 53 / 6%);
+  border-inline-start: 3px solid var(--ys-lime);
+  border-radius: 6px;
+  padding: 10px;
+}
+.ys-opening > div { flex: 1 1 7rem; }
+.ys-opening > label { flex: 1 1 6.5rem; }
+.ys-actions { margin-block-start: 4px; }
+.ys-actions button { flex: 1 1 auto; }
+:is(.ys-panel, .ys-dialog) label {
+  display: block;
+  min-width: 0;
+  font-size: .83rem;
+  font-weight: 700;
+  color: #d6d3d1;
+}
+:is(.ys-panel, .ys-dialog) :is(input, select) {
+  display: block;
+  margin-block-start: 4px;
+  min-width: 0;
+  width: 100%;
+  height: 44px;
+  padding-inline: 8px;
+  background: #0c0c0a;
+  border: 1px solid #55504a;
+  border-radius: 6px;
+  font-size: 1rem;
+  color: #f5f5f4;
+}
+:is(.ys-panel, .ys-dialog) button {
+  min-height: 44px;
+  padding: 8px 12px;
+  background: #36322e;
+  color: #e7e5e4;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: .9rem;
+}
+:is(.ys-panel, .ys-dialog) .ys-primary {
+  color: #10100e;
+  background: var(--ys-lime);
+  font-weight: 900;
+}
+.ys-panel .ys-save { color: #bef264; background: #364121; }
+.ys-panel .ys-toggle {
+  background: transparent;
+  color: #d6d3d1;
+  margin-block: 4px -8px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding-inline: 0;
+}
+:is(.ys-panel, .ys-dialog) button:enabled:hover { filter: brightness(1.16); }
+:is(.ys-panel, .ys-dialog) :disabled { opacity: .6; }
+:is(.ys-panel, .ys-dialog) :focus-visible { outline: 2px solid var(--ys-lime); outline-offset: 2px; }
+@media (max-width: 400px) {
+  .ys-single button { width: 100%; }
+  .ys-opening > label { flex-basis: 100%; }
+}

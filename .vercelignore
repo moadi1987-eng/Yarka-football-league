@@ -1,0 +1,6 @@
+tests/
+docs/
+supabase/
+.env*
+node_modules/
+README.md

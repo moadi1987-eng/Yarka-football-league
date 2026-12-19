@@ -1,0 +1,8 @@
+.vercel
+.env*
+node_modules/
+supabase/.temp/
+supabase/.branches/
+supabase/.env*
+test-results/
+playwright-report/
