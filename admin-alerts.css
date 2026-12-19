@@ -1,0 +1,179 @@
+/* The portal lets the two cards escape clipped headers without covering page controls. */
+.yfa-bell, .yfa-layer {
+  --yfa-accent: #bef264;
+  --yfa-muted: #c0bdb6;
+  --yfa-border: #3e4036;
+}
+.yfa-bell {
+  flex: none;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: #e7e5e4;
+  background: #211f1c;
+  border: 1px solid var(--yfa-border);
+  border-radius: 50%;
+}
+.yfa-bell[aria-expanded=true], .yfa-bell:hover { color: var(--yfa-accent); border-color: #88aa47; }
+.yfa-badge {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  padding: 0 4px;
+  min-width: 21px;
+  line-height: 17px;
+  border: 2px solid #0c0c0a;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 900;
+  color: #151b0b;
+  background: #a3e635;
+}
+.yfa-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 12px max(12px, env(safe-area-inset-bottom));
+  color: #fafaf9;
+  font-size: 14px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.yfa-layer button:focus-visible, .yfa-bell:focus-visible {
+  outline: 2px solid var(--yfa-accent);
+  outline-offset: 2px;
+}
+.yfa-panel, .yfa-toast {
+  pointer-events: auto;
+  background: #1c1c19;
+  border: 1px solid var(--yfa-border);
+  border-radius: 16px;
+  box-shadow: 0 14px 50px #0009;
+}
+.yfa-panel {
+  min-height: 0;
+  max-height: 34rem;
+  width: min(390px, 100%);
+  margin-left: clamp(0px, var(--yfa-left) - 12px, 100% - 390px);
+  align-self: flex-end;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.yfa-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 14px 6px 8px;
+  border-bottom: 1px solid var(--yfa-border);
+}
+.yfa-head h2 { font-size: 18px; font-weight: 900; }
+.yfa-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--yfa-muted);
+  font-size: 24px;
+  line-height: 1;
+}
+.yfa-content {
+  min-height: 0;
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #575a4e transparent;
+}
+.yfa-push {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: #23291a;
+  color: #ecfccb;
+  border: 1px solid #46582d;
+  padding: 10px;
+  border-radius: 12px;
+}
+.yfa-push p { flex: 1 1 142px; line-height: 1.45; }
+.yfa-push-button, .yfa-open {
+  min-height: 42px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  background: #a3e635;
+  color: #161a10;
+  font-weight: 800;
+}
+.yfa-push-button { flex: 1 0 auto; max-width: 100%; }
+.yfa-text-action {
+  min-height: 42px;
+  padding: 8px 4px;
+  color: var(--yfa-accent);
+  font-weight: 700;
+}
+.yfa-text-action:disabled { opacity: .5; }
+.yfa-state { padding: 17px 4px 10px; color: var(--yfa-muted); text-align: center; }
+.yfa-list { display: grid; gap: 6px; margin-top: 6px; }
+.yfa-list > li { min-width: 0; }
+.yfa-event {
+  display: grid;
+  gap: 3px;
+  position: relative;
+  width: 100%;
+  background: #262521;
+  border: 1px solid #34332e;
+  padding: 10px 23px 10px 10px;
+  border-radius: 10px;
+  text-align: start;
+  color: var(--yfa-muted);
+}
+.yfa-event strong { font-size: 15px; color: #fafaf9; }
+.yfa-event time { font-size: 12px; color: #b0aea6; font-variant-numeric: tabular-nums; text-align: right; }
+.yfa-dot { position: absolute; top: 17px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: #a3e635; }
+.yfa-dot + strong { color: var(--yfa-accent); }
+.yfa-toast {
+  flex: none;
+  align-self: center;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  width: min(100%, 470px);
+  border-color: #91bd42;
+  border-inline-start-width: 4px;
+  background: #202719;
+  padding: 12px 14px 12px 6px;
+}
+.yfa-toast-icon { color: var(--yfa-accent); }
+.yfa-message strong, .yfa-message p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.yfa-message strong { color: #ecfccb; font-size: 16px; line-height: 1.4; }
+.yfa-message p { color: #e2e3dc; margin-top: 3px; }
+@media (max-width: 420px) {
+  .yfa-toast { grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px; padding-inline: 10px 4px; }
+  .yfa-toast-icon { display: none; }
+  .yfa-open { padding-inline: 10px; }
+}
+@media (hover: hover) {
+  .yfa-close:hover, .yfa-event:hover { background: #34352c; }
+  .yfa-push-button:hover, .yfa-open:hover { background: #bef264; }
+  .yfa-text-action:hover { text-decoration: underline; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .yfa-toast { animation: yfa-arrive .22s ease-out; }
+  @keyframes yfa-arrive { from { opacity: 0; transform: translateY(12px); } }
+}

@@ -18,6 +18,14 @@ Players and managers choose 1 to 5 stars in half-star steps. An approved player'
 
 The database uses the full weighted mean for the draw. Only display values are rounded to two decimal places. The number of votes counts submissions independently of their weight. Supabase authorizes manager votes against the initial confirmed manager account in `league_rating_admins`. Newly created login accounts have no automatic voting privileges as a manager.
 
+## Manager notifications
+
+The bell is available on every screen while signed in as the manager. New player and member accounts, pending court requests and new game attendance generate inbox items. Automatically scheduled bookings and status updates do not. The inbox loads the last 60 entries, refreshes via Realtime and resynchronizes every 30 seconds while the page is visible. Opening a notification marks it as read and focuses the relevant card.
+
+Device notifications require a one-time opt-in from the bell on each device. Explicit logout disconnects that device. Push payloads contain only the event type and notification ID. Names are fetched inside the authenticated site. The site works without browser notification permission.
+
+The Supabase function `league-admin-push` receives single-use, short-lived database dispatch tokens from pg_net. Deploy just this function using `supabase functions deploy league-admin-push --no-verify-jwt --use-api`. The function validates the dispatch token using a service-only RPC. Store `LEAGUE_PUSH_PUBLIC` and `LEAGUE_PUSH_PRIVATE` as Edge Function secrets. The former must match the public application key returned by `admin_push_key()`. Never put the signing key in a client asset.
+
 ## Development
 
 Use Node 24 from the repository root.
@@ -26,6 +34,7 @@ Use Node 24 from the repository root.
 npm install --prefix tests
 npx --prefix tests playwright install chromium
 node --test "tests/*.cjs"
+deno test --allow-env=ECE_KEYLOG tests/league-admin-push.test.ts
 ```
 
 An installed browser can also be used by setting CHROME_PATH to its executable. The database tests create their own in-memory PostgreSQL fixtures. The browser tests intercept requests to keep synthetic activity local.

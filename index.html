@@ -378,6 +378,12 @@ img,video{max-width:100%;height:auto}
 <link rel="stylesheet" href="/match-ui.css">
 <link rel="stylesheet" href="/rating-input.css">
 <link rel="stylesheet" href="/league.css">
+<link rel="stylesheet" href="/admin-alerts.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/league-icon.png">
+<script defer src="/admin-push.js"></script>
+<script defer src="/admin-alerts-ui.js"></script>
+<script defer src="/admin-alerts.js"></script>
 <script defer src="/schedule.js"></script>
 <script defer src="/balance.js"></script>
 <script defer src="/match-ui.js"></script>
@@ -814,7 +820,7 @@ __h("h1", { className: `text-4xl font-black font-display mb-3 ${blocked ? 'text-
 __h("p", { className: "text-stone-400 leading-relaxed" }, blocked ? 'החשבון שלך נחסם. פנה למנהל המגרש.' : 'ההרשמה שלך נמצאת בבדיקה. נחזור אליך בקרוב עם אישור בוואטסאפ.')));
 }
 function App() {
-const [view, setView] = useState(() => gameParam() || window.__earlyNav === 'players' ? 'players' : 'home');
+const [view, setView] = useState(() => window.LeagueAlertId() ? 'adminLogin' : gameParam() || window.__earlyNav === 'players' ? 'players' : 'home');
 const [selectedGame,setSelectedGame] = useState(gameParam);
 const synced = useRef(false);
 const requestNumber = useRef(0);
@@ -841,6 +847,51 @@ const [approvalDialog, setApprovalDialog] = useState(null);
 const [eventDetail, setEventDetail] = useState(null);
 const [notifyDialog, setNotifyDialog] = useState(null);
 const [rejectDialog, setRejectDialog] = useState(null);
+const [focusAlert,setFocusAlert]=useState(null);
+function openAlert(item) {
+ if (!user) return;
+ setApprovalDialog(null);setNotifyDialog(null);setRejectDialog(null);setEventDetail(null);
+ const hub=item.kind==='player'||item.kind==='signup';
+ setFocusAlert({kind:item.kind,target:item.target_id,view:hub?'players':'admin',nonce:Date.now()});
+ if(hub) openGame(null,true);
+ else {
+   setView('admin');
+   if(item.kind==='member')loadMembers();
+   else loadData(true);
+ }
+}
+useEffect(()=>{
+ if(!focusAlert)return;
+ if(!user || view!==focusAlert.view){setFocusAlert(null);return;}
+ const signup=focusAlert.kind==='signup';
+ const id=(signup?'game-':'league-'+focusAlert.kind+'-')+focusAlert.target;
+ let frame;
+ const observer=new MutationObserver(find);
+ const timeout=setTimeout(()=>{
+  observer.disconnect();
+  showToast('ההרשמה כבר טופלה או שאינה זמינה');
+ },8000);
+ function find(){
+  const card=document.getElementById(id);
+  if(!card)return;
+  observer.disconnect();
+  clearTimeout(timeout);
+  if(signup){
+   const past=card.closest('.league-past');
+   const panel=card.querySelector('details.yfm-admin');
+   if(past)past.open=true;
+   if(panel)panel.open=true;
+  }
+  frame=requestAnimationFrame(()=>{
+   card.tabIndex=-1;
+   card.focus({preventScroll:true});
+   card.scrollIntoView({block:'center'});
+  });
+ }
+ observer.observe(document.querySelector('main'),{childList:true,subtree:true});
+ find();
+ return ()=>{observer.disconnect();clearTimeout(timeout);cancelAnimationFrame(frame);};
+},[focusAlert,user?.id,view]);
 const [autoApprove, setAutoApprove] = useState(() => {
 try {
 return localStorage.getItem('auto_approve') === 'true';
@@ -896,6 +947,7 @@ const setChannel = supabase.channel('set-rt').on('postgres_changes', { event: '*
 return () => { supabase.removeChannel(regChannel); supabase.removeChannel(setChannel); };
 }, [user?.id]);
 const userId = user ? user.id : null;
+useEffect(()=>{if(userId&&view==='adminLogin')setView('admin');},[userId,view]);
 useEffect(() => {
 if (!userId) {
 setMembers([]);
@@ -1234,6 +1286,7 @@ setView('admin');
 return null;
 }
 async function logout() {
+await window.LeaguePush.disconnect(supabase);
 let error;
 try {
 ({ error } = await supabase.auth.signOut());
@@ -1252,10 +1305,10 @@ approvalDialog && __h(ApprovalDialog, { reg: approvalDialog, registrations: regi
 notifyDialog && __h(NotifyDialog, { reg: notifyDialog, onClose: () => setNotifyDialog(null) }),
 rejectDialog && __h(RejectDialog, { reg: rejectDialog, onClose: () => setRejectDialog(null), onReject: rejectRegistration }),
 eventDetail && __h(EventDetailDialog, { event: eventDetail, onOpenGame: openGame, onClose: () => setEventDetail(null), isAdmin: !!user, onApprove: () => smartApprove(eventDetail), onReject: () => { setEventDetail(null); setRejectDialog(eventDetail); }, onDelete: () => deleteRegistration(eventDetail.id), onEdit: () => { setEventDetail(null); setApprovalDialog(eventDetail); } }),
-__h(Header, { user: user, onHome: () => setView('home'), onAdmin: () => setView(user ? 'admin' : 'adminLogin'), onLogout: logout }),
+__h(Header, { user: user,alerts:user&&__h(window.LeagueAdminAlerts,{key:user.id,userId:user.id,db:supabase,onOpen:openAlert,showToast}), onHome: () => setView('home'), onAdmin: () => setView(user ? 'admin' : 'adminLogin'), onLogout: logout }),
 __h("main", { className: "max-w-5xl mx-auto" },
 view === 'home' && __h(Home, { registrations: registrations, loading: loading, loadError: loadError, onRetry: () => { setLoading(true); loadData(); }, onRegister: startBookingFlow, bookingBusy: wantBooking, onPlayers: () => openGame(), openGame, onEventClick: setEventDetail }),
-view === 'players' && __h(PlayersHub, { key:(manage?'manager':selectedGame||'enrol'),selectedGame, manage, user: user, settings: settings, showToast: showToast, onBack: () => setView(manage && user ? 'admin':'home') }),
+view === 'players' && __h(PlayersHub, { key:(manage?'manager'+(focusAlert?.nonce||''):selectedGame||'enrol'),alertKind:manage?focusAlert?.kind:null,selectedGame, manage, user: user, settings: settings, showToast: showToast, onBack: () => setView(manage && user ? 'admin':'home') }),
 view === 'phoneCheck' && __h(PhoneCheckView, { initialPhone: pendingPhone, onBack: () => setView('home'), onCheck: handlePhoneCheck }),
 view === 'memberRegister' && __h(MemberRegisterView, { prefilledPhone: pendingPhone, onBack: switchMember, onSubmit: submitMemberRegistration }),
 view === 'awaitingApproval' && __h(React.Fragment, null,
@@ -1263,10 +1316,10 @@ __h(AwaitingApprovalView, { status: awaitingStatus, onBack: () => setView('home'
 __h("button", { type: "button", onClick: switchMember, className: "block mx-auto text-lime-400 underline py-2" }, "החלפת משתמש")),
 view === 'booking' && __h(RegisterForm, { onSwitchMember: switchMember, registrations: registrations, settings: settings, member: currentMember, onBack: () => { setView('home'); setCurrentMember(null); }, onSubmit: submitRegistration }),
 view === 'adminLogin' && __h(AdminLogin, { onBack: () => setView('home'), onLogin: login }),
-view === 'admin' && user && __h(AdminPanel, { pending: pending, approved: approved, rejected: rejected, archived: archived, members: members, settings: settings, autoApprove: autoApprove, onToggleAutoApprove: toggleAutoApprove, onApprove: smartApprove, onReject: (r) => setRejectDialog(r), onDelete: deleteRegistration, onEdit: (r) => setApprovalDialog(r), onResetWeek: resetWeek, onApproveMember: approveMember, onBlockMember: blockMember, onUnblockMember: unblockMember, onDeleteMember: deleteMember, onSaveSetting: saveSetting, onPlayers: () => openGame(null,true), showToast, onChanged: () => loadData(true), openGame })),
+view === 'admin' && user && __h(AdminPanel, { key:focusAlert?.nonce||'admin', pending: pending, approved: approved, rejected: rejected, archived: archived, members: members, settings: settings, autoApprove: autoApprove, onToggleAutoApprove: toggleAutoApprove, onApprove: smartApprove, onReject: (r) => setRejectDialog(r), onDelete: deleteRegistration, onEdit: (r) => setApprovalDialog(r), onResetWeek: resetWeek, onApproveMember: approveMember, onBlockMember: blockMember, onUnblockMember: unblockMember, onDeleteMember: deleteMember, onSaveSetting: saveSetting, onPlayers: () => openGame(null,true), showToast, onChanged: () => loadData(true), openGame })),
 __h("footer", { className: "border-t border-stone-800 mt-16 py-6 text-center text-xs text-stone-600" }, "\u26BD \u05DC\u05D9\u05D2\u05EA \u05D4\u05DE\u05D2\u05E8\u05E9")));
 }
-function Header({ user, onHome, onAdmin, onLogout }) {
+function Header({ user, alerts, onHome, onAdmin, onLogout }) {
 return (__h("header", { className: "border-b border-lime-500/10" },
 __h("div", { className: "max-w-5xl mx-auto px-4 py-4 flex items-center justify-between" },
 __h("div", { onClick: onHome, className: "cursor-pointer flex items-center gap-2" },
@@ -1274,8 +1327,8 @@ __h("div", { className: "w-9 h-9 rounded-full bg-lime-400 flex items-center just
 __h("div", null,
 __h("h1", { className: "text-2xl font-black leading-none font-display text-stone-100" }, "\u05DC\u05D9\u05D2\u05EA \u05D4\u05DE\u05D2\u05E8\u05E9"),
 __h("p", { className: "text-[10px] text-lime-400 uppercase tracking-widest" }, "FOOTBALL LEAGUE"))),
-user ? (__h("div", { className: "flex items-center gap-3" },
-__h("button", { onClick: onAdmin, className: "text-lime-400 hover:text-lime-300 text-sm font-bold" }, "\uD83D\uDEE1\uFE0F \u05E0\u05D9\u05D4\u05D5\u05DC"),
+user ? (__h("div", { className: "flex items-center gap-2" }, alerts,
+__h("button", { onClick: onAdmin, className: "whitespace-nowrap text-lime-400 hover:text-lime-300 text-sm font-bold" }, "\uD83D\uDEE1\uFE0F \u05E0\u05D9\u05D4\u05D5\u05DC"),
 __h("button", { onClick: onLogout, className: "text-stone-400 hover:text-red-400 text-sm" }, "\uD83D\uDEAA"))) : (__h("button", { onClick: onAdmin, className: "text-stone-500 hover:text-lime-400 text-sm" }, "\uD83D\uDEE1\uFE0F \u05DE\u05E0\u05D4\u05DC\u05D9\u05DD")))));
 }
 function Home({ openGame, registrations: allRegistrations, loading, loadError, onRetry, onRegister, bookingBusy, onPlayers, onEventClick }) {
@@ -1666,7 +1719,7 @@ const style = MEMBER_STATUS_STYLES[member.status] || MEMBER_STATUS_STYLES.pendin
 const waLink = member.status === 'approved'
 ? buildWhatsAppMemberApproveLink(member)
 : 'https://api.whatsapp.com/send/?phone=' + formatPhoneForWhatsApp(member.phone);
-return (__h("div", { className: `${style.bg} border ${style.border} rounded-lg p-3` },
+return (__h("div", { id:'league-member-'+member.id, className: `${style.bg} border ${style.border} rounded-lg p-3` },
 __h("div", { className: "flex items-start justify-between gap-2" },
 __h("div", { className: "flex-1 min-w-0" },
 __h("div", { className: `text-base font-bold ${style.text}` }, member.full_name),
@@ -1777,7 +1830,7 @@ open && (items.length === 0 ? (__h("p", { className: "text-stone-500 text-center
 }
 function PendingCard({ reg, onApprove, onReject }) {
 const rejectLink = buildWhatsAppRejectLink(reg);
-return (__h("div", { className: "bg-blue-950/20 border border-blue-500/30 rounded-lg p-4" },
+return (__h("div", { id:'league-booking-'+reg.id, className: "bg-blue-950/20 border border-blue-500/30 rounded-lg p-4" },
 __h("div", { className: "flex items-start justify-between mb-3" },
 __h("div", null,
 __h("span",{className:"text-xs text-stone-400"}, dateLabel(reg.match_date)),
@@ -1815,7 +1868,7 @@ __h("button", { onClick: () => onReject(reg), className: "bg-red-900/40 hover:bg
 function ApprovedCard({ g, onEdit, onReject, onDelete }) {
 const waLink = buildWhatsAppApproveLink(g);
 const emailLink = buildEmailApproveLink(g);
-return (__h("div", { className: "bg-stone-900/60 border-r-4 border-lime-400 rounded-lg p-4" },
+return (__h("div", { id:'league-booking-'+g.id, className: "bg-stone-900/60 border-r-4 border-lime-400 rounded-lg p-4" },
 __h("div", { className: "flex items-start justify-between mb-2" },
 __h("div", null,
 __h("span",{className:"text-xs text-stone-400"}, dateLabel(g.match_date)),
@@ -2228,7 +2281,7 @@ function RankingList({isAdmin,players,me,phone,onSaved,showToast}) {
 function PlayerAdminCard({ player, onApprove, onBlock, onUnblock, onDelete }) {
 const style = MEMBER_STATUS_STYLES[player.status] || MEMBER_STATUS_STYLES.pending;
 const waLink = player.status === 'approved' ? buildWhatsAppPlayerApproveLink(player) : 'https://api.whatsapp.com/send/?phone=' + formatPhoneForWhatsApp(player.phone);
-return (__h("div", { className: `${style.bg} border ${style.border} rounded-lg p-3` },
+return (__h("div", { id:'league-player-'+player.id, className: `${style.bg} border ${style.border} rounded-lg p-3` },
 __h("div", { className: "flex items-start justify-between gap-2" },
 __h("div", { className: "flex-1 min-w-0" },
 __h("div", { className: `text-base font-bold ${style.text}` }, player.full_name),
@@ -2252,9 +2305,9 @@ __h(Section, { title: "\u05E9\u05D7\u05E7\u05E0\u05D9\u05DD \u05DE\u05DE\u05EA\u
 __h(Section, { title: "\u05E9\u05D7\u05E7\u05E0\u05D9\u05DD \u05DE\u05D0\u05D5\u05E9\u05E8\u05D9\u05DD", items: approved, status: "approved" }, approved.map(p => __h(PlayerAdminCard, { key: p.id, player: p, onBlock: onBlock, onDelete: onDelete }))),
 blocked.length > 0 && (__h(Section, { title: "\u05E9\u05D7\u05E7\u05E0\u05D9\u05DD \u05D7\u05E1\u05D5\u05DE\u05D9\u05DD", items: blocked, status: "rejected" }, blocked.map(p => __h(PlayerAdminCard, { key: p.id, player: p, onUnblock: onUnblock, onDelete: onDelete }))))));
 }
-function PlayersHub({ selectedGame, manage, user, settings, showToast, onBack }) {
+function PlayersHub({ selectedGame, manage, alertKind, user, settings, showToast, onBack }) {
 const isAdmin = !!user;
-const [tab, setTab] = useState('games');
+const [tab, setTab] = useState(alertKind==='player'?'admin':'games');
 const [phone, setPhone] = useState(remember.player.read);
 const identification = useRef(0);
 const [me, setMe] = useState(null);
@@ -2283,7 +2336,7 @@ useEffect(()=>{
 const managing = isAdmin && manage;
 
 
-const [more,setMore]=useState(false);
+const [more,setMore]=useState(alertKind==='signup');
 useEffect(()=>{
  const tick=()=>setNow(Date.now());
  const t=setInterval(tick,10000);

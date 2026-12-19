@@ -1,0 +1,281 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const key = require('node:crypto').createECDH('prime256v1').generateKeys();
+const script = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+const endpoint = 'https://push.example.test/endpoint';
+const json = { endpoint, keys: { p256dh: 'test-public', auth: 'test-auth' } };
+
+function device({ permission = 'default', answer = 'granted', subscribed = false,
+  enabled = subscribed, fail, userAgent = 'Desktop', standalone = false } = {}) {
+  const log = [];
+  const subscription = {
+    endpoint, toJSON: () => json,
+    async unsubscribe() {
+      log.push('unsubscribe');
+      if (fail === 'unsubscribe') throw Error('Offline');
+      subscribed = false;
+      return true;
+    }
+  };
+  const registration = { pushManager: {
+    async getSubscription() { return subscribed ? subscription : null; },
+    async subscribe(options) {
+      log.push('subscribe');
+      assert.equal(options.userVisibleOnly, true);
+      assert.deepEqual(Buffer.from(options.applicationServerKey), key);
+      subscribed = true;
+      return subscription;
+    }
+  }};
+  const sw = {
+    async getRegistration() { return subscribed ? registration : undefined; },
+    async register(url) { log.push('register'); assert.equal(url, '/admin-push-sw.js'); return registration; },
+    ready: Promise.resolve(registration)
+  };
+  const window = {
+    isSecureContext: true, PushManager: function () {}, Uint8Array, atob, setTimeout, clearTimeout,
+    navigator: { serviceWorker: sw, userAgent, standalone },
+    Notification: {
+      permission,
+      async requestPermission() {
+        log.push('request');
+        this.permission = answer;
+        return answer;
+      }
+    }
+  };
+  window.window = window;
+  vm.runInNewContext(script('admin-push.js'), window);
+  const db = {
+    async rpc(name, args) {
+      log.push(name);
+      if (fail === name) return { error: { message: 'Offline' } };
+      if (name === 'admin_push_key') return { data: key.toString('base64url') };
+      if (name === 'admin_push_subscribe') {
+        assert.deepEqual(structuredClone(args), { p_subscription: json });
+        enabled = true;
+      } else {
+        assert.deepEqual(structuredClone(args), { p_endpoint: endpoint });
+        if (name === 'admin_push_enabled') return { data: enabled };
+        assert.equal(name, 'admin_push_unsubscribe');
+        enabled = false;
+      }
+      return { data: null, error: null };
+    }
+  };
+  return { api: window.LeaguePush, window, log, db, subscribed: () => subscribed };
+}
+
+test('checking status neither prompts nor registers a worker, even at login', async () => {
+  const d = device();
+  assert.equal(await d.api.status(d.db), 'off');
+  d.window.Notification.permission = 'granted';
+  assert.equal(await d.api.status(d.db), 'off');
+  assert.deepEqual(d.log, []);
+  for (const enabled of [true, false]) {
+    const current = device({ permission: 'granted', subscribed: true, enabled });
+    assert.equal(await current.api.status(current.db), enabled ? 'on' : 'off');
+    assert.deepEqual(current.log, ['admin_push_enabled']);
+  }
+});
+
+test('a click prompts immediately, subscribes with the supplied VAPID key, then enables status', async () => {
+  const d = device();
+  const result = d.api.toggle(d.db, 'off');
+  assert.deepEqual(d.log, ['request']);
+  assert.equal(await result, 'on');
+  assert.equal(await d.api.status(d.db), 'on');
+  assert.equal(d.log.filter(x => x === 'subscribe').length, 1);
+  assert.ok(d.log.includes('admin_push_subscribe'));
+});
+
+test('a dismissed or denied prompt cannot create a subscription', async () => {
+  for (const answer of ['default', 'denied']) {
+    const d = device({ answer });
+    assert.equal(await d.api.toggle(d.db, 'off'), answer === 'denied' ? 'denied' : 'off');
+    assert.deepEqual(d.log, ['request']);
+  }
+  const d = device({ permission: 'denied' });
+  assert.equal(await d.api.status(d.db), 'denied');
+  assert.equal(await d.api.toggle(d.db, 'off'), 'denied');
+  assert.deepEqual(d.log, []);
+});
+
+test('iOS requires Home Screen mode and unsupported browsers do not prompt', async () => {
+  const d = device({ userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit Safari' });
+  assert.equal(await d.api.status(d.db), 'install');
+  assert.equal(await d.api.toggle(d.db, 'off'), 'install');
+  d.window.navigator.standalone = true;
+  assert.equal(await d.api.status(d.db), 'off');
+  delete d.window.PushManager;
+  assert.equal(await d.api.toggle(d.db, 'off'), 'unsupported');
+  assert.deepEqual(d.log, []);
+});
+
+test('reactivation saves a local subscription missing on the server without a second prompt', async () => {
+  const d = device({ permission: 'granted', subscribed: true, enabled: false });
+  assert.equal(await d.api.toggle(d.db, 'off'), 'on');
+  assert.equal(await d.api.status(d.db), 'on');
+  assert.ok(!d.log.includes('subscribe') && !d.log.includes('request'));
+});
+
+test('a rotated server key replaces the stale endpoint once even on a double click', async () => {
+  const d = device({ permission: 'granted', subscribed: true, enabled: false });
+  const { pushManager } = await d.window.navigator.serviceWorker.ready;
+  const old = await pushManager.getSubscription();
+  const previous = require('node:crypto').createECDH('prime256v1').generateKeys();
+  old.options = { applicationServerKey: Uint8Array.from(previous).buffer };
+  const results = await Promise.all([d.api.toggle(d.db, 'off'), d.api.toggle(d.db, 'off')]);
+  assert.deepEqual(results, ['on', 'on']);
+  for (const action of ['unsubscribe', 'admin_push_unsubscribe', 'subscribe', 'admin_push_subscribe']) {
+    assert.equal(d.log.filter(x => x === action).length, 1);
+  }
+});
+
+test('failed or missing server configuration does not leave a new subscription behind', async () => {
+  for (const fail of ['admin_push_key', 'admin_push_subscribe']) {
+    const d = device({ permission: 'granted', fail });
+    assert.equal(await d.api.toggle(d.db, 'off'), 'error');
+    assert.equal(d.subscribed(), false);
+  }
+  const d = device({ permission: 'granted' });
+  assert.equal(await d.api.toggle({ rpc: async () => ({ data: null }) }, 'off'), 'error');
+  assert.ok(!d.log.includes('subscribe'));
+});
+
+test('opt-out and explicit logout remove both copies without prompting or registering', async () => {
+  for (const logout of [false, true]) {
+    const d = device({ permission: 'granted', subscribed: true });
+    if (logout) await d.api.disconnect(d.db);
+    else assert.equal(await d.api.toggle(d.db, 'on'), 'off');
+    assert.equal(d.subscribed(), false);
+    assert.deepEqual(d.log.sort(), ['admin_push_unsubscribe', 'unsubscribe']);
+    assert.equal(await d.api.status(d.db), 'off');
+  }
+});
+
+test('logout tries both removals even if one fails and cancels a pending opt-in', async () => {
+  for (const fail of ['admin_push_unsubscribe', 'unsubscribe']) {
+    const d = device({ permission: 'granted', subscribed: true, fail });
+    await d.api.disconnect(d.db);
+    assert.deepEqual(d.log.sort(), ['admin_push_unsubscribe', 'unsubscribe']);
+    assert.equal(await d.api.status(d.db), 'off');
+  }
+  const d = device();
+  const enabling = d.api.toggle(d.db, 'off');
+  await d.api.disconnect(d.db);
+  assert.notEqual(await enabling, 'on');
+  assert.equal(d.subscribed(), false);
+});
+
+test('a late save after explicit logout is undone on both sides', async () => {
+  const d = device({ permission: 'granted' });
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  const db = { async rpc(name, args) {
+    if (name === 'admin_push_subscribe') { started.resolve(); await resume.promise; }
+    return d.db.rpc(name, args);
+  }};
+  const enrolling = d.api.toggle(db, 'off');
+  await started.promise;
+  await d.api.disconnect(db);
+  resume.resolve();
+  assert.equal(await enrolling, 'off');
+  assert.equal(d.subscribed(), false);
+  assert.equal((await db.rpc('admin_push_enabled', { p_endpoint: endpoint })).data, false);
+});
+
+const id = '32143214-5678-42bc-a234-123456789abc';
+const origin = 'https://league.example.test';
+const target = origin + '/?alert=' + id;
+
+function worker(windows = []) {
+  const events = {}, notices = [], opened = [];
+  const self = {
+    location: new URL(origin + '/admin-push-sw.js'),
+    registration: { showNotification: async (title, options) => notices.push({ title, options }) },
+    clients: { matchAll: async () => windows, openWindow: async url => opened.push(url) },
+    addEventListener: (type, handler) => { events[type] = handler; }
+  };
+  vm.runInNewContext(script('admin-push-sw.js'), { self, URL });
+  async function dispatch(type, data) {
+    let work;
+    events[type]({ ...data, waitUntil: task => { work = task; } });
+    await work;
+  }
+  return {
+    events, notices, opened,
+    push: payload => dispatch('push', { data: { json: () => JSON.parse(payload) } }),
+    click: data => dispatch('notificationclick', { notification: { data, close() {} } })
+  };
+}
+
+test('worker handles only real push and click events and never includes personal payload fields', async () => {
+  const w = worker();
+  assert.deepEqual(Object.keys(w.events).sort(), ['notificationclick', 'push']);
+  for (const kind of ['player', 'member', 'booking', 'signup']) {
+    await w.push(JSON.stringify({ id, kind, name: 'DO_NOT_SHOW', body: 'DO_NOT_SHOW', url: 'https://evil.test' }));
+  }
+  assert.equal(w.notices.length, 4);
+  assert.equal(w.notices[3].options.body, 'הרשמה חדשה למשחק');
+  for (const n of w.notices) {
+    assert.match(n.title + n.options.body, /[א-ת]/);
+    assert.doesNotMatch(JSON.stringify(n), /DO_NOT_SHOW|evil/);
+    assert.ok(n.options.tag.includes(id));
+    assert.equal(n.options.icon, '/league-icon.png');
+    assert.deepEqual(structuredClone(n.options.data), { id });
+  }
+});
+
+test('malformed push payloads and forged notification IDs cannot open links', async () => {
+  const w = worker();
+  for (const payload of ['bad', 'null', JSON.stringify({ id, kind: 'constructor' }),
+    JSON.stringify({ id: id + '&evil=1', kind: 'player' })]) await w.push(payload);
+  for (const data of [null, { id: [id] }, { id: '//evil.test' }, { id: id + '#evil' }]) await w.click(data);
+  assert.deepEqual(w.notices, []);
+  assert.deepEqual(w.opened, []);
+});
+
+test('a click routes to a verified local alert on an existing tab or a new window', async () => {
+  const w = worker([{ url: 'https://evil.test/' }]);
+  await w.click({ id, url: 'https://evil.test' });
+  assert.deepEqual(w.opened, [target]);
+  const log = [];
+  const tab = { url: origin + '/', navigate: async url => { log.push(url); return tab; }, focus: async () => log.push('focus') };
+  const existing = worker([tab]);
+  await existing.click({ id });
+  assert.deepEqual(log, [target, 'focus']);
+  assert.deepEqual(existing.opened, []);
+});
+
+test('a tab closed during navigation does not swallow the alert', async () => {
+  const w = worker([{ url: origin + '/', navigate: async () => { throw Error('Closed'); } }]);
+  await w.click({ id });
+  assert.deepEqual(w.opened, [target]);
+});
+
+test('a tab without a usable URL cannot prevent opening the same-origin alert', async () => {
+  const w = worker([{ url: '', navigate() {} }, { url: 'about:blank', navigate() {} }]);
+  await w.click({ id });
+  assert.deepEqual(w.opened, [target]);
+});
+
+test('an alert cannot replace another origin, a game, or a non-home page', async () => {
+  const navigated = [];
+  const windows = ['https://other.test/', origin + '/form', origin + '/?game=123', origin + '/#profile']
+    .map(url => ({ url, navigate: async () => navigated.push(url) }));
+  const w = worker(windows);
+  await w.click({ id });
+  assert.deepEqual(navigated, []);
+  assert.deepEqual(w.opened, [target]);
+});
+
+test('an existing tab for the exact alert is focused without a reload', async () => {
+  let focused = false;
+  const w = worker([{ url: target, focus: async () => { focused = true; } }]);
+  await w.click({ id });
+  assert.equal(focused, true);
+  assert.deepEqual(w.opened, []);
+});

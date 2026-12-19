@@ -10,12 +10,19 @@ if(sessionStorage.getItem('incomplete')){
  state.member={...state.member,needs_age:true,needs_foot:true};
  sessionStorage.removeItem('incomplete');
 }
+state.alerts=[];
+if(window.startAsManager){state.admin=true;state.alerts=window.startAsManager;}
 const getSession=()=>({data:{session:state.admin?{user:{id:'local-admin'}}:null}});
 window.supabase={createClient(){return {
 auth:{getSession:async()=>getSession(),onAuthStateChange(cb){state.userEvent=cb;return {data:{subscription:{unsubscribe(){}}}}}},
 channel:()=>({on(ev,f,cb){state.callbacks[f.table]=cb;return this},subscribe(){return this}}),removeChannel(){},
 from(table){let action='',args;return {select(){return this},eq(){return this},is(){return this},single(){return this},order(){return this},limit(){return this},gte(){return this},in(){return this},lte(){return this},range(){return this},update(x){action='update';args=x;return this},then(res){if(action==='update'){state.updates.push({table,num:args.teams?.map(t=>t.players.length)});Object.assign(db[table][0],args)}return Promise.resolve({data:JSON.parse(JSON.stringify(db[table])),error:null}).then(res)}}},
 async rpc(name,args){
+ if(name==='admin_recent_alerts')return {data:state.alerts.filter(a=>!args?.p_id||a.id===args.p_id).map(a=>({...a}))};
+ if(name==='admin_alerts_read'){
+   for(const a of state.alerts)if(args.p_ids.includes(a.id))a.read_at=new Date().toISOString();
+   return {data:null};
+ }
  if(name==='league_register'){
    state.sent=args;
    state.member={...players[12],needs_age:false,needs_foot:false};
@@ -166,4 +173,63 @@ test('peer half-stars stay private and an admin can rate independently of a reme
  await row.locator('button[aria-label="דירוג 4.5 מתוך 5"][aria-checked=true]').waitFor();
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  assert.deepEqual(errors,[]);
+});
+
+test('admin receives and opens registrations once, real-time across screens, and stops on sign out',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:340,height:760},timezoneId:'Asia/Jerusalem'});
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4000);
+ await routeFixture(p);await p.goto(base);
+ const bell=p.getByRole('button',{name:/התראות מנהלים/});
+ const pop=p.locator('.yfa-message');
+ const click=name=>p.getByRole('button',{name}).first().click();
+ await p.waitForFunction(()=>!!window.scenario?.userEvent);
+ assert.equal(await bell.count(),0);
+ assert.equal(await p.evaluate(()=>!!scenario.callbacks.admin_alerts),false);
+ await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
+ await bell.waitFor();
+ await p.waitForFunction(()=>!!scenario.callbacks.admin_alerts);
+ const receive=async (kind,target_id,id)=>p.evaluate(({kind,target_id,id})=>{
+   const row={id,kind,name:'בדיקת ליגה',target_id,status:'pending',game_date:'2099-01-23',start_time:'20:00',created_at:new Date().toISOString()};
+   if(kind==='member')testdb.members.push({id:target_id,status:'pending',full_name:'בדיקת ליגה',phone:'0000000000'});
+   if(kind==='booking')testdb.registrations.push({id:target_id,status:'pending',team_name:'בדיקת ליגה',phone:'0000000000',match_date:scenario.today,created_at:row.created_at});
+   scenario.alerts.unshift(row);
+   scenario.callbacks.admin_alerts({eventType:'INSERT',new:row});
+ },{kind,target_id,id});
+ await receive('player','p1','alert1');await pop.waitFor();
+ assert.match(await pop.innerText(),/שחקן/);
+ assert.match(await pop.innerText(),/בדיקת ליגה/);
+ await click('פתיחת ההתראה');
+ await p.locator('#league-player-p1').waitFor();await p.waitForFunction(()=>scenario.alerts[0].read_at);
+ await receive('signup',mainId,'alert2');
+ await pop.waitFor();assert.match(await pop.innerText(),/20:00/);await click('פתיחת ההתראה');
+ await p.locator('.yfm-admin[open]').first().waitFor();
+ await receive('member','m1','alert3');await pop.waitFor();await click('פתיחת ההתראה');
+ await p.locator('#league-member-m1').waitFor();
+ await receive('booking','r1','alert4');await pop.waitFor();await click('סגירת ההתראה');
+ await p.evaluate(()=>scenario.callbacks.admin_alerts({eventType:'INSERT',new:scenario.alerts[0]}));
+ await p.waitForTimeout(250);assert.equal(await pop.count(),0);
+ await bell.click();await p.locator('.yfa-event').first().click();await p.locator('#league-booking-r1').waitFor();
+ await receive('member','m2','alert5');await pop.waitFor();await bell.click();await click('סימון הכול כנקרא');
+ await p.waitForFunction(()=>scenario.alerts.every(a=>!!a.read_at));
+ await p.keyboard.press('Escape');await pop.waitFor({state:'hidden'});
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await p.evaluate(()=>{scenario.admin=false;scenario.userEvent('SIGNED_OUT',null)});
+ await bell.waitFor({state:'detached'});assert.equal(await pop.count(),0);assert.deepEqual(errors,[]);
+});
+
+test('a device alert link resolves only for an authenticated administrator',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:375,height:812},timezoneId:'Asia/Jerusalem'});p.setDefaultTimeout(4500);
+ await routeFixture(p);
+ const id='ac080206-1132-4cd9-b3e6-d8ab6a558fe5';
+ await p.goto(base+'?alert='+id);
+ await p.locator('input[type=password]').waitFor();
+ assert.equal(await p.locator('.yfa-bell').count(),0);
+ await p.addInitScript(id=>{window.startAsManager=[{id,kind:'player',name:'בדיקה',target_id:'p2',status:'approved',created_at:new Date().toISOString()}]},id);
+ await p.goto(base+'?alert='+id);
+ await p.locator('#league-player-p2').waitFor();
+ await p.waitForFunction(()=>scenario.alerts[0].read_at);
+ assert.equal(new URL(p.url()).searchParams.has('alert'),false);
+ assert.equal(await p.locator('.yfa-message').count(),0);
 });
