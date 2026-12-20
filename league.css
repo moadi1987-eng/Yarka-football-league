@@ -64,3 +64,31 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,su
 .league-rate-control{border-top:1px solid #302e29;margin-top:10px;padding-top:10px;justify-content:space-between}
 .league-rate-control .yfr-input{max-width:390px}
 @media(max-width:540px){.league-rate-control{flex-direction:column;align-items:stretch;gap:4px}.league-rating-card{padding:12px}}
+
+/* League-wide rating entry, directory and administrator sharing. */
+.league-home-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;max-width:760px;margin:24px auto 0}
+.league-home-actions button{width:100%;padding:14px 6px;justify-content:center}
+.league-home-rate{border:2px solid #e6b444;background:#251f12;color:#fcd36a;border-radius:6px;font-size:24px;font-weight:900;line-height:32px;letter-spacing:.04em}
+.league-home-rate:hover{background:#362c17}
+.league-rating-intro{color:#d6d3d1;line-height:1.55;margin:0 0 18px}
+.league-rating-tools{display:grid;gap:10px;min-width:0}
+.league-rating-tools input{min-width:0;width:100%;padding:11px 13px;background:#151513;color:#fafaf9;font-size:16px;border:1px solid #474640;border-radius:10px}
+.league-rating-tools>div,.league-rating-share{display:flex;gap:7px;align-items:stretch}
+.league-rating-tools button,.league-rating-share>*{flex:1;display:flex;align-items:center;justify-content:center;background:#201f1d;color:#e7e5e4;border:1px solid #46453e;min-height:44px;border-radius:10px;padding:8px 5px;text-align:center;font-size:14px;line-height:1.35;font-weight:700}
+.league-rating-tools button[aria-pressed=true]{background:#263616;color:#bef264;border-color:#84ad39}
+.league-rating-tools :focus-visible,.league-rating-share :focus-visible,.league-progress-link:focus-visible,.league-home-rate:focus-visible{outline:2px solid #bef264;outline-offset:2px}
+.league-rating-empty{color:#d6d3d1;text-align:center;padding:18px 5px}
+.league-rating-share{margin-bottom:18px}
+.league-rating-share a{color:#c4ffd4;background:#123922;border-color:#2c8752}
+.league-rating-share>*:hover{filter:brightness(1.24)}
+.league-progress-link{display:flex;width:100%;align-items:center;justify-content:space-between;gap:10px;padding:15px 16px;margin-bottom:18px;text-align:right;border:1px solid #64502a;border-radius:10px;color:#fcd36a;font-weight:700;background:#1d1a13}
+.league-progress-link:hover{background:#272316}
+.league-progress-link p{color:#d6d3d1;font-size:13px;margin-top:3px;font-weight:400}
+@media(max-width:680px){
+ .league-home-actions{max-width:435px;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 10px}
+ .league-home-actions>div:first-child{grid-column:1/-1}
+ .league-home-actions button{line-height:1.2;font-size:clamp(19px,5.4vw,23px);padding:14px 3px;letter-spacing:0}
+ .league-home-actions>div:not(:first-child)>div{font-size:11px;line-height:1.35}
+ .league-home-actions>div:first-child>div{display:none}
+ .league-rating-tools button{font-size:13px}
+}

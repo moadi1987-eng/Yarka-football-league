@@ -25,8 +25,13 @@ async rpc(name,args){
  }
  if(name==='league_register'){
    state.sent=args;
-   state.member={...players[12],needs_age:false,needs_foot:false};
+   state.member={...(state.memberForSignup||players[12]),needs_age:false,needs_foot:false};
    return {data:state.member};
+ }
+ if(name==='admin_rating_progress'){
+   state.progressCalls=(state.progressCalls||0)+1;
+   if(!state.admin)return {error:{code:'42501'}};
+   return {data:players.map(({id,full_name})=>({id,full_name,rated_ids:id===state.member?.id?Object.keys(state.votes):[]}))};
  }
  if(name==='player_my_ratings'||name==='admin_my_ratings'){
    const ratings=name==='admin_my_ratings'?state.managerVotes:state.votes;
@@ -232,4 +237,102 @@ test('a device alert link resolves only for an authenticated administrator',asyn
  await p.waitForFunction(()=>scenario.alerts[0].read_at);
  assert.equal(new URL(p.url()).searchParams.has('alert'),false);
  assert.equal(await p.locator('.yfa-message').count(),0);
+});
+
+test('league ratings work without a game for 42 players, with search, saved edits and a private manager report',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:320,height:760},timezoneId:'Asia/Jerusalem'});
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(5000);
+ await routeFixture(p);
+ const click=async pattern=>p.getByRole('button',{name:pattern}).first().click();
+ await p.goto(base+'?ratings=1');
+ await p.getByRole('heading',{name:'דירוג שחקנים',exact:true}).waitFor();
+ await p.evaluate(()=>{
+   testdb.game_signups.length=0;testdb.games.length=0;
+   for(let i=15;i<42;i++)testdb.players.push({...testdb.players[0],id:'p'+i,full_name:'שחקן '+(i+1)});
+   scenario.votes.p0=3.5;
+ });
+ await p.locator('#player-phone-input').fill('0000000000');await click(/המשך/);
+ await p.getByText('דירגת 1 מתוך 41',{exact:true}).waitFor();
+ const rows=p.locator('[data-rating-id]');
+ assert.equal(await rows.count(),41);
+ assert.equal(await p.locator('[data-rating-id=p12],[data-game-id],[data-average]').count(),0);
+ await click(/נותרו לדירוג/);
+ assert.equal(await rows.count(),40);
+ const search=p.getByRole('searchbox');
+ await search.fill('שחקן 42');
+ assert.equal(await rows.count(),1);
+ await rows.locator('button[aria-label="דירוג 4.5 מתוך 5"]').click();
+ await p.getByText('דירגת 2 מתוך 41',{exact:true}).waitFor();
+ assert.equal(await rows.count(),0);
+ await search.fill('');await click(/כבר דירגתי/);
+ assert.equal(await rows.count(),2);
+ await p.locator('[data-rating-id=p0] button[aria-label="דירוג 4 מתוך 5"]').click();
+ await p.waitForFunction(()=>scenario.votes.p0===4);
+ await click(/סיום הדירוג/);
+ assert.equal(p.url(),base);
+ await p.locator('button[data-nav=ratings]').click();
+ await p.getByText('דירגת 2 מתוך 41',{exact:true}).waitFor();
+ assert.equal(p.url(),base+'?ratings=1');
+ assert.equal(await p.locator('[data-rating-id=p0] [aria-checked=true]').getAttribute('aria-label'),'דירוג 4 מתוך 5');
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ assert.deepEqual(await p.evaluate(()=>[testdb.game_signups.length,scenario.progressCalls||0,scenario.votes]),[0,0,{p0:4,p41:4.5}]);
+ await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
+ await click(/ניהול$/);await click(/מעקב דירוגים/);
+ await p.getByRole('button',{name:/שחקן 13 · דירג 2 מתוך 41/}).waitFor();
+ const share=new URL(await p.locator('a[href*="whatsapp.com"]').first().getAttribute('href'));
+ assert.ok(share.searchParams.get('text').includes(base+'?ratings=1'));
+ assert.ok(!share.searchParams.get('text').includes('game='));
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await p.evaluate(()=>{scenario.admin=false;scenario.userEvent('SIGNED_IN',{user:{id:'other'}})});
+ await p.getByText(/לא הצלחנו לטעון את ההתקדמות/).waitFor();
+ assert.equal(await p.locator('.yfpr-player').count(),0);
+ await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
+ await p.getByRole('button',{name:/שחקן 13 · דירג 2 מתוך 41/}).waitFor();
+ await click(/חזרה לניהול/);
+ await p.getByRole('heading',{name:'פאנל ניהול'}).waitFor();
+ assert.deepEqual(errors,[]);
+});
+
+test('league ratings wait for player approval and never sign anyone up for a game',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage();p.setDefaultTimeout(4000);await routeFixture(p);await p.goto(base);
+ await p.evaluate(()=>{scenario.member.status='pending';testdb.game_signups.length=0});
+ await p.locator('button[data-nav=ratings]').click();
+ await p.locator('#player-phone-input').fill('0000000000');await p.getByRole('button',{name:/המשך/}).first().click();
+ const refresh=p.getByRole('button',{name:/בדוק שוב/});await refresh.waitFor();
+ assert.equal(await p.locator('[data-rating-id]').count(),0);
+ await p.evaluate(()=>{scenario.member={...scenario.member,status:'approved'}});await refresh.click();
+ await p.locator('[data-rating-id]').first().waitFor();
+ assert.equal(await p.evaluate(()=>testdb.game_signups.length),0);
+ await p.goBack();await p.locator('button[data-nav=ratings]').waitFor();
+ await p.goForward();await p.locator('[data-rating-id]').first().waitFor();
+});
+
+test('a first-time player can complete league ratings and later rate only a new peer',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:375,height:760}});
+ p.setDefaultTimeout(4500);await routeFixture(p);await p.goto(base+'?ratings=1');
+ const click=name=>p.getByRole('button',{name}).first().click();
+ await p.evaluate(()=>{
+   scenario.member=null;testdb.games.length=0;testdb.game_signups.length=0;
+   scenario.memberForSignup=testdb.players[12];
+   testdb.players.splice(1,14,scenario.memberForSignup);
+ });
+ await p.locator('#player-phone-input').fill('0000000000');await click(/המשך/);
+ await p.locator('#new-player-name').fill('שחקן בדיקה');
+ await p.locator('#new-player-age').fill('31');await click(/^ימין$/);await click(/^שלח הרשמה$/);
+ await p.getByText('דירגת 0 מתוך 1',{exact:true}).waitFor();
+ await p.getByRole('radio',{name:'דירוג 3.5 מתוך 5',exact:true}).click();
+ await p.getByText(/דירגת את כולם!/).waitFor();
+ await click(/נותרו לדירוג/);
+ assert.equal(await p.locator('[data-rating-id]').count(),0);
+ await p.evaluate(()=>{
+   testdb.players.push({...testdb.players[0],id:'new',full_name:'שחקן חדש'});
+   window.dispatchEvent(new Event('focus'));
+ });
+ await p.getByText('דירגת 1 מתוך 2',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-rating-id]').count(),1);
+ assert.equal(await p.locator('[data-rating-id]').getAttribute('data-rating-id'),'new');
+ assert.deepEqual(await p.evaluate(()=>[scenario.votes,testdb.game_signups.length]),[{p0:3.5},0]);
 });
