@@ -14,9 +14,9 @@ A new player without a rating receives the roster average for the calculation, o
 
 ## Player cards and attendance
 
-Open `/?profile=1` or הפרופיל שלי. A phone number is sufficient for the existing match signup flow. To view a private card or change votes, an approved player verifies a device with a code from the manager. The manager opens כרטיסי שחקנים and chooses a player. A new code supersedes previous unredeemed codes, expires in 24 hours and allows five attempts. The private WhatsApp link opens a draft addressed to that player. No SMS provider is required.
+Open `/?profile=1` or הפרופיל שלי. An approved player uses the registered phone number for game signup, profile access and voting. The remember option keeps the phone number on that device. Phone lookup does not verify possession of the number. Anyone who knows it can access the player's card and edit their outgoing votes.
 
-The device stores an opaque session token for up to a year, subject to the remember preference. The database stores a hash. Switching players clears the device and a manager changing the phone number or blocking the player revokes their sessions. A JPEG thumbnail and optional position belong to the profile. Position has no weight in the draw. Only the manager can change the phone number or view the received mean and prepare a private WhatsApp draft containing that mean.
+A player can change their profile photo and optional position. Position has no weight in the draw. The database restricts changes to the registered phone number and access to received averages to the allowlisted manager. In כרטיסי שחקנים, the manager can open a private WhatsApp draft addressed to the selected player's registered mobile number. The draft contains the weighted average and requires manual sending.
 
 Use סימון נוכחות at kickoff or later to mark a registered player present or absent or clear the mark. Bench players can be marked present. Attendance is the fraction present among marked games. The cancellation rate divides withdrawals by marked games plus withdrawals. Declines, unmarked games and unused bench places do not count as absences. Rejoining supersedes a withdrawal. Withdrawals are tracked from the migration onward.
 

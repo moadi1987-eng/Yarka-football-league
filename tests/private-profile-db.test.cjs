@@ -69,4 +69,39 @@ test('private profiles, one-time codes and weighted ratings survive the upgrade'
  assert.equal(Number(other.rating),3.5);assert.equal(other.ratings_count,2);
  assert.equal((await call('league_save_profile',id(1),null,true,{phone:'0501234567'})).phone,'0501234567');
  await as(0);await assert.rejects(call('league_profile',id(1),token,false),forbidden);
+ // Upgrade a populated database. The phone now identifies the player, never the manager.
+ await db.exec('reset role');
+ await db.exec(sql('20261220090000_phone_only_players'));
+ await as(0);
+ for(const fn of ['admin_profile_code(uuid)','league_request_code(text)','league_redeem_code(text,text)','league_forget_device(text)'])
+   assert.equal((await query('select to_regprocedure($1) as fn',[fn]))[0].fn,null);
+ const number='0501234567';
+ const after=await call('league_profile',id(1),'050-123-4567',false);
+ assert.equal(after.full_name,'First Updated');assert.equal(after.role,'defender');
+ assert.equal('rating' in after,false);assert.equal('ratings_count' in after,false);
+ await assert.rejects(call('league_profile',id(1),token,false),forbidden);
+ await assert.rejects(call('league_profile',id(1),'0501111111',false),forbidden);
+ await assert.rejects(call('league_profile',id(2),number,false),forbidden);
+ await assert.rejects(call('league_profile',id(1),number,true),forbidden);
+ await assert.rejects(call('league_save_profile',id(1),number,false,{phone:'0505555555'}),forbidden);
+ assert.equal((await call('league_save_profile',id(1),number,false,{age:32})).age,32);
+ const mine=async()=>(await query('select score from player_my_ratings($1)',[number])).map(r=>Number(r.score));
+ assert.deepEqual(await mine(),[4.5]);
+ await call('player_rate',number,id(2),3.5);
+ assert.deepEqual(await mine(),[3.5]);
+ await assert.rejects(call('player_rate',number,id(1),4));
+ assert.deepEqual(await query('select rating from players_public() where rating is not null'),[]);
+ await as(9);
+ await assert.rejects(call('league_profile',id(2),number,true),forbidden);
+ await as(7);
+ const adminView=await call('league_profile',id(2),null,true);
+ assert.equal(adminView.ratings_count,2);
+ assert.ok(Math.abs(Number(adminView.rating)-(3.5+2*3)/3)<0.001);
+ for(const state of ['pending','blocked']){
+   await db.exec("reset role; update players set status='"+state+"' where id='"+id(1)+"'");
+   await as(0);
+   await assert.rejects(call('league_profile',id(1),number,false),forbidden);
+   await assert.rejects(call('player_rate',number,id(2),4));
+   assert.deepEqual(await mine(),[]);
+ }
 });

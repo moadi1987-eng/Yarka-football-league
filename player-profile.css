@@ -99,7 +99,6 @@
 .yfp-facts div + div, .yfp-counts div + div { border-inline-start: 1px solid #d9f99d29; }
 .yfp-average { color: #fcd36a; font-size: 26px; font-weight: 900; }
 .yfp-share { width: 100%; color: #c9ffdb; background: #123b25; border: 1px solid #318254; margin-top: 14px; }
-.yfp-code { margin: 7px auto -6px; }
 .yfp-counts { margin: 14px 0; color: var(--yfp-muted); }
 .yfp-counts strong { display: block; font-size: 26px; font-weight: 900; line-height: 1.2; color: #fafaf9; }
 .yfp-counts div:first-child strong { color: var(--yfp-accent); }

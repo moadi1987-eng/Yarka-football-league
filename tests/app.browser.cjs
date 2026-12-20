@@ -28,12 +28,9 @@ async rpc(name,args){
    state.member={...(state.memberForSignup||players[12]),needs_age:false,needs_foot:false};
    return {data:state.member};
  }
- if(name==='league_redeem_code')return {data:args.p_code==='12345678'? 'test-device' : null};
- if(name==='league_request_code'){state.requested=true;return {data:null}}
- if(name==='league_forget_device'){state.forgotten=args.p_access;return {data:null}}
- if(name==='admin_profile_code')return {data:{phone:'0501234567',code:'12345678',full_name:'שחקן 1'}};
+ if(['league_redeem_code','league_request_code','league_forget_device','admin_profile_code'].includes(name))throw Error('Obsolete player code RPC');
  if(name==='league_profile'||name==='league_save_profile'){
-   if(args.p_admin?!state.admin:args.p_access!=='test-device')return {error:{code:'42501'}};
+   if(args.p_admin?!state.admin:args.p_access!=='0501234567')return {error:{code:'42501'}};
    if(name==='league_save_profile')state.patch=args.p_patch;
    const profile={...players.find(t=>t.id===args.p_player),created_at:'2026-05-03',age:29,phone:'0501234567',history:[],peer_count:14,rated_count:2,...state.patch};
    if(!args.p_admin){delete profile.rating;delete profile.ratings_count;}
@@ -45,7 +42,7 @@ async rpc(name,args){
    return {data:players.map(({id,full_name})=>({id,full_name,rated_ids:id===state.member?.id?Object.keys(state.votes):[]}))};
  }
  if(name==='player_my_ratings'||name==='admin_my_ratings'){
-   if(name==='player_my_ratings' && state.secure && args.p_access!=='test-device')return {error:{code:'42501'}};
+   if(name==='player_my_ratings' && 'p_access' in args)return {error:{code:'42501'}};
    const ratings=name==='admin_my_ratings'?state.managerVotes:state.votes;
    return {data:Object.entries(ratings).map(([target_id,score])=>({target_id,score}))};
  }
@@ -167,7 +164,7 @@ test('peer half-stars stay private and an admin can rate independently of a reme
  const score=n=>row.locator('button[aria-label="דירוג '+n+' מתוך 5"]');
  await score(3.5).click();
  await p.waitForFunction(()=>scenario.votes.p0===3.5);
- assert.deepEqual(await p.evaluate(()=>scenario.writes.at(-1)),['player_rate',{p_phone:'0000000000',p_target:'p0',p_score:3.5,p_access:null}]);
+ assert.deepEqual(await p.evaluate(()=>scenario.writes.at(-1)),['player_rate',{p_phone:'0000000000',p_target:'p0',p_score:3.5}]);
  assert.equal(await row.locator('[data-average]').count(),0);
  assert.equal(await p.locator('[data-rating-id="p12"]').count(),0);
  await click(/חזרה לרישום/);await click(/לא אתה/);
@@ -349,40 +346,40 @@ test('a first-time player can complete league ratings and later rate only a new 
  assert.deepEqual(await p.evaluate(()=>[scenario.votes,testdb.game_signups.length]),[{p0:3.5},0]);
 });
 
-test('Yarka League personal profile, device access, rating gate and private admin actions',async t=>{
+test('Yarka League phone-only profile and voting with a private manager-only WhatsApp action',async t=>{
  const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
  const p=await b.newPage({viewport:{width:360,height:780},timezoneId:'Asia/Jerusalem'});
  const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4000);
  const click=name=>p.getByRole('button',{name}).first().click();
  await routeFixture(p);await p.goto(base);
  assert.match(await p.title(),/ירכא ליג/);await p.getByText('YARKA LEAGUE',{exact:true}).first().waitFor();
- await p.evaluate(()=>scenario.secure=true);
+
  await click(/הפרופיל שלי/);assert.equal(p.url(),base+'?profile=1');
  await p.locator('#player-phone-input').fill('\u200e+972 50-1234567\u200e');await click(/המשך/);
- await click(/בקשת קוד מהמנהל/);await p.waitForFunction(()=>scenario.requested);
- await p.locator('[autocomplete=one-time-code]').fill('12345678');await click(/אימות הקוד/);
  await p.getByRole('button',{name:/עריכת פרופיל/}).waitFor();
  assert.equal(await p.locator('.yfp-average,.yfp-share,.yfp-code').count(),0);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await p.reload();await p.getByRole('button',{name:/עריכת פרופיל/}).waitFor();
- await click(/החלפת שחקן/);await p.waitForFunction(()=>scenario.forgotten==='test-device');
- await p.goto(base+'?ratings=1');await p.evaluate(()=>scenario.secure=true);
+ assert.equal(await p.locator('[autocomplete=one-time-code]').count(),0);
+ await click(/החלפת שחקן/);await p.locator('#player-phone-input').waitFor();
+ await p.goto(base+'?ratings=1');
  await p.locator('#player-phone-input').fill('0501234567');await click(/המשך/);
- await p.locator('[autocomplete=one-time-code]').waitFor();
- assert.equal(await p.locator('[data-rating-id]').count(),0);
- await p.locator('[autocomplete=one-time-code]').fill('12345678');await click(/אימות הקוד/);
  await p.locator('[data-rating-id=p0]').waitFor();
+ assert.equal(await p.locator('[autocomplete=one-time-code],.yfp-share,[data-average]').count(),0);
+ await p.locator('[data-rating-id=p0] button[aria-label="דירוג 3.5 מתוך 5"]').click();
+ await p.waitForFunction(()=>scenario.votes.p0===3.5);
+ assert.equal(await p.evaluate(()=>Object.hasOwn(scenario.writes[0][1],'p_access')),false);
  await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
- await click(/ניהול$/);await click(/שחקנים, דירוג ומשחקים/);await click(/^שחקנים$/);
+ await p.evaluate(()=>{testdb.players[0].phone='0501234567';testdb.players[1].phone='0521234567'});
+ await click(/ניהול$/);await click(/כרטיסי שחקנים/);
+ await p.getByRole('searchbox',{name:'חיפוש לפי שם או טלפון'}).fill('+972 50-123-4567');
+ assert.equal(await p.locator('[id^="league-player-p"]').count(),1);
  await p.locator('#league-player-p0').getByRole('button',{name:/כרטיס שחקן/}).click();
  const wa=new URL(await p.locator('.yfp-share').getAttribute('href'));
  assert.equal(wa.searchParams.get('phone'),'972501234567');
  assert.ok(wa.searchParams.get('text').includes('מתוך 5'));
- await click(/יצירת קוד כניסה/);
- const access=new URL(await p.locator('[data-code-draft]').getAttribute('href'));
- assert.equal(access.searchParams.get('phone'),'972501234567');
- assert.match(access.searchParams.get('text'),/12345678/);
- await click(/^סגירה$/);
+ assert.equal(await p.locator('[data-code-draft],.yfp-code').count(),0);
+ assert.doesNotMatch(await p.locator('main').innerText(),/קוד כניסה|בקשת קוד/);
  await p.evaluate(()=>{scenario.patch={phone:'0521234567'};window.dispatchEvent(new Event('focus'))});
  await p.locator('.yfp-share[href*="972521234567"]').waitFor();
  await click(/^חזרה$/);

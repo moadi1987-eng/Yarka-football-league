@@ -122,15 +122,14 @@ test('the app never caches arbitrary member or player data as a phone', () => {
   assert.equal(LeagueRemember(host).member.read(), '');
 });
 
-test('a player device token follows the remember preference and cannot follow a changed phone',()=>{
- const host=device(), p=LeagueRemember(host).player;
- const phone='0501234567', other='0507654321';
- p.save(phone);p.authorize(phone,'device');
- assert.equal(nextVisit(host).player.device(phone),'device');
- assert.equal(nextVisit(host).player.device(other),null);
- p.save(other);assert.equal(p.device(other),null);
- p.setRemember(false);p.save(phone);p.authorize(phone,'tab');
- assert.equal(p.device(phone),'tab');
- assert.equal(nextVisit(host).player.device(phone),null);
- p.forget();assert.equal(p.device(phone),null);
+test('legacy player credentials are removed without losing remembered phone or admin session',()=>{
+ const host=device();
+ host.localStorage.setItem('ym_player_phone','0501234567');
+ for (const storage of [host.localStorage,host.sessionStorage])storage.setItem('ym_player_device','old-token');
+ host.localStorage.setItem('admin-session','preserve');
+ const {player}=LeagueRemember(host);
+ assert.equal(player.read(),'0501234567');
+ assert.equal(host.localStorage.getItem('ym_player_device'),null);
+ assert.equal(host.sessionStorage.getItem('ym_player_device'),null);
+ assert.equal(host.localStorage.getItem('admin-session'),'preserve');
 });

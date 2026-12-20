@@ -54,8 +54,9 @@ function LeagueRemember(host = globalThis) {
 
   function phoneIdentity(role) {
     const key = 'ym_' + role + '_phone';
-    const accessKey='ym_'+role+'_device';
-    const store = storage(role, [key,accessKey]);
+    const store = storage(role, [key]);
+    // Retire old verification tokens while keeping the remembered player.
+    if (role === 'player') store.removeItem('ym_player_device');
     function valid(phone) {
       return typeof phone === 'string' && /^[+\d\s().-]+$/.test(phone) &&
         /^\d{9,15}$/.test(phone.replace(/\D/g, ''));
@@ -66,18 +67,7 @@ function LeagueRemember(host = globalThis) {
         return valid(phone) ? phone : '';
       },
       save(phone) {
-        if (!valid(phone)) return;
-        if (phone !== store.getItem(key)) store.removeItem(accessKey);
-        store.setItem(key, phone);
-      },
-      device(phone) {
-        return phone && phone === store.getItem(key) ? store.getItem(accessKey) : null;
-      },
-      authorize(phone, token) {
-        if (phone === store.getItem(key) && valid(phone) && typeof token === 'string' && token) store.setItem(accessKey, token);
-      },
-      revoke() {
-        store.removeItem(accessKey);
+        if (valid(phone)) store.setItem(key, phone);
       },
       forget: store.forget,
       setRemember: store.setRemember,

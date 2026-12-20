@@ -15,8 +15,7 @@
     edit: 'm15 5 4 4M4 20l4-1 13-13-4-4L4 15Z',
     camera: 'M3 7h4l2-3h6l2 3h4v13H3ZM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
     calendar: 'M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 15h3',
-    message: 'M4 17a9 9 0 1 1 3 3l-5 1ZM8 8q1 6 8 8l1-2-3-1-1 1m-5-6 2-1 1 3-1 1',
-    key: 'M13 15a6 6 0 1 0-4-4l-7 7v4h4v-3h3ZM15 8h.1'
+    message: 'M4 17a9 9 0 1 1 3 3l-5 1ZM8 8q1 6 8 8l1-2-3-1-1 1m-5-6 2-1 1 3-1 1'
   };
   const icon = name => h('svg', { viewBox: '0 0 24 24', width: 19, height: 19, fill: 'none',
     stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
@@ -187,7 +186,7 @@
         item('עמדה מועדפת', roles[role] || '—')));
   }
 
-  function ManagerActions({ profile, onAccessCode }) {
+  function ManagerRating({ profile }) {
     const { rating, ratings_count, phone } = profile;
     const rated = ratings_count > 0 && Number(rating) >= 1 && Number(rating) <= 5;
     const average = rated && window.LeagueBalance.formatRating(rating);
@@ -204,10 +203,7 @@
       draft ? h('a', { className: 'yfp-action yfp-share', href: draft, target: '_blank', rel: 'noopener noreferrer' },
         icon('message'), label)
         : h('button', { type: 'button', disabled: true, className: 'yfp-action yfp-share' }, icon('message'), label),
-      rated && !mobile && h('p', { className: 'yfp-error' }, 'כדי לשלוח דירוג יש לעדכן מספר נייד ישראלי תקין'),
-      profile.status === 'approved' && onAccessCode && h('button', {
-        type: 'button', className: 'yfp-action yfp-code', onClick: () => onAccessCode()
-      }, icon('key'), 'יצירת קוד כניסה לשחקן'));
+      rated && !mobile && h('p', { className: 'yfp-error' }, 'כדי לשלוח דירוג יש לעדכן מספר נייד ישראלי תקין'));
   }
 
   function Attendance({ history }) {
@@ -291,7 +287,7 @@
           h('button', { type: 'button', ref: edit, className: 'yfp-action yfp-accent',
             onClick: () => setEditing(true) }, icon('edit'), 'עריכת פרופיל')),
         h(Identity, { profile, isAdmin }),
-        isAdmin && h(ManagerActions, { profile, onAccessCode: props.onAccessCode }),
+        isAdmin && h(ManagerRating, { profile }),
         next ? h(Game, { game: next, next: true, onGame })
           : h('p', { className: 'yfp-card yfp-empty' }, icon('calendar'), 'אין הרשמה למשחק קרוב'),
         h(Attendance, { history }),

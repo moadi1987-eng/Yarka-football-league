@@ -57,7 +57,7 @@ before(async () => {
       ReactDOM.flushSync(() => root.render(React.createElement(LeaguePlayerProfile, {
         profile, isAdmin, showToast: message => eventsLog.push(message),
         onBack: () => eventsLog.push('back'), onGame: isAdmin ? undefined : id => eventsLog.push(id),
-        onAccessCode: () => eventsLog.push('code'), onRate: () => eventsLog.push('rate'),
+        onRate: () => eventsLog.push('rate'),
         onSave: async patch => {
           patches.push(patch);
           if (window.saveFailure) throw Error(saveFailure);
@@ -121,7 +121,18 @@ test('the next bench spot can open its game and an empty record never implies 0%
   await fits();
 });
 
-test('only a manager can open a private WhatsApp draft for the selected player and issue a code', async () => {
+test('player and manager cards have no access-code control, including for an approved player', async () => {
+  for (const admin of [true, false]) {
+    await load({ status: 'approved' }, admin);
+    assert.equal(await button(/קוד כניסה|יצירת קוד|בקשת קוד/).count(), 0);
+    assert.equal(await page.locator('input[autocomplete="one-time-code"]').count(), 0);
+    await edit();
+    assert.doesNotMatch(await body(), /קוד כניסה|יצירת קוד|בקשת קוד/);
+    await button('ביטול').click();
+  }
+});
+
+test('only a manager can open a private WhatsApp rating draft for the selected registered phone', async () => {
   for (const [input, output] of [['054-1234567', '972541234567'], ['+972 52-700-8899', '972527008899']]) {
     await load({ phone: input, full_name: 'נועם & כהן' }, true);
     const link = page.getByRole('link', { name: /וואטסאפ/ });
@@ -138,17 +149,19 @@ test('only a manager can open a private WhatsApp draft for the selected player a
     assert.equal(await button(/לדירוג שחקנים/).count(), 0);
     await fits();
   }
-  await button('יצירת קוד כניסה לשחקן').click();
-  assert.deepEqual(await page.evaluate(() => eventsLog), ['code']);
-  await load({ status: 'pending' }, true);
-  assert.equal(await button(/יצירת קוד/).count(), 0);
+  assert.deepEqual(await page.evaluate(() => eventsLog), []);
+  await load({ id: 'another', phone: '0507777777', rating: 3.25 }, true);
+  const draft = new URL(await page.getByRole('link').getAttribute('href'));
+  assert.equal(draft.searchParams.get('phone'), '972507777777');
+  assert.match(draft.searchParams.get('text'), /3\.25/);
+  assert.doesNotMatch(draft.searchParams.get('text'), /4\.58|קוד כניסה/);
   await load();
   assert.equal(await page.getByRole('link').count(), 0);
-  assert.doesNotMatch(await body(), /4\.58/);
+  assert.doesNotMatch(await body(), /4\.58|3\.25|דירוג ממוצע/);
 });
 
 test('no draft link for invalid targets or an absent average', async () => {
-  for (const overrides of [{ phone: '' }, { phone: '0541234567?phone=0542222222' }, { phone: '123456789' },
+  for (const overrides of [{ phone: null }, { phone: '' }, { phone: '0541234567?phone=0542222222' }, { phone: '123456789' },
     { phone: '+9720541234567' }, { rating: null }, { ratings_count: 0 }, { rating: 6 }]) {
     await load(overrides, true);
     assert.equal(await page.getByRole('link').count(), 0);

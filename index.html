@@ -1751,7 +1751,7 @@ __h("div", { className: "text-stone-500 text-xs mt-0.5" }, "\u05D0\u05D9\u05E9\u
 __h("span", { className: "text-lime-400 text-xl" }, "\u2190")),
 __h("button", { onClick:onCards, className:"league-progress-link yfl-cards-button" },
 __h("div",null,__h("strong",null,"כרטיסי שחקנים"),
-__h("p",null,"עריכת פרופילים, קודי כניסה ושליחת דירוג אישי")),__h("span",null,"←")),
+__h("p",null,"עריכת פרופילים ושליחת דירוג אישי בוואטסאפ")),__h("span",null,"←")),
 __h("button", { onClick:onProgress, className:"league-progress-link" },
 __h("div",null,__h("strong",null,"📊 מעקב דירוגים"),
 __h("p",null,"מי דירג, למי חסרים דירוגים ושיתוף הקישור לקבוצה")),
@@ -2261,7 +2261,6 @@ const RATING_SCALE = [
   [3,'ממוצע'],[3.5,'מעל הממוצע'],[4,'טוב מאוד'],[4.5,'מצוין'],[5,'מהטובים בקבוצה']
 ];
 function RankingList({isAdmin,players,me,phone,onSaved,showToast,onOpenPlayer}) {
- const [unlock,setUnlock]=useState(false);
  const [scores,setScores]=useState(null);
  const [query,setQuery]=useState('');
  const [filter,setFilter]=useState('all');
@@ -2274,13 +2273,11 @@ function RankingList({isAdmin,players,me,phone,onSaved,showToast,onOpenPlayer}) 
    setScores(null);
    async function load(){
      try {
-       const {data,error}=await (isAdmin?supabase.rpc('admin_my_ratings'):supabase.rpc('player_my_ratings',{p_phone:phone,p_access:remember.player.device(phone)}));
+       const {data,error}=await (isAdmin?supabase.rpc('admin_my_ratings'):supabase.rpc('player_my_ratings',{p_phone:phone}));
        if(error)throw error;
        if(!cancelled)setScores(Object.fromEntries((data||[]).map(r=>[r.target_id,Number(r.score)])));
-     } catch(e) {
-       if(cancelled)return;
-       if(!isAdmin&&e?.code==='42501'){remember.player.revoke();setUnlock(true)}
-       else setLoadFailed(true);
+     } catch {
+       if(!cancelled)setLoadFailed(true);
      }
    }
    load();
@@ -2293,20 +2290,18 @@ function RankingList({isAdmin,players,me,phone,onSaved,showToast,onOpenPlayer}) 
    try {
      const args={p_target:target.id,p_score:score};
      const {error}=await (isAdmin?supabase.rpc('admin_rate_player',args):
-       supabase.rpc('player_rate',{...args,p_phone:phone,p_access:remember.player.device(phone)}));
+       supabase.rpc('player_rate',{...args,p_phone:phone}));
      if(error)throw error;
      setScores(old=>({...old,[target.id]:score}));
      if(isAdmin){
        const refreshed=await onSaved().catch(()=>false);
        if(!refreshed)showToast('הדירוג נשמר. רעננו כדי לראות את הממוצע החדש.','error');
      }
-   } catch(e) {
-     if(!isAdmin&&e?.code==='42501'){remember.player.revoke();setUnlock(true);return}
+   } catch {
      showToast('הדירוג לא נשמר. נסו שוב.','error');
    } finally {setPending(null);}
  }
 
- if(unlock&&!isAdmin)return __h(window.LeagueUnlock,{db:supabase,phone,identity:remember.player,onSuccess:()=>{setUnlock(false);setRetry(n=>n+1)}});
  if(loadFailed)return __h('div',{role:'alert',className:'league-offer'},'לא ניתן לטעון את הדירוגים.',
    __h('button',{className:'league-button',onClick:()=>setRetry(n=>n+1)},'נסו שוב'));
  if(!scores)return __h('p',{className:'league-offer',role:'status'},'טוען דירוגים…');
@@ -2370,7 +2365,7 @@ __h("div",{className:"text-stone-300 text-sm mt-1"},[playerAge(player,T.today())
   FOOT_LABELS[player.strong_foot]?'רגל חזקה · '+FOOT_LABELS[player.strong_foot]:'חסרה רגל חזקה'].join(' · '))),
 __h("span", { className: `text-xs px-2 py-0.5 rounded ${style.bg} ${style.text} border ${style.border}` }, style.label)),
 __h("div", { className: "flex gap-2 mt-3 flex-wrap" },
-onOpenPlayer && __h("button",{className:"yfl-player-link",onClick:()=>onOpenPlayer(player.id)},player.profile_requested_at?"בקשה לקוד · כרטיס שחקן":"כרטיס שחקן"),
+onOpenPlayer && __h("button",{className:"yfl-player-link",onClick:()=>onOpenPlayer(player.id)},"כרטיס שחקן"),
 onApprove && __h("button", { onClick: () => onApprove(player), className: "flex-1 bg-lime-500 hover:bg-lime-400 text-stone-950 font-bold py-1.5 px-3 rounded text-sm" }, "\u2713 \u05D0\u05E9\u05E8"),
 onUnblock && __h("button", { onClick: () => onUnblock(player), className: "flex-1 bg-lime-500 hover:bg-lime-400 text-stone-950 font-bold py-1.5 px-3 rounded text-sm" }, "\uD83D\uDD13 \u05D1\u05D8\u05DC \u05D7\u05E1\u05D9\u05DE\u05D4"),
 waLink && __h("a", { href: waLink, target: "_blank", rel: "noopener", className: "bg-green-700 hover:bg-green-600 text-white font-bold py-1.5 px-3 rounded text-sm" }, "\uD83D\uDCAC"),
@@ -2379,7 +2374,8 @@ onDelete && __h("button", { onClick: () => onDelete(player), className: "bg-ston
 }
 function PlayersAdmin({ players:allPlayers, query, onQuery, onOpenPlayer, onApprove, onBlock, onUnblock, onDelete }) {
 const needle=query.trim().toLocaleLowerCase();
-const players=allPlayers.filter(p=>!needle||p.full_name.toLocaleLowerCase().includes(needle)||(p.phone||'').includes(needle));
+const digits=/^[+\d\s().\u200e\u200f-]+$/.test(needle)?normalizePhone(needle):'';
+const players=allPlayers.filter(p=>!needle||p.full_name.toLocaleLowerCase().includes(needle)||(digits&&normalizePhone(p.phone).includes(digits)));
 const pending = players.filter(p => p.status === 'pending');
 const approved = players.filter(p => p.status === 'approved');
 const blocked = players.filter(p => p.status === 'blocked');
@@ -2533,9 +2529,7 @@ setMe(null);
 setTab('games');
 setPhone('');
 identification.current++;
-const access=remember.player.device(phone);
 remember.player.forget();
-if(access)Promise.resolve(supabase.rpc('league_forget_device',{p_access:access})).catch(()=>{});
 }
 async function registerPlayer(form) {
 form={...form,phone:normalizePhone(form.phone)};
@@ -2744,11 +2738,7 @@ const admins=()=>__h(PlayersAdmin,{players:adminPlayers,query:directoryQuery,onQ
  onApprove:p=>setPlayerStatus(p,'approved',p.full_name+' אושר!'),
  onBlock:p=>{if(confirm('לחסום את '+p.full_name+'?'))setPlayerStatus(p,'blocked','השחקן נחסם')},
  onUnblock:p=>setPlayerStatus(p,'approved','השחקן הוחזר לפעילות'),onDelete:deletePlayer});
-const waitingForCode=adminPlayers.filter(p=>p.profile_requested_at && p.status==='approved');
 const management=()=>__h(React.Fragment,null,
- waitingForCode.length>0&&__h('section',{className:'league-offer'},
- __h('strong',null,'בקשות לקוד כניסה ('+waitingForCode.length+')'),
- waitingForCode.map(p=>__h('button',{key:p.id,className:'yfl-player-link',onClick:()=>openPlayer(p.id)},p.full_name+' · פתיחת כרטיס'))),
  __h('div',{className:'league-tabs'},tabBtn('games','משחקים'),tabBtn('ranking','דירוג'),tabBtn('admin','שחקנים'+(pendingPlayers?' ('+pendingPlayers+')':''))),
  tab==='admin'?admins():ratingTab?__h(React.Fragment,null,
  __h('button',{className:'league-progress-link',onClick:onProgress},'📊 מעקב דירוגים ושיתוף הקישור',' ←'),ranking()):__h(React.Fragment,null,
@@ -2762,7 +2752,7 @@ if(managing&&historyGame)return __h(PlayersHub,{key:'history-'+historyGame,selec
 if(managing&&playerCard)return __h(window.LeagueProfilePanel,{key:user.id+'-'+playerCard,id:playerCard,isAdmin:true,db:supabase,showToast,
  onBack:closePlayer,onGame:id=>{setHistoryGame(id);window.scrollTo(0,0)},onChange:()=>{loadAdminPlayers();loadPlayersOnly()}});
 if(profileOnly&&me?.status==='approved'&&!missingProfile(me))return __h(window.LeagueProfilePanel,{
- key:me.id,id:me.id,isAdmin:false,db:supabase,phone,identity:remember.player,onSignOut:signOut,onGame,onRate,showToast,onBack});
+ key:me.id,id:me.id,isAdmin:false,db:supabase,phone,onSignOut:signOut,onGame,onRate,showToast,onBack});
 return __h('div',{className:'max-w-2xl mx-auto px-4 py-8'},
  __h('button',{onClick:()=>{if(ratingTab&&!managing&&!ratingsOnly)setTab('games');else onBack()},className:'text-stone-400 mb-6 hover:text-lime-400'},
  ratingsOnly?'← חזרה לדף הבית':ratingTab&&!managing?(selectedGame?'← חזרה למשחק':'← חזרה לרישום'):'← חזרה'),
