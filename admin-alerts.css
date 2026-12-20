@@ -177,3 +177,18 @@
   .yfa-toast { animation: yfa-arrive .22s ease-out; }
   @keyframes yfa-arrive { from { opacity: 0; transform: translateY(12px); } }
 }
+
+.yfa-event .yfa-draft { font-weight: 700; color: #86efac; }
+.yfa-opening.yfm-card {
+  margin-bottom: 16px;
+  border-color: #637e31;
+  background: #1b2415;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.yfa-opening h2 { font-size: 1.25rem; font-weight: 800; color: var(--yfm-lime); }
+.yfa-opening .yfm-invite > summary { width: fit-content; cursor: pointer; padding: 10px 0; color: #d6d3d1; }
+.yfa-opening .yfm-row { flex-wrap: wrap; }
+.yfa-opening .yfm-whatsapp { flex: 1 1 180px; background: #166534; border-color: #22a45c; }
+.yfa-opening .yfm-btn { min-height: 46px; }

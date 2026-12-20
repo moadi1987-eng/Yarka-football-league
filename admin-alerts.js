@@ -1,11 +1,11 @@
 // One private inbox for the whole admin session, independent of the current screen.
 (() => {
   'use strict';
-  const titles = { member: 'משתמש חדש באתר', player: 'שחקן חדש בליגה', booking: 'בקשה חדשה לשריון המגרש', signup: 'הרשמה חדשה למשחק' };
+  const titles = { member: 'משתמש חדש באתר', player: 'שחקן חדש בליגה', booking: 'בקשה חדשה לשריון המגרש', signup: 'הרשמה חדשה למשחק', opening: '⚽ ההרשמה נפתחה' };
 
   function describe(row) {
     const when = row.game_date && row.game_date.split('-').slice(1).reverse().join('/');
-    const info = row.kind === 'signup' ? [when, row.start_time?.slice(0,5)]
+    const info = row.kind === 'signup' || row.kind === 'opening' ? [when, row.start_time?.slice(0,5)]
       : row.status === 'pending' ? ['ממתין לאישור'] : [];
     return { ...row, read: !!row.read_at, title: titles[row.kind], body: [row.name,...info].filter(Boolean).join(' · ') };
   }

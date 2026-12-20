@@ -5,6 +5,7 @@ const messages = new Map([
   ['member', 'התקבלה בקשת הצטרפות חדשה'],
   ['booking', 'התקבלה בקשה חדשה להזמנת המגרש'],
   ['signup', 'הרשמה חדשה למשחק'],
+  ['opening', '⚽ ההרשמה נפתחה! לחצו להכנת הודעה לקבוצה בוואטסאפ.'],
   ['reminder', '⚽ ההרשמה למשחק נפתחה! לחצו להרשמה']
 ]);
 
@@ -12,7 +13,7 @@ function validId(id) {
   return typeof id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
 }
 
-// The previous worker ignored reminders. Upgrade even if an existing league tab stays open.
+// Activate new alert types even when a league tab stays open.
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 
 self.addEventListener('push', event => {
@@ -27,6 +28,8 @@ self.addEventListener('push', event => {
   const reminder = kind === 'reminder';
   event.waitUntil(self.registration.showNotification('ירכא ליג', {
     body: messages.get(kind),
+    ...(kind === 'opening' && self.Notification?.maxActions > 0
+      ? { actions: [{ action: 'share-opening', title: 'הכנת הודעה לוואטסאפ' }] } : {}),
     dir: 'rtl', lang: 'he',
     icon: '/league-icon.png',
     tag: (reminder ? 'league-reminder-' : 'league-alert-') + id,

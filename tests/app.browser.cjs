@@ -388,3 +388,65 @@ test('Yarka League phone-only profile and voting with a private manager-only Wha
  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  assert.deepEqual(errors,[]);
 });
+
+test('opening alert keeps WhatsApp manual, opens the right game and rechecks availability',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:320,height:750},timezoneId:'America/New_York'});
+ const errors=[],external=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4000);
+ p.on('request',r=>{if(r.url().includes('whatsapp.com'))external.push(r.url())});
+ const row={id:'ba080206-1132-4cd9-b3e6-d8ab6a558fe5',kind:'opening',target_id:mainId,
+  game_date:'2099-01-23',start_time:'20:00',name:'משחק דוגמה',created_at:new Date().toISOString()};
+ await routeFixture(p);
+ await p.goto(base+'?alert='+row.id);
+ await p.locator('input[type=password]').waitFor();
+ assert.equal(await p.locator('.yfa-opening').count(),0);
+ await p.addInitScript(row=>{window.startAsManager=[row]},row);
+ await p.goto(base+'?alert='+row.id);
+ const box=p.locator('.yfa-opening');
+ const share=box.getByRole('link',{name:'שליחה לקבוצה בוואטסאפ'});
+ await share.waitFor();
+ await p.waitForFunction(()=>scenario.alerts[0].read_at);
+ assert.equal(new URL(p.url()).searchParams.has('alert'),false);
+ const url=new URL(await share.getAttribute('href'));
+ assert.equal(url.hostname,'api.whatsapp.com');
+ assert.deepEqual([...url.searchParams.keys()],['text']);
+ const text=url.searchParams.get('text');
+ assert.ok(text.includes(base+'?game='+mainId+'&invite=1'));
+ assert.match(text,/ההרשמה פתוחה עכשיו/);
+ assert.doesNotMatch(text,/alert=|0501234567/);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ const change=async patch=>p.evaluate(patch=>{
+  Object.assign(testdb.games[0],patch);scenario.callbacks.games({eventType:'UPDATE'});
+ },patch);
+ await change({max_players:12});
+ await p.waitForFunction(()=>new URL(document.querySelector('.yfa-opening a').href).searchParams.get('text').includes('הסגל מלא'));
+ await change({opens_at:'2099-01-22T10:00:00Z'});
+ await box.getByText(/מועד הפתיחה השתנה/).waitFor();
+ assert.equal(await share.count(),0);
+ await change({opens_at:null,status:'closed'});
+ await box.getByText(/ההרשמה סגורה/).waitFor();
+ assert.equal(await share.count(),0);
+ await change({status:'open',cancelled:true});
+ await box.waitFor({state:'detached'});
+ assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
+});
+
+test('live opening toast and bell both open the manager WhatsApp draft',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:340,height:750}});p.setDefaultTimeout(4000);
+ await routeFixture(p); await p.addInitScript(()=>{window.startAsManager=[]});await p.goto(base);
+ await p.waitForFunction(()=>!!window.scenario?.callbacks.admin_alerts);
+ await p.evaluate(target_id=>{
+  const row={id:'alert-open',kind:'opening',name:'משחק בדיקה',game_date:'2099-01-23',start_time:'20:00',target_id,created_at:new Date().toISOString()};
+  scenario.alerts.unshift(row);scenario.callbacks.admin_alerts({eventType:'INSERT',new:row});
+ },mainId);
+ const pop=p.locator('.yfa-toast');
+ await pop.waitFor();assert.match(await pop.innerText(),/ההרשמה נפתחה/);assert.match(await pop.innerText(),/20:00/);
+ await pop.getByRole('button',{name:/וואטסאפ/}).click();
+ const link=p.locator('.yfa-opening a');await link.waitFor();
+ await p.getByRole('button',{name:/^← חזרה$/}).first().click();
+ await link.waitFor({state:'detached'});
+ await p.locator('.yfa-bell').click();
+ await p.locator('.yfa-event').filter({hasText:/וואטסאפ/}).click();await link.waitFor();
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+});

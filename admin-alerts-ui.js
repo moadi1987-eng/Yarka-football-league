@@ -25,6 +25,7 @@
 
   function Toast({ item, onOpen, onDismiss }) {
     const { createElement: h, useEffect, useRef, useState } = window.React;
+    const opening = item.kind === 'opening';
     const [focused, setFocused] = useState(false);
     const [hovered, setHovered] = useState(false);
     const dismiss = useRef(onDismiss);
@@ -46,8 +47,8 @@
     h('div', { role: 'status', 'aria-atomic': true, className: 'yfa-message' },
       h('strong', null, item.title),
       item.body && h('p', null, item.body)),
-    h('button', { type: 'button', className: 'yfa-open', 'aria-label': 'פתיחת ההתראה',
-      onClick: () => onOpen(item) }, 'פתיחה'),
+    h('button', { type: 'button', className: 'yfa-open', 'aria-label': opening ? 'הכנת הודעה לוואטסאפ' : 'פתיחת ההתראה',
+      onClick: () => onOpen(item) }, opening ? 'לוואטסאפ' : 'פתיחה'),
     h('button', { type: 'button', className: 'yfa-close', 'aria-label': 'סגירת ההתראה',
       onClick: () => onDismiss() }, '×'));
   }
@@ -137,6 +138,7 @@
               !item.read && h('span', { className: 'yfa-dot', role: 'img', 'aria-label': 'לא נקראה' }),
               h('strong', null, item.title),
               item.body && h('span', null, item.body),
+              item.kind === 'opening' && h('span', { className: 'yfa-draft' }, 'הכנת הודעה לוואטסאפ ←'),
               Number.isFinite(date) && h('time', { dateTime: item.created_at, dir: 'ltr' }, timestamp.format(date))));
         }))));
 

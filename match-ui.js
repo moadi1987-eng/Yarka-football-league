@@ -1,6 +1,91 @@
 // Static React client. The hub supplies the manager client and owns live subscriptions.
 // This control is also available before a player identifies or registers.
 window.LeagueReminder = (() => {
+  const calendarTitle = 'ירכא ליג · פתיחת ההרשמה למשחק';
+  const calendarTime = ms => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  const calendarText = value => value.replace(/([\\;,])/g, '\\$1').replace(/\r\n?|\n/g, '\\n');
+  const revisions = new Map();
+
+  // A schedule may move in either direction. Remember only its public opening
+  // timestamp and revision, and only when this browser actually exports a file.
+  function sequence(id, opening) {
+    const key = 'yfl_calendar_' + id;
+    let old = revisions.get(key);
+    try {
+      const stored = JSON.parse(localStorage.getItem(key));
+      if (Number.isSafeInteger(stored?.sequence) && stored.sequence >= (old?.sequence ?? 0)) old = stored;
+    } catch { /* Storage may be disabled. */ }
+    const next = { opening, sequence: old ? old.sequence + Number(old.opening !== opening) : 0 };
+    revisions.set(key, next);
+    try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* In-memory revision only. */ }
+    return next.sequence;
+  }
+
+  // RFC 5545 counts UTF-8 bytes, including the space at the start of a continuation.
+  function foldCalendarLine(line) {
+    const encoder = new TextEncoder();
+    let result = '', bytes = 0;
+    for (const char of line) {
+      const size = encoder.encode(char).length;
+      if (bytes + size > 75) {
+        result += '\r\n ';
+        bytes = 1;
+      }
+      result += char;
+      bytes += size;
+    }
+    return result;
+  }
+
+  function CalendarReminder({ game, opening }) {
+    const h = window.React.createElement;
+    const id = encodeURIComponent(game.id);
+    const direct = window.location.origin + '/?game=' + id;
+    const date = day => day.split('-').reverse().join('/');
+    const time = window.LeagueTime;
+    const details = [
+      'פתיחת ההרשמה ב־' + date(time.today(opening)) + ' בשעה ' + time.hm(game.opens_at) + ' (שעון ישראל)',
+      'המשחק ב־' + date(game.game_date) + ' בשעה ' + game.start_time.slice(0, 5) + ' (שעון ישראל)',
+      game.field?.trim(), 'להרשמה למשחק', direct
+    ].filter(Boolean).join('\n');
+    const start = calendarTime(opening), end = calendarTime(opening + 15 * 60000);
+    const google = new URL('https://calendar.google.com/calendar/render');
+    google.search = new URLSearchParams({ action: 'TEMPLATE', text: calendarTitle, dates: start + '/' + end,
+      details, ctz: 'Asia/Jerusalem' });
+
+    function download() {
+      const lines = [
+        'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Yarka League//Registration Opening//HE',
+        'CALSCALE:GREGORIAN', 'BEGIN:VEVENT', 'UID:registration-' + id + '@yarka-football-league.vercel.app',
+        'SEQUENCE:' + sequence(id, opening), 'DTSTAMP:' + calendarTime(Date.now()),
+        'DTSTART:' + start, 'DTEND:' + end, 'TRANSP:TRANSPARENT',
+        'SUMMARY:' + calendarText(calendarTitle), 'DESCRIPTION:' + calendarText(details), 'URL:' + direct,
+        'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:PT0S', 'DESCRIPTION:' + calendarText(calendarTitle),
+        'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'
+      ];
+      const text = lines.map(foldCalendarLine).join('\r\n') + '\r\n';
+      const url = URL.createObjectURL(new Blob([text], { type: 'text/calendar;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'yarka-league-registration-' + start.slice(0, 8) + '.ics';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+
+    return h('div', { className: 'yfm-calendar', dir: 'rtl' },
+      h('div', { className: 'yfm-calendar-actions' },
+        h('button', { type: 'button', onClick: download },
+          h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+            h('rect', { x: 3, y: 5, width: 18, height: 16, rx: 3 }),
+            h('path', { d: 'M7 3v4M17 3v4M3 10h18M12 13v5M9.5 15.5h5' })),
+          'הוספה ליומן בטלפון'),
+        h('a', { href: google.href, target: '_blank', rel: 'noopener noreferrer' }, 'יומן Google')),
+      h('p', null, 'שמרו ביומן ובחרו התראה בזמן פתיחת ההרשמה. אם מועד הפתיחה ישתנה, מחקו את התזכורת הישנה והוסיפו אותה מחדש.'));
+  }
+
   const hints = {
     checking: 'בודק אם יש תזכורת במכשיר הזה…',
     off: 'התזכורת תישלח למכשיר הזה בלבד. ההרשמה למשחק בנפרד.',
@@ -75,7 +160,7 @@ window.LeagueReminder = (() => {
     const { createElement: h, useState, useEffect } = window.React;
     const [clock, setClock] = useState(Date.now);
     const opening = Date.parse(game?.opens_at);
-    const eligible = db && window.LeaguePush && game?.id && game.start_time && game.status === 'open' &&
+    const eligible = game?.id && game.start_time && game.status === 'open' &&
       !game.cancelled && !game.series_paused && opening > (now ?? clock) && opening < window.LeagueTime.starts(game);
     useEffect(() => {
       if (!eligible || now != null) return;
@@ -85,7 +170,9 @@ window.LeagueReminder = (() => {
       window.addEventListener('focus', tick);
       return () => { clearTimeout(id); window.removeEventListener('focus', tick); };
     }, [eligible, opening, now, clock]);
-    return eligible ? h(ReminderControl, { key: game.id, db, gameId: game.id }) : null;
+    return eligible ? h(window.React.Fragment, null,
+      db && window.LeaguePush && h(ReminderControl, { key: game.id, db, gameId: game.id }),
+      h(CalendarReminder, { game, opening })) : null;
   };
 })();
 
@@ -372,7 +459,7 @@ window.LeagueMatchUI = function (helpers) {
       h('div', { className: 'yfm-meter', 'aria-hidden': true },
         h('span', { style: { width: (100 * roster.length / capacity) + '%' } })),
       h('div', { role: 'status', className: 'yfm-status' + (open ? ' yfm-open' : '') }, status),
-      !isAdmin && !started && scheduled && props.reminderDb &&
+      !isAdmin && !started && scheduled &&
         h(window.LeagueReminder, { db: props.reminderDb, game, now }),
       isAdmin && props.attendanceDb && (kickoffReached
         ? h(Attendance, { key: game.id + ':' + names(roster) + ':' + names(waitlist),
@@ -486,5 +573,5 @@ window.LeagueMatchUI = function (helpers) {
           action(saving ? 'שומר…' : 'שמור ונעל קבוצות', save, disabled, 'yfm-primary'))));
   }
 
-  return { GameCard, TeamSplitDialog };
+  return { GameCard, TeamSplitDialog, invitation, Share };
 };

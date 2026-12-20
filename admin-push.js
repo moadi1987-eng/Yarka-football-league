@@ -22,8 +22,10 @@ window.LeaguePush = (() => {
     return data;
   }
 
-  async function current() {
+  async function current(refreshWorker = false) {
     const registration = await window.navigator.serviceWorker?.getRegistration('/');
+    // Refresh an existing manager worker for new alert types without another permission prompt.
+    if (refreshWorker && registration?.update) registration.update().catch(() => {});
     return registration?.pushManager?.getSubscription();
   }
 
@@ -32,7 +34,7 @@ window.LeaguePush = (() => {
       const state = unavailable();
       if (state) return state;
       if (window.Notification.permission !== 'granted') return 'off';
-      const sub = await current();
+      const sub = await current(!gameId);
       if (!sub) return 'off';
       const enabled = gameId
         ? await rpc(db, 'league_reminder_enabled', { p_game: gameId, p_endpoint: sub.endpoint })

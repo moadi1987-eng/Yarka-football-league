@@ -206,10 +206,11 @@ const id = '32143214-5678-42bc-a234-123456789abc';
 const origin = 'https://league.example.test';
 const target = origin + '/?alert=' + id;
 
-function worker(windows = []) {
+function worker(windows = [], maxActions = 0) {
   const events = {}, notices = [], opened = [];
   let activated = false;
   const self = {
+    Notification: { maxActions },
     async skipWaiting() { activated = true; },
     location: new URL(origin + '/admin-push-sw.js'),
     registration: { showNotification: async (title, options) => notices.push({ title, options }) },
@@ -319,4 +320,30 @@ test('an existing tab for the exact alert is focused without a reload', async ()
   await w.click({ id });
   assert.equal(focused, true);
   assert.deepEqual(w.opened, []);
+});
+
+test('opening notification goes to the private inbox with or without native action buttons', async () => {
+  for (const actions of [0, 2]) {
+    const w = worker([], actions);
+    await w.push(JSON.stringify({ id, kind: 'opening', name: 'private', url: 'https://evil.test' }));
+    assert.equal(w.notices.length, 1);
+    const { options } = w.notices[0];
+    assert.match(options.body, /ההרשמה נפתחה/);
+    assert.match(options.body, /וואטסאפ/);
+    assert.doesNotMatch(JSON.stringify(options), /private|evil/);
+    assert.equal(options.actions?.length || 0, actions ? 1 : 0);
+    if (actions) assert.match(options.actions[0].title, /וואטסאפ/);
+    await w.click(options.data);
+    assert.deepEqual(w.opened, [target]);
+  }
+});
+
+test('existing manager push workers update without prompting, even if the update is offline', async () => {
+  const d = device({ permission: 'granted', subscribed: true });
+  const registration = await d.window.navigator.serviceWorker.getRegistration('/');
+  let checks = 0;
+  registration.update = async () => { checks++; throw Error('offline'); };
+  assert.equal(await d.api.status(d.db), 'on');
+  assert.equal(checks, 1);
+  assert.deepEqual(d.log, ['admin_push_enabled']);
 });

@@ -193,3 +193,11 @@ Deno.test("player reminder targets a single device with only the public game ID"
   check(result.status === 204 && calls.length === 2 && calls[1].url === endpoint, "reminder was not sent");
   check(payloads[0] === JSON.stringify({ id, kind: "reminder" }), "unexpected player payload");
 });
+
+Deno.test("manager opening delivers a short-lived private inbox reference", async () => {
+  const { handler, calls, payloads } = fixture([row(endpoint, "opening")]);
+  const result = await handler(post());
+  check(result.status === 204 && calls.length === 2 && calls[1].url === endpoint, "opening not sent");
+  check(calls[1].headers.get("TTL") === "600", "stale opening push");
+  check(payloads[0] === JSON.stringify({ id, kind: "opening" }), "unexpected opening payload");
+});

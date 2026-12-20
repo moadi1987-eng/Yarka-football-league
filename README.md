@@ -24,6 +24,8 @@ Use סימון נוכחות at kickoff or later to mark a registered player pres
 
 Players can subscribe from the game link before the scheduled registration opening, even before signing in. Reminders belong to that browser and game. The database checks the current opening time every minute and the worker rechecks eligibility at dispatch. A notification links to the game and never registers the player. Devices and manager notifications can share a service worker subscription. Each game opt-in is independently removable.
 
+Before registration opens, הוספה ליומן בטלפון downloads a 15-minute iCalendar event starting at the opening instant, with a display alarm at that time and a link to the game. יומן Google opens a calendar draft. Save the event and check the reminder settings in your calendar app. Calendar copies do not sync with later edits. Replace the saved event if the organizer reschedules the opening.
+
 ## Ratings
 
 Share `/?ratings=1` or choose דירוג שחקנים on the home page. The directory lists every other approved league player, independently of game attendance. Each saved score applies across games. Players can search by name and filter for outstanding or previous ratings. New players complete a single league profile and need approval before voting.
@@ -37,6 +39,8 @@ The database uses the full weighted mean for the draw. Only display values are r
 ## Manager notifications
 
 The bell is available on every screen while signed in as the manager. New player and member accounts, pending court requests and new game attendance generate inbox items. Automatically scheduled bookings and status updates do not. The inbox loads the last 60 entries, refreshes via Realtime and resynchronizes every 30 seconds while the page is visible. Opening a notification marks it as read and focuses the relevant card.
+
+The database job `yarka-admin-openings` checks scheduled registration openings once per minute. Each eligible manager gets one inbox item per opening. When a game moves to a new future opening time, it is scheduled again. Previously open games are skipped at deployment. The alert opens the exact game, checks its current availability, and offers שליחה לקבוצה בוואטסאפ. The organizer selects the group and sends manually using regular WhatsApp. There is no automated WhatsApp delivery.
 
 Device notifications require a one-time opt-in from the bell on each device. Explicit logout disconnects that device. Push payloads contain only the event type and notification ID. Names are fetched inside the authenticated site. The site works without browser notification permission.
 
