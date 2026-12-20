@@ -54,15 +54,19 @@
 
   window.LeagueRatingProgress = function LeagueRatingProgress({ db }) {
     const { createElement: h, useState, useRef, useEffect, useId } = window.React;
+    const useViewState = window.LeagueResume?.useState ?? ((key, initial) => useState(initial));
     const headingId = useId();
     const refresh = useRef(null);
     const [players, setPlayers] = useState(null);
     const [loading, setLoading] = useState(true);
     const [failed, setFailed] = useState(false);
-    const [mode, setMode] = useState('given');
-    const [filter, setFilter] = useState(0);
+    // Restore only navigation. Player names and relationships always come from a fresh manager request.
+    const [savedMode, setMode] = useViewState('progress.mode', 'given');
+    const [savedFilter, setFilter] = useViewState('progress.filter', 0);
+    const [expanded, setExpanded] = useViewState('progress.expanded', null);
+    const mode = savedMode === 'received' ? 'received' : 'given';
+    const filter = Number.isInteger(savedFilter) && savedFilter >= 0 && savedFilter < givenLabels.length ? savedFilter : 0;
     const [query, setQuery] = useState('');
-    const [expanded, setExpanded] = useState(null);
 
     useEffect(() => {
       let active = true, pending = false;

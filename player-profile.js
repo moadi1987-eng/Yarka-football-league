@@ -254,7 +254,7 @@
   }
 
   function Games({ title, games, onGame }) {
-    const [expanded, setExpanded] = useState(false);
+    const [expanded,setExpanded] = window.LeagueResume ? window.LeagueResume.useState('profile.'+title,false) : useState(false);
     return h('section', { className: 'yfp-card yfp-games' },
       h('h3', null, title, ' ', h('span', { className: 'yfp-info' }, '(' + games.length + ')')),
       games.length ? h('ul', null, (expanded ? games : games.slice(0, 5)).map(game =>

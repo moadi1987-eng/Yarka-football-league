@@ -277,7 +277,7 @@ window.LeagueMatchUI = function (helpers) {
   }
 
   function Attendance({ gameId, db, onOpenPlayer }) {
-    const [open, setOpen] = useState(false);
+    const [open,setOpen] = window.LeagueResume ? window.LeagueResume.useState('attendance.' + gameId,false) : useState(false);
     const [rows, setRows] = useState(null);
     const [loadError, setLoadError] = useState(false);
     const [attempt, setAttempt] = useState(0);
@@ -402,7 +402,8 @@ window.LeagueMatchUI = function (helpers) {
         action(button, () => { callback(selected); setValue(''); }, busy || !selected, 'yfm-small'));
     }
 
-    return h('details', { className: 'yfm-admin' },
+    const panel = window.LeagueResume?.useDetails('admin.game.' + game.id);
+    return h('details', { className: 'yfm-admin', ...panel },
       h('summary', null, 'ניהול המשחק'),
       h('div', { className: 'yfm-admin-content' },
         !started && open && h(Share, { key: poll, label: 'שלח סקר בוואטסאפ', text: poll, preview: true }),

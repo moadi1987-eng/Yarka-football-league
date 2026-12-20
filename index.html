@@ -392,6 +392,7 @@ img,video{max-width:100%;height:auto}
 <script defer src="/match-ui.js"></script>
 <script defer src="/rating-input.js"></script>
 <script defer src="/remember.js"></script>
+<script defer src="/resume.js"></script>
 <script defer src="/player-profile.js"></script>
 <script defer src="/profile-access.js"></script>
 </head>
@@ -413,6 +414,7 @@ const { useState, useEffect, useMemo, useRef } = React;
 const SUPABASE_URL = 'https://xbrrxdxxfsmxllgtnoep.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_P_DvnAuIfEx8SKuhR4tgGA_K4k5nK57';
 const remember = LeagueRemember(window);
+const Resume = window.LeagueResume;
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
 auth: { persistSession: true, storage: remember.admin }
 });
@@ -827,12 +829,15 @@ __h("h1", { className: `text-4xl font-black font-display mb-3 ${blocked ? 'text-
 __h("p", { className: "text-stone-400 leading-relaxed" }, blocked ? 'החשבון שלך נחסם. פנה למנהל המגרש.' : 'ההרשמה שלך נמצאת בבדיקה. נחזור אליך בקרוב עם אישור בוואטסאפ.')));
 }
 function App() {
-const [view, setView] = useState(() => window.LeagueAlertId() ? 'adminLogin' :
+const [initial] = useState(Resume.read);
+const [restoreOwner,setRestoreOwner] = useState(initial?.owner || null);
+const [authReady,setAuthReady] = useState(false);
+const [view, setView] = useState(() => initial ?
+  (initial.view==='awaitingApproval'?'phoneCheck':initial.view) : window.LeagueAlertId() ? 'adminLogin' :
   gameParam() || window.__earlyNav === 'players' ? 'players' :
   profileParam() || window.__earlyNav === 'profile' ? 'profile' :
   ratingsParam() || window.__earlyNav === 'ratings' ? 'ratings' : 'home');
 const [selectedGame,setSelectedGame] = useState(gameParam);
-const synced = useRef(false);
 const requestNumber = useRef(0);
 function openProfile() {
  setManage(false);
@@ -852,24 +857,26 @@ function openGame(id, admin=false, toCards=false) {
   setEventDetail(null);
   setView('players');
 }
-const [manage,setManage]=useState(false);
+const [manage,setManage]=useState(()=>initial?.view==='players' && !!initial.owner);
 const [user, setUser] = useState(null);
 const [registrations, setRegistrations] = useState(() => readRegCache() || []);
 const [members, setMembers] = useState([]);
 const [settings, setSettings] = useState({ teams: [], field_name: '', open_registration: false });
 const [settingsLoaded, setSettingsLoaded] = useState(false);
 const [loadError, setLoadError] = useState(false);
-const [wantBooking, setWantBooking] = useState(() => window.__earlyNav === 'book');
+const [wantBooking, setWantBooking] = useState(() => window.__earlyNav === 'book'||initial?.view==='booking');
 const [currentMember, setCurrentMember] = useState(null);
-const [pendingPhone, setPendingPhone] = useState('');
+const [pendingPhone, setPendingPhone] = useState(()=>initial?.view==='awaitingApproval'?remember.member.read():'');
 const [awaitingStatus, setAwaitingStatus] = useState('pending');
 const [loading, setLoading] = useState(true);
 const [toast, setToast] = useState(null);
 const [approvalDialog, setApprovalDialog] = useState(null);
-const [eventDetail, setEventDetail] = useState(null);
+const [eventId,setEventId] = useState(()=>initial?.view==='home'?initial.data?.event:null);
+const eventDetail=view==='home' && eventId && registrations.find(r=>r.id===eventId && r.status!=='archived');
 const [notifyDialog, setNotifyDialog] = useState(null);
 const [rejectDialog, setRejectDialog] = useState(null);
-const [focusAlert,setFocusAlert]=useState(null);
+const [focusAlert,setFocusAlert]=useState(()=>initial?.owner && initial.game && ['opening','opening_test'].includes(initial.opening)
+ ? {kind:initial.opening,target:initial.game,view:'players'} : null);
 function openAlert(item) {
  if (!user) return;
  setApprovalDialog(null);setNotifyDialog(null);setRejectDialog(null);setEventDetail(null);
@@ -889,7 +896,7 @@ function openAlert(item) {
  }
 }
 useEffect(()=>{
- if(!focusAlert)return;
+ if(!focusAlert||!authReady)return;
  if(!user || view!==focusAlert.view){setFocusAlert(null);return;}
  if(focusAlert.kind==='opening'||focusAlert.kind==='opening_test')return; // The manager screen loads just the selected game.
  const signup=focusAlert.kind==='signup';
@@ -920,7 +927,7 @@ useEffect(()=>{
  observer.observe(document.querySelector('main'),{childList:true,subtree:true});
  find();
  return ()=>{observer.disconnect();clearTimeout(timeout);cancelAnimationFrame(frame);};
-},[focusAlert,user?.id,view]);
+},[focusAlert,user?.id,view,authReady]);
 const [autoApprove, setAutoApprove] = useState(() => {
 try {
 return localStorage.getItem('auto_approve') === 'true';
@@ -942,37 +949,52 @@ return next;
 });
 };
 useEffect(() => {
-supabase.auth.getSession().then(({ data }) => { var _a; setUser(((_a = data.session) === null || _a === void 0 ? void 0 : _a.user) || null); });
-const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => { setUser((session === null || session === void 0 ? void 0 : session.user) || null); });
-return () => sub.subscription.unsubscribe();
+ let current=true, received=false;
+ const apply=session=>{if(current){setUser(session?.user||null);setAuthReady(true);}};
+ const { data: sub } = supabase.auth.onAuthStateChange((_event,session)=>{received=true;apply(session);});
+ withTimeout(supabase.auth.getSession(),15000).then(({data})=>{
+   if(!received)apply(data?.session);
+ }).catch(()=>{if(!received)apply(null);});
+ return ()=>{current=false;sub.subscription.unsubscribe();};
 }, []);
-useEffect(() => {
- const url = new URL(location.href);
- if (view === 'players' && selectedGame) url.searchParams.set('game', selectedGame);
- else url.searchParams.delete('game');
- if (view === 'ratings') url.searchParams.set('ratings','1');
- else url.searchParams.delete('ratings');
- if (view === 'profile') url.searchParams.set('profile','1');
- else url.searchParams.delete('profile');
- if(view !== 'players' || !selectedGame)url.searchParams.delete('invite');
- const route = { appNav:true, view, game: view === 'players' ? selectedGame : null };
- if (synced.current && (history.state?.view !== view || history.state?.game !== route.game))
-   history.pushState(route, '', url);
- else history.replaceState(route, '', url);
- synced.current = true;
- window.scrollTo(0,0);
-}, [view, selectedGame]);
+const privatePage=view==='admin'||view==='progress'||(view==='players'&&manage);
+const readyForView=!privatePage || (authReady && !!user && (!restoreOwner || restoreOwner===user.id));
+const opening=privatePage&&view==='players'&&['opening','opening_test'].includes(focusAlert?.kind)?focusAlert.kind:null;
+const page=Resume.usePage(view,view==='players'?selectedGame:null,
+ privatePage?(restoreOwner||user?.id||null):null,opening,focusAlert?.nonce);
+function setEventDetail(item){
+ const id=item?.id||null;
+ setEventId(id);
+ if(view==='home'){
+   page.data.event=id;
+   page.changed?.();
+ }
+}
+useEffect(()=>{
+ if(!authReady)return;
+ if(!readyForView){
+   setManage(false);setSelectedGame(null);setFocusAlert(null);
+   setView(user?'admin':'adminLogin');
+ }
+ setRestoreOwner(null);
+},[authReady,readyForView,user?.id,restoreOwner]);
 useEffect(() => {
  const back = () => {
    const id=gameParam();
-   setManage(false);
+   const saved=Resume.read(true);
+   const allowed=saved && (!saved.owner || saved.owner===user?.id);
+   setManage(!!(allowed && saved.owner && saved.view==='players'));
+   setPlayersTab(false);setFocusAlert(allowed && saved.owner && id && ['opening','opening_test'].includes(saved.opening)
+     ? {kind:saved.opening,view:'players',target:id} : null);
    setEventDetail(null);setApprovalDialog(null);setCurrentMember(null);
    setSelectedGame(id);
-   setView(id || history.state?.view === 'players' ? 'players' : profileParam() ? 'profile' : ratingsParam() ? 'ratings' : 'home');
+   if(allowed&&saved.view==='booking')setWantBooking(true);
+   const target=allowed&&saved.view==='awaitingApproval'?'phoneCheck':allowed?saved.view:null;
+   setView(target || (id?'players':profileParam()?'profile':ratingsParam()?'ratings':'home'));
  };
  window.addEventListener('popstate',back);
  return () => window.removeEventListener('popstate',back);
-}, []);
+}, [user?.id]);
 useEffect(() => {
 loadData();
 loadSettings();
@@ -1340,20 +1362,22 @@ notifyDialog && __h(NotifyDialog, { reg: notifyDialog, onClose: () => setNotifyD
 rejectDialog && __h(RejectDialog, { reg: rejectDialog, onClose: () => setRejectDialog(null), onReject: rejectRegistration }),
 eventDetail && __h(EventDetailDialog, { event: eventDetail, onOpenGame: openGame, onClose: () => setEventDetail(null), isAdmin: !!user, onApprove: () => smartApprove(eventDetail), onReject: () => { setEventDetail(null); setRejectDialog(eventDetail); }, onDelete: () => deleteRegistration(eventDetail.id), onEdit: () => { setEventDetail(null); setApprovalDialog(eventDetail); } }),
 __h(Header, { user: user,alerts:user&&__h(window.LeagueAdminAlerts,{key:user.id,userId:user.id,db:supabase,onOpen:openAlert,showToast}), onHome: () => setView('home'), onAdmin: () => setView(user ? 'admin' : 'adminLogin'), onLogout: logout }),
-__h("main", { className: "max-w-5xl mx-auto" },
+__h(Resume.Provider,{value:page},__h("main", { className: "max-w-5xl mx-auto" },
+!readyForView&&__h('p',{className:'league-offer',role:'status'},'בודקים את ההתחברות…'),
 view === 'home' && __h(Home, { registrations: registrations, loading: loading, loadError: loadError, onRetry: () => { setLoading(true); loadData(); }, onRegister: startBookingFlow, bookingBusy: wantBooking, onPlayers: () => openGame(), onRatings:openRatings, onProfile:openProfile, openGame, onEventClick: setEventDetail }),
 view === 'profile' && __h(PlayersHub, {key:'self-profile',profileOnly:true,manage:false,selectedGame:null,user,settings,showToast,onBack:()=>setView('home'),onRate:openRatings,onGame:openGame}),
 view === 'ratings' && __h(PlayersHub, {onProfile:openProfile,key:'league-ratings',ratingsOnly:true,manage:false,selectedGame:null,user,settings,showToast,onBack:()=>setView('home')}),
-view === 'progress' && user && __h(RatingReport,{key:user.id,showToast,onBack:()=>setView('admin')}),
-view === 'players' && __h(PlayersHub, { onProfile:openProfile,onProgress:()=>setView('progress'), key:(manage?'manager'+user?.id+(focusAlert?.nonce||''):selectedGame||'enrol'),alertKind:manage?focusAlert?.kind||(playersTab?'player':null):null,selectedGame, manage, user: user, settings: settings, showToast: showToast, onBack: () => setView(manage && user ? 'admin':'home') }),
+readyForView && view === 'progress' && user && __h(RatingReport,{key:user.id,showToast,onBack:()=>setView('admin')}),
+readyForView && view === 'players' && __h(PlayersHub, { onProfile:openProfile,onProgress:()=>setView('progress'), key:(manage?'manager'+user?.id+(focusAlert?.nonce||''):selectedGame||'enrol'),alertKind:manage?focusAlert?.kind||(playersTab?'player':null):null,selectedGame, manage, user: user, settings: settings, showToast: showToast, onBack: () => setView(manage && user ? 'admin':'home') }),
 view === 'phoneCheck' && __h(PhoneCheckView, { initialPhone: pendingPhone, onBack: () => setView('home'), onCheck: handlePhoneCheck }),
 view === 'memberRegister' && __h(MemberRegisterView, { prefilledPhone: pendingPhone, onBack: switchMember, onSubmit: submitMemberRegistration }),
 view === 'awaitingApproval' && __h(React.Fragment, null,
 __h(AwaitingApprovalView, { status: awaitingStatus, onBack: () => setView('home') }),
 __h("button", { type: "button", onClick: switchMember, className: "block mx-auto text-lime-400 underline py-2" }, "החלפת משתמש")),
-view === 'booking' && __h(RegisterForm, { onSwitchMember: switchMember, registrations: registrations, settings: settings, member: currentMember, onBack: () => { setView('home'); setCurrentMember(null); }, onSubmit: submitRegistration }),
+view === 'booking' && wantBooking && __h('p',{className:'league-offer',role:'status'},'טוען את אפשרויות ההזמנה…'),
+view === 'booking' && !wantBooking && __h(RegisterForm, { onSwitchMember: switchMember, registrations: registrations, settings: settings, member: currentMember, onBack: () => { setView('home'); setCurrentMember(null); }, onSubmit: submitRegistration }),
 view === 'adminLogin' && __h(AdminLogin, { onBack: () => setView('home'), onLogin: login }),
-view === 'admin' && user && __h(AdminPanel, { key:focusAlert?.nonce||'admin', pending: pending, approved: approved, rejected: rejected, archived: archived, members: members, settings: settings, autoApprove: autoApprove, onToggleAutoApprove: toggleAutoApprove, onApprove: smartApprove, onReject: (r) => setRejectDialog(r), onDelete: deleteRegistration, onEdit: (r) => setApprovalDialog(r), onResetWeek: resetWeek, onApproveMember: approveMember, onBlockMember: blockMember, onUnblockMember: unblockMember, onDeleteMember: deleteMember, onSaveSetting: saveSetting, onPlayers: () => openGame(null,true), onCards:()=>openGame(null,true,true), onProgress:()=>setView("progress"), showToast, onChanged: () => loadData(true), openGame })),
+readyForView && view === 'admin' && user && __h(AdminPanel, { key:focusAlert?.nonce||'admin', pending: pending, approved: approved, rejected: rejected, archived: archived, members: members, settings: settings, autoApprove: autoApprove, onToggleAutoApprove: toggleAutoApprove, onApprove: smartApprove, onReject: (r) => setRejectDialog(r), onDelete: deleteRegistration, onEdit: (r) => setApprovalDialog(r), onResetWeek: resetWeek, onApproveMember: approveMember, onBlockMember: blockMember, onUnblockMember: unblockMember, onDeleteMember: deleteMember, onSaveSetting: saveSetting, onPlayers: () => openGame(null,true), onCards:()=>openGame(null,true,true), onProgress:()=>setView("progress"), showToast, onChanged: () => loadData(true), openGame }))),
 __h("footer", { className: "border-t border-stone-800 mt-16 py-6 text-center text-xs text-stone-600" }, "\u26BD ירכא ליג")));
 }
 function Header({ user, alerts, onHome, onAdmin, onLogout }) {
@@ -1370,7 +1394,8 @@ __h("button", { onClick: onLogout, className: "text-stone-400 hover:text-red-400
 }
 function Home({ openGame, registrations: allRegistrations, loading, loadError, onRetry, onRegister, bookingBusy, onPlayers, onRatings, onProfile, onEventClick }) {
 const today = T.today();
-const [week,setWeek] = useState(() => T.week(today));
+const [savedWeek,setWeek] = Resume.useState('schedule.week',() => T.week(today));
+const week=Array.from({length:6},(_,i)=>T.add(T.week(today),7*i)).find(d=>d===savedWeek && d<=lastBookingDate())||T.week(today);
 const registrations=allRegistrations.filter(r=>r.status!=='archived' && r.match_date && T.week(r.match_date)===week);
 const next = allRegistrations.filter(r=>r.game_id && r.status==='approved' &&
  T.starts({game_date:r.match_date,start_time:r.scheduled_time})>Date.now())
@@ -1802,7 +1827,7 @@ onDelete && __h("button", { onClick: () => onDelete(member), className: "bg-ston
 function SettingsSection({ settings, onSaveSetting, autoApprove, onToggleAutoApprove, onResetWeek, hasGames }) {
 const [newTeam, setNewTeam] = useState('');
 const [fieldInput, setFieldInput] = useState(settings.field_name || '');
-const [open, setOpen] = useState(false);
+const [open, setOpen] = Resume.useState('admin.settings',false);
 useEffect(() => { setFieldInput(settings.field_name || ''); }, [settings.field_name]);
 const addTeam = async () => {
 const t = newTeam.trim();
@@ -1884,7 +1909,7 @@ field ? ` • 📍 ${field}` : '')),
 __h("button", { onClick: () => onDelete(a.id), className: "text-stone-600 hover:text-red-400 px-2 text-sm", title: "\u05DE\u05D7\u05E7 \u05DC\u05E6\u05DE\u05D9\u05EA\u05D5\u05EA" }, "\uD83D\uDDD1\uFE0F"))));
 }
 function Section({ title, items, status, children }) {
-const [open, setOpen] = useState(status !== 'rejected');
+const [open,setOpen] = Resume.useState('section.'+title.replace(/ *[(][0-9]+[)]$/,''),status!=='rejected');
 const st = STATUS_STYLES[status];
 return (__h("div", { className: "mb-6" },
 __h("button", { onClick: () => setOpen(!open), className: "w-full flex items-center justify-between mb-3 group" },
@@ -2285,7 +2310,7 @@ const RATING_SCALE = [
 function RankingList({isAdmin,players,me,phone,onSaved,showToast,onOpenPlayer}) {
  const [scores,setScores]=useState(null);
  const [query,setQuery]=useState('');
- const [filter,setFilter]=useState('all');
+ const [filter,setFilter]=Resume.useState('ranking.filter','all');
  const [loadFailed,setLoadFailed]=useState(false);
  const [retry,setRetry]=useState(0);
  const [pending,setPending]=useState(null);
@@ -2409,15 +2434,17 @@ __h(Section, { title: "\u05E9\u05D7\u05E7\u05E0\u05D9\u05DD \u05DE\u05D0\u05D5\u
 blocked.length > 0 && (__h(Section, { title: "\u05E9\u05D7\u05E7\u05E0\u05D9\u05DD \u05D7\u05E1\u05D5\u05DE\u05D9\u05DD", items: blocked, status: "rejected" }, blocked.map(p => __h(PlayerAdminCard, { key: p.id, player: p, onOpenPlayer, onUnblock: onUnblock, onDelete: onDelete }))))));
 }
 function PlayersHub({ selectedGame, manage, alertKind, user, settings, showToast, onBack, ratingsOnly=false, profileOnly=false, onProgress, onProfile, onGame, onRate }) {
-const [playerCard,choosePlayer]=useState(null);
+const scope=selectedGame?'game.':'hub.';
+const [playerCard,choosePlayer]=Resume.useState(scope+'player',null);
 const [directoryQuery,setDirectoryQuery]=useState('');
-const [historyGame,setHistoryGame]=useState(null);
+const [historyGame,setHistoryGame]=Resume.useState(scope+'history',null);
 const standalone=ratingsOnly||profileOnly;
 const lastScroll=useRef(0);
 const openPlayer=id=>{lastScroll.current=window.scrollY;choosePlayer(id);window.scrollTo(0,0)};
 const closePlayer=()=>{choosePlayer(null);requestAnimationFrame(()=>window.scrollTo(0,lastScroll.current))};
 const isAdmin = !!user;
-const [tab, setTab] = useState(alertKind==='player'?'admin':'games');
+const [savedTab,setTab] = Resume.useState(scope+'tab',alertKind==='player'?'admin':'games');
+const tab=(manage&&savedTab==='admin')||savedTab==='ranking'?savedTab:'games';
 const [phone, setPhone] = useState(remember.player.read);
 const identification = useRef(0);
 const [me, setMe] = useState(null);
@@ -2446,7 +2473,8 @@ useEffect(()=>{
 const managing = isAdmin && manage;
 
 
-const [more,setMore]=useState(alertKind==='signup');
+const [more,setMore]=Resume.useState(scope+'more',alertKind==='signup');
+const pastOptions=Resume.useDetails(scope+'past');
 useEffect(()=>{
  if(profileOnly){setLoading(false);return}
  if(ratingsOnly){
@@ -2768,10 +2796,10 @@ const management=()=>__h(React.Fragment,null,
  newGame(),upcoming.length===0 && blank('אין משחקים קרובים'),
  __h('div',{className:'space-y-4'},(more?upcoming:upcoming.slice(0,2)).map(gameCard)),
  upcoming.length>2 && __h('button',{className:'league-muted',onClick:()=>setMore(!more)},more?'הצג פחות':'הצג עוד '+(upcoming.length-2)+' משחקים'),
- past.length>0 && __h('details',{className:'league-past'},__h('summary',null,'משחקים קודמים'),past.map(gameCard))));
-if(managing&&historyGame)return __h(PlayersHub,{key:'history-'+historyGame,selectedGame:historyGame,manage:true,user,settings,showToast,
+ past.length>0 && __h('details',{className:'league-past',...pastOptions},__h('summary',null,'משחקים קודמים'),past.map(gameCard))));
+if(managing&&!selectedGame&&historyGame)return __h(PlayersHub,{key:'history-'+historyGame,selectedGame:historyGame,manage:true,user,settings,showToast,
  onBack:()=>{setHistoryGame(null);window.scrollTo(0,0)},onProgress});
-if(managing&&playerCard)return __h(window.LeagueProfilePanel,{key:user.id+'-'+playerCard,id:playerCard,isAdmin:true,db:supabase,showToast,
+if(managing&&!selectedGame&&playerCard)return __h(window.LeagueProfilePanel,{key:user.id+'-'+playerCard,id:playerCard,isAdmin:true,db:supabase,showToast,
  onBack:closePlayer,onGame:id=>{setHistoryGame(id);window.scrollTo(0,0)},onChange:()=>{loadAdminPlayers();loadPlayersOnly()}});
 if(profileOnly&&me?.status==='approved'&&!missingProfile(me))return __h(window.LeagueProfilePanel,{
  key:me.id,id:me.id,isAdmin:false,db:supabase,phone,onSignOut:signOut,onGame,onRate,showToast,onBack});

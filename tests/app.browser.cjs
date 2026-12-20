@@ -470,4 +470,92 @@ test('private opening test offers a truthful scheduled WhatsApp draft and leaves
  assert.doesNotMatch(url.searchParams.get('text'),/ההרשמה פתוחה עכשיו|alert=/);
  assert.ok(url.searchParams.get('text').includes(mainId));
  assert.equal(await p.evaluate(()=>scenario.updates.length),0);
+ await p.reload();await box.getByText(/בדיקת התראה/).waitFor();
+ assert.equal(new URL(p.url()).searchParams.has('alert'),false);
+ assert.equal(await p.evaluate(()=>scenario.updates.length),0);
+});
+
+async function reloadPage(t,manager=false){
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
+ t.after(()=>browser.close());
+ const ctx=await browser.newContext({viewport:{width:360,height:640},timezoneId:'Asia/Jerusalem'});
+ const p=await ctx.newPage();
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));t.after(()=>assert.deepEqual(errors,[]));
+ p.setDefaultTimeout(4500);await routeFixture(p);
+ if(manager)await p.addInitScript(()=>{if(!sessionStorage.getItem('signedOut'))window.startAsManager=[]});
+ await p.goto(base);await p.waitForFunction(()=>!!window.scenario?.userEvent);
+ return [p,pattern=>p.getByRole('button',{name:pattern}).first().click()];
+}
+
+test('reload restores manager games, open panels, position and ratings without replaying changes',async t=>{
+ const [p,click]=await reloadPage(t,true);
+ await click(/ניהול$/);await click(/ניהול משחק בודד/);
+ const card=p.locator('[data-game-id]').first();
+ await card.locator('summary').first().click();
+ await card.locator('.yfm-admin[open]').waitFor();
+ await p.evaluate(()=>window.scrollTo(0,740));await p.waitForTimeout(130);
+ const y=await p.evaluate(()=>scrollY);assert.ok(y>=500);
+ await p.reload();
+ await card.locator('.yfm-admin[open]').waitFor();
+ await p.waitForFunction(y=>Math.abs(scrollY-y)<=3,y);
+ assert.equal(await p.evaluate(()=>scenario.updates.length+scenario.writes.length),0);
+ await click(/^דירוג$/);
+ await p.locator('[data-rating-id=p0]').waitFor();
+ await click(/נותרו לדירוג/);
+ await p.reload();await p.locator('[data-rating-id=p0]').waitFor();
+ assert.match(await p.locator('.league-tab.current').innerText(),/דירוג/);
+ await click(/מעקב דירוגים/);await click(/דירוגים שקיבלו/);
+ await p.locator('.yfpr-player button').first().click();
+ await p.reload();await p.locator('.yfpr-details').waitFor();
+ assert.equal(await p.getByRole('button',{name:/דירוגים שקיבלו/}).getAttribute('aria-pressed'),'true');
+ assert.equal(await p.evaluate(()=>scenario.progressCalls),1);
+ await p.evaluate(()=>sessionStorage.setItem('signedOut','yes'));
+ await p.reload();await p.locator('input[type=password]').waitFor();
+ assert.equal(await p.locator('.yfpr-player').count(),0);
+ assert.equal(await p.evaluate(()=>scenario.progressCalls||0),0);
+});
+
+test('reload restores the manager player card, not the directory search, and cannot grant a new tab access',async t=>{
+ const [p,click]=await reloadPage(t,true);
+ await click(/ניהול$/);await p.reload();await click(/כרטיסי שחקנים/);
+ const search=p.getByRole('searchbox',{name:/חיפוש לפי שם או טלפון/});
+ await search.fill('שחקן 15');
+ await p.locator('#league-player-p14 .yfl-player-link').click();await p.locator('.yfp-profile').waitFor();
+ await p.reload();await p.locator('.yfp-profile').waitFor();
+ assert.match(await p.locator('.yfp-profile').innerText(),/שחקן 15/);
+ assert.doesNotMatch(await p.evaluate(()=>JSON.stringify(history.state)),/שחקן 15|0501234567|rating":|password/);
+ await click(/^חזרה$/);await search.waitFor();assert.equal(await search.inputValue(),'');
+ await p.reload();await search.waitFor();
+ const other=await p.context().newPage();await routeFixture(other);await other.goto(base);
+ await other.locator('.league-week').waitFor();assert.equal(await other.locator('.yfl-player-link').count(),0);
+});
+
+test('reload restores the chosen week, field booking, public enrollment and rating within a game',async t=>{
+ const [p,click]=await reloadPage(t);
+ const week=p.locator('.league-week bdi');
+ await click(/^הבא$/);const date=await week.innerText();await p.reload();assert.equal(await week.innerText(),date);
+ await p.locator('[data-nav=book]').click();await p.locator('main input').first().waitFor();
+ await p.reload();await p.locator('main input').first().waitFor();
+ assert.equal(await p.locator('[data-nav=book]').count(),0);
+ await p.goto(base);await p.locator('[data-nav=players]').click();await p.locator('#player-phone-input').waitFor();
+ await p.reload();await p.locator('#player-phone-input').waitFor();
+ await p.goto(base+'?game='+mainId);await p.locator('#player-phone-input').fill('0501234567');await click(/המשך/);
+ await click(/^אני מגיע$/);await click(/דירוג שחקנים/);
+ await p.locator('[data-rating-id=p0]').waitFor();await p.reload();await p.locator('[data-rating-id=p0]').waitFor();
+ assert.equal(new URL(p.url()).searchParams.get('game'),mainId);
+ assert.doesNotMatch(await p.evaluate(()=>JSON.stringify(history.state)),/0501234567/);
+ await p.goto(base+'?profile=1');await p.locator('.yfp-profile').waitFor();
+});
+
+test('reload restores the selected calendar booking from fresh data and closing it sticks',async t=>{
+ const [p]=await reloadPage(t);
+ const event=p.locator('main button').filter({hasText:'קבוצת ניסיון'}).first();
+ await event.click();
+ const detail=p.locator('h3').filter({hasText:'קבוצת ניסיון'});
+ await detail.waitFor();
+ await p.reload();await detail.waitFor();
+ assert.doesNotMatch(await p.evaluate(()=>JSON.stringify(history.state)),/קבוצת ניסיון|קפטן/);
+ await p.getByRole('button',{name:'×',exact:true}).first().click();
+ await detail.waitFor({state:'hidden'});
+ await p.reload();await event.waitFor();assert.equal(await detail.count(),0);
 });
