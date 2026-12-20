@@ -186,3 +186,10 @@ Deno.test("signing is disabled if a debug flag could log key material", async ()
   const { handler, calls } = fixture([row()], [], { ...env, ECE_KEYLOG: "1" });
   check((await handler(post())).status === 503 && !calls.length, "debug signing was allowed");
 });
+
+Deno.test("player reminder targets a single device with only the public game ID", async () => {
+  const { handler, calls, payloads } = fixture([row(endpoint, "reminder")]);
+  const result = await handler(post());
+  check(result.status === 204 && calls.length === 2 && calls[1].url === endpoint, "reminder was not sent");
+  check(payloads[0] === JSON.stringify({ id, kind: "reminder" }), "unexpected player payload");
+});

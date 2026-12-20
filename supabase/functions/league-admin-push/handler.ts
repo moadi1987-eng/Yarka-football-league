@@ -10,7 +10,7 @@ type GenerateRequest = (
 ) => { headers: Record<string, string | number>; body: Uint8Array<ArrayBuffer> };
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const kinds = new Set(["member", "player", "booking", "signup"]);
+const kinds = new Set(["member", "player", "booking", "signup", "reminder"]);
 const subject = "https://yarka-football-league.vercel.app/";
 
 async function readToken(req: Request): Promise<string | null> {
@@ -86,7 +86,7 @@ export function createPushHandler(
         return false;
       }
       const { endpoint } = subscription;
-      const details = generate(subscription, JSON.stringify({ id, kind }), { TTL: 3600, vapidDetails });
+      const details = generate(subscription, JSON.stringify({ id, kind }), { TTL: kind === "reminder" ? 600 : 3600, vapidDetails });
       const headers = new Headers();
       for (const [key, value] of Object.entries(details.headers)) headers.set(key, String(value));
       const result = await send(endpoint, {

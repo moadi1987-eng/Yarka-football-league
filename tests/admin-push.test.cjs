@@ -8,7 +8,7 @@ const script = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
 const endpoint = 'https://push.example.test/endpoint';
 const json = { endpoint, keys: { p256dh: 'test-public', auth: 'test-auth' } };
 
-function device({ permission = 'default', answer = 'granted', subscribed = false,
+function device({ permission = 'default', answer = 'granted', subscribed = false, reminders = false,
   enabled = subscribed, fail, userAgent = 'Desktop', standalone = false } = {}) {
   const log = [];
   const subscription = {
@@ -59,6 +59,7 @@ function device({ permission = 'default', answer = 'granted', subscribed = false
         enabled = true;
       } else {
         assert.deepEqual(structuredClone(args), { p_endpoint: endpoint });
+        if (name === 'league_reminders_active') return { data: reminders };
         if (name === 'admin_push_enabled') return { data: enabled };
         assert.equal(name, 'admin_push_unsubscribe');
         enabled = false;
@@ -152,7 +153,7 @@ test('opt-out and explicit logout remove both copies without prompting or regist
     if (logout) await d.api.disconnect(d.db);
     else assert.equal(await d.api.toggle(d.db, 'on'), 'off');
     assert.equal(d.subscribed(), false);
-    assert.deepEqual(d.log.sort(), ['admin_push_unsubscribe', 'unsubscribe']);
+    assert.deepEqual(d.log.sort(), ['admin_push_unsubscribe', 'league_reminders_active', 'unsubscribe']);
     assert.equal(await d.api.status(d.db), 'off');
   }
 });
@@ -161,7 +162,7 @@ test('logout tries both removals even if one fails and cancels a pending opt-in'
   for (const fail of ['admin_push_unsubscribe', 'unsubscribe']) {
     const d = device({ permission: 'granted', subscribed: true, fail });
     await d.api.disconnect(d.db);
-    assert.deepEqual(d.log.sort(), ['admin_push_unsubscribe', 'unsubscribe']);
+    assert.deepEqual(d.log.sort(), ['admin_push_unsubscribe', 'league_reminders_active', 'unsubscribe']);
     assert.equal(await d.api.status(d.db), 'off');
   }
   const d = device();
@@ -169,6 +170,20 @@ test('logout tries both removals even if one fails and cancels a pending opt-in'
   await d.api.disconnect(d.db);
   assert.notEqual(await enabling, 'on');
   assert.equal(d.subscribed(), false);
+});
+
+test('signing out or turning off manager alerts preserves active reminders on the same device', async () => {
+  for (const logout of [true, false]) {
+    const d = device({ permission: 'granted', subscribed: true, reminders: true });
+    assert.equal(await (logout ? d.api.disconnect(d.db) : d.api.toggle(d.db, 'on')), 'off');
+    assert.equal(d.subscribed(), true);
+    assert.equal(await d.api.status(d.db), 'off');
+    assert.ok(!d.log.includes('unsubscribe'));
+  }
+  const unavailable = device({ permission: 'granted', subscribed: true, fail: 'league_reminders_active' });
+  assert.equal(await unavailable.api.disconnect(unavailable.db), 'off');
+  assert.equal(unavailable.subscribed(), true);
+  assert.equal(await unavailable.api.status(unavailable.db), 'off');
 });
 
 test('a late save after explicit logout is undone on both sides', async () => {
@@ -193,7 +208,9 @@ const target = origin + '/?alert=' + id;
 
 function worker(windows = []) {
   const events = {}, notices = [], opened = [];
+  let activated = false;
   const self = {
+    async skipWaiting() { activated = true; },
     location: new URL(origin + '/admin-push-sw.js'),
     registration: { showNotification: async (title, options) => notices.push({ title, options }) },
     clients: { matchAll: async () => windows, openWindow: async url => opened.push(url) },
@@ -207,26 +224,50 @@ function worker(windows = []) {
   }
   return {
     events, notices, opened,
+    install: async () => { await dispatch('install', {}); return activated; },
     push: payload => dispatch('push', { data: { json: () => JSON.parse(payload) } }),
     click: data => dispatch('notificationclick', { notification: { data, close() {} } })
   };
 }
 
-test('worker handles only real push and click events and never includes personal payload fields', async () => {
+test('the updated worker can handle reminders without first closing every existing league tab', async () => {
   const w = worker();
-  assert.deepEqual(Object.keys(w.events).sort(), ['notificationclick', 'push']);
+  assert.deepEqual(Object.keys(w.events).sort(), ['install', 'notificationclick', 'push']);
+  assert.equal(await w.install(), true);
+  assert.deepEqual(w.notices, []);
+  assert.deepEqual(w.opened, []);
+});
+
+test('worker handles real push and click events and never includes personal payload fields', async () => {
+  const w = worker();
   for (const kind of ['player', 'member', 'booking', 'signup']) {
     await w.push(JSON.stringify({ id, kind, name: 'DO_NOT_SHOW', body: 'DO_NOT_SHOW', url: 'https://evil.test' }));
   }
   assert.equal(w.notices.length, 4);
   assert.equal(w.notices[3].options.body, 'הרשמה חדשה למשחק');
   for (const n of w.notices) {
+    assert.equal(n.title, 'ירכא ליג');
     assert.match(n.title + n.options.body, /[א-ת]/);
     assert.doesNotMatch(JSON.stringify(n), /DO_NOT_SHOW|evil/);
     assert.ok(n.options.tag.includes(id));
     assert.equal(n.options.icon, '/league-icon.png');
     assert.deepEqual(structuredClone(n.options.data), { id });
   }
+});
+
+test('a reminder uses only a validated same-origin game link and its fixed Hebrew message', async () => {
+  const w = worker();
+  await w.push(JSON.stringify({ kind: 'reminder', id, url: 'https://evil.test', body: 'private' }));
+  assert.equal(w.notices.length, 1);
+  const notice = w.notices[0];
+  assert.equal(notice.title, 'ירכא ליג');
+  assert.equal(notice.options.body, '⚽ ההרשמה למשחק נפתחה! לחצו להרשמה');
+  assert.doesNotMatch(JSON.stringify(notice), /private|evil/);
+  await w.click(notice.options.data);
+  await w.click({ id: id + '&admin=1', kind: 'reminder' });
+  await w.push(JSON.stringify({ kind: 'reminder', id: id + '#bad' }));
+  assert.equal(w.notices.length, 1);
+  assert.deepEqual(w.opened, [origin + '/?game=' + id]);
 });
 
 test('malformed push payloads and forged notification IDs cannot open links', async () => {

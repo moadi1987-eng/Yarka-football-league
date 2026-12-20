@@ -19,7 +19,7 @@ before(async () => {
   const base = fs.readFileSync(file('index.html'), 'utf8').match(/<style>[\s\S]*?<\/style>/)[0];
   await page.setContent('<html lang="he" dir="rtl"><meta charset="utf-8">' + base +
     '<header style="overflow:hidden;transform:translateZ(0);padding:12px;display:flex;justify-content:space-between">' +
-    '<strong>ליגת המגרש</strong><div id="alerts"></div></header>' +
+    '<strong>ירכא ליג</strong><div id="alerts"></div></header>' +
     '<button id="outside" style="position:absolute;top:12px;right:8px">ניהול</button></html>');
   for (const lib of ['react', 'react-dom']) {
     await page.addScriptTag({ path: path.join(path.dirname(require.resolve(lib)), 'umd', lib + '.production.min.js') });

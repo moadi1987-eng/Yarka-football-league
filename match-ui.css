@@ -31,6 +31,26 @@
 .yfm-meter span { display: block; height: 100%; background: #a3e635; }
 .yfm-status { font-size: .91rem; color: #fde68a; font-weight: 700; }
 .yfm-open { color: var(--yfm-lime); }
+.yfm-reminder { margin-top: 12px; display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); text-align: start; }
+.yfm-reminder button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 9px 10px;
+  border: 1px solid #647d37;
+  border-radius: 10px;
+  background: #273419;
+  color: #d9f99d;
+  font-size: .94rem;
+  font-weight: 700;
+}
+.yfm-reminder button[data-enabled=true] { background: #282925; border-color: #53534a; color: #e7e5e4; }
+.yfm-reminder button:disabled { opacity: .65; }
+.yfm-reminder svg { flex-shrink: 0; }
+.yfm-reminder p { color: #c7c6bd; font-size: .84rem; font-weight: 400; line-height: 1.45; }
+.yfm-reminder [role=alert] { color: #fde68a; }
 .yfm-rsvp, .yfm-answer { margin-top: 12px; }
 .yfm-answer { padding: 8px 12px; background: #272f1d; color: #d9f99d; border-radius: 10px; }
 .yfm-row { flex-wrap: wrap; }
@@ -91,6 +111,68 @@
   font-weight: 700;
 }
 .yfm-warning { color: #fde68a; font-size: .88rem; margin-block: 9px; }
+.yfm-attendance {
+  margin-top: 12px;
+  border: 1px solid #536b32;
+  border-radius: 12px;
+  background: #171914;
+  container-type: inline-size;
+}
+.yfm-attendance-toggle {
+  width: 100%;
+  min-height: 48px;
+  border: none;
+  border-radius: 11px;
+  justify-content: flex-start;
+  gap: 9px;
+  background: #28351c;
+  color: var(--yfm-lime);
+  font-size: 1rem;
+}
+.yfm-attendance-toggle::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-inline-start: auto;
+  border-right: 2px solid;
+  border-bottom: 2px solid;
+  transform: translateY(-2px) rotate(45deg);
+}
+.yfm-attendance-toggle[aria-expanded=true] { border-radius: 11px 11px 0 0; }
+.yfm-attendance-toggle[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg); }
+.yfm-attendance-body { padding: 10px; }
+.yfm-attendance-count, .yfm-attendance-error, .yfm-checkin-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+.yfm-attendance-count, .yfm-attendance-error { flex-wrap: wrap; font-size: .88rem; }
+.yfm-attendance-count { font-variant-numeric: tabular-nums; margin-bottom: 3px; }
+.yfm-attendance-count strong { color: var(--yfm-lime); }
+.yfm-attendance-error { grid-column: 1 / -1; color: #fde68a; margin-top: 6px; }
+.yfm-attendance-bench { border-top: 1px solid #514b34; padding-top: 12px; margin-top: 12px; }
+.yfm-attendance-bench h4 { color: #fde68a; margin-bottom: 2px; }
+.yfm-checkin { padding-block: 6px; }
+.yfm-checkin + .yfm-checkin { border-top: 1px solid var(--yfm-line); }
+.yfm-checkin-name { min-height: 44px; font-weight: 700; }
+.yfm-checkin-name button {
+  min-height: 44px;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: #737d66;
+  text-underline-offset: 4px;
+}
+.yfm-checkin-name .yfm-note { flex-shrink: 0; }
+.yfm-marks { display: grid; grid-template-columns: .84fr 1fr 1.12fr; gap: 4px; }
+.yfm-attendance-bench .yfm-marks { grid-template-columns: 1fr 1fr; }
+.yfm-marks .yfm-btn { padding: 6px 2px; gap: 3px; font-size: .84rem; color: var(--yfm-dim); background: #21231e; }
+.yfm-marks [aria-pressed=true] { color: #f5f5f4; background: #383a35; border-color: #787b71; }
+.yfm-marks [aria-pressed=true][data-mark=present] { color: #d9f99d; background: #304518; border-color: #86b840; }
+.yfm-marks [aria-pressed=true][data-mark=absent] { color: #fecaca; background: #47241e; border-color: #ce7368; }
+@container (min-width: 430px) {
+  .yfm-checkin { display: grid; grid-template-columns: minmax(0, 1fr) minmax(248px, 56%); column-gap: 12px; }
+}
 .yfm-admin { border-top: 1px solid var(--yfm-line); margin-top: 14px; }
 .yfm-admin summary { padding-block: 12px; margin-bottom: -10px; min-height: 44px; cursor: pointer; font-weight: 700; color: var(--yfm-lime); }
 .yfm-admin-content, .yfm-timing, .yfm-share { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }

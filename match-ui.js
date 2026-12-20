@@ -1,4 +1,94 @@
-// Static React client. The hub owns all writes, identity checks and live subscriptions.
+// Static React client. The hub supplies the manager client and owns live subscriptions.
+// This control is also available before a player identifies or registers.
+window.LeagueReminder = (() => {
+  const hints = {
+    checking: 'בודק אם יש תזכורת במכשיר הזה…',
+    off: 'התזכורת תישלח למכשיר הזה בלבד. ההרשמה למשחק בנפרד.',
+    on: 'התזכורת פעילה במכשיר הזה. נודיע לכם כשההרשמה תיפתח.',
+    denied: 'ההתראות חסומות. אפשר לאפשר אותן בהגדרות האתר בדפדפן.',
+    unsupported: 'הדפדפן הזה לא תומך בתזכורות למכשיר.',
+    install: 'לתזכורת באייפון או באייפד, פתחו את האתר ב־Safari ובחרו ״שיתוף״ ואז ״הוספה למסך הבית״. פתחו את האתר מהסמל החדש.',
+    error: 'לא הצלחנו לבדוק אם התזכורת פעילה.'
+  };
+
+  function ReminderControl({ db, gameId }) {
+    const { createElement: h, useState, useRef, useEffect } = window.React;
+    const [state, setState] = useState('checking');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const revision = useRef(0);
+    const saving = useRef(false);
+
+    async function refresh() {
+      if (saving.current || document.hidden) return;
+      const version = ++revision.current;
+      const result = await window.LeaguePush.status(db, gameId);
+      if (version === revision.current) {
+        setState(result);
+        setError('');
+      }
+    }
+
+    useEffect(() => {
+      refresh();
+      window.addEventListener('focus', refresh);
+      document.addEventListener('visibilitychange', refresh);
+      return () => {
+        revision.current++;
+        window.removeEventListener('focus', refresh);
+        document.removeEventListener('visibilitychange', refresh);
+      };
+    }, [db, gameId]);
+
+    async function toggle() {
+      if (saving.current) return;
+      if (state === 'error') {
+        setState('checking');
+        return refresh();
+      }
+      // A permission prompt can trigger focus changes before the save has finished.
+      saving.current = true;
+      revision.current++;
+      setBusy(true);
+      setError('');
+      const result = await window.LeaguePush.toggleReminder(db, gameId, state);
+      if (result === 'error') {
+        setError(state === 'on' ? 'ביטול התזכורת נכשל. נסו שוב.' : 'שמירת התזכורת נכשלה. נסו שוב.');
+      } else {
+        setState(result);
+      }
+      saving.current = false;
+      setBusy(false);
+    }
+
+    const label = { on: 'ביטול התזכורת', off: 'תזכורת לפתיחת ההרשמה', error: 'ניסיון חוזר' }[state];
+    return h('div', { className: 'yfm-reminder', dir: 'rtl' },
+      label && h('button', { type: 'button', onClick: toggle, disabled: busy, 'data-enabled': state === 'on' },
+        h('svg', { width: 19, height: 19, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+          strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+          h('path', { d: 'M12 2v2M10 21a2.4 2.4 0 0 0 4 0M18 10a6 6 0 0 0-12 0c0 4-1 5-3 7h18c-2-2-3-3-3-7' })),
+        busy ? 'מעדכן…' : label),
+      h('p', { role: error || state === 'error' ? 'alert' : 'status' }, error || hints[state]));
+  }
+
+  return function LeagueReminder({ db, game, now }) {
+    const { createElement: h, useState, useEffect } = window.React;
+    const [clock, setClock] = useState(Date.now);
+    const opening = Date.parse(game?.opens_at);
+    const eligible = db && window.LeaguePush && game?.id && game.start_time && game.status === 'open' &&
+      !game.cancelled && !game.series_paused && opening > (now ?? clock) && opening < window.LeagueTime.starts(game);
+    useEffect(() => {
+      if (!eligible || now != null) return;
+      // Standalone cards may outlive the opening time without a parent clock.
+      const tick = () => setClock(Date.now());
+      const id = setTimeout(tick, Math.min(2147483647, opening - Date.now()));
+      window.addEventListener('focus', tick);
+      return () => { clearTimeout(id); window.removeEventListener('focus', tick); };
+    }, [eligible, opening, now, clock]);
+    return eligible ? h(ReminderControl, { key: game.id, db, gameId: game.id }) : null;
+  };
+})();
+
 window.LeagueMatchUI = function (helpers) {
   'use strict';
   const { formatGameDate, buildTeamsShareText, TeamsView, TEAM_STYLES } = helpers;
@@ -43,7 +133,7 @@ window.LeagueMatchUI = function (helpers) {
     const places = full ? 'אם יתפנה מקום, הבא בתור ייכנס למשחק.'
       : limit(game) + ' הראשונים משחקים, השאר ברשימת ההמתנה.';
     return [
-      '⚽ *' + title + '* 🔥\nמי עולה איתנו למגרש?',
+      '⚽ *' + title + '* 🔥\nירכא ליג · מי עולה איתנו למגרש?',
       details,
       status + '\n' + places,
       '👇 *סמנו אם אתם מגיעים*\n' + window.location.origin + '/?game=' + encodeURIComponent(game.id) + '&invite=1'
@@ -97,6 +187,97 @@ window.LeagueMatchUI = function (helpers) {
             h('span', { className: 'yfm-number' }, i + 1),
             h('bdi', null, p.full_name))))
         : h('p', { className: 'yfm-note' }, 'עדיין אין נרשמים'));
+  }
+
+  function Attendance({ gameId, db, onOpenPlayer }) {
+    const [open, setOpen] = useState(false);
+    const [rows, setRows] = useState(null);
+    const [loadError, setLoadError] = useState(false);
+    const [attempt, setAttempt] = useState(0);
+    useEffect(() => {
+      if (!open) return;
+      let current = true;
+      async function load() {
+        setLoadError(false);
+        try {
+          const { data, error } = await db.rpc('admin_game_attendance', { p_game: gameId });
+          if (error || !Array.isArray(data)) throw error;
+          if (current) setRows(data);
+        } catch {
+          if (current) setLoadError(true);
+        }
+      }
+      load();
+      return () => { current = false; };
+    }, [open, db, gameId, attempt]);
+
+    async function mark(player, status) {
+      if (player.saving || (player.bench && status === 'absent')) return;
+      const update = changes => setRows(list => list.map(p => p.id === player.id ? { ...p, ...changes } : p));
+      update({ saving: true, retry: undefined });
+      try {
+        const { data, error } = await db.rpc('admin_set_attendance', {
+          p_game: gameId, p_player: player.id, p_status: status
+        });
+        if (error || !data?.ok) throw error;
+        update({ attendance: status, saving: false });
+      } catch {
+        update({ saving: false, retry: status });
+      }
+    }
+
+    function playerRow(p) {
+      function choice(status, label) {
+        const selected = p.attendance === status;
+        return h('button', {
+          type: 'button', className: 'yfm-btn', 'data-mark': status || 'unmarked',
+          'aria-pressed': selected, disabled: p.saving,
+          onClick: () => { if (!selected) mark(p, status); }
+        }, selected && h('span', { 'aria-hidden': true }, '✓'), label);
+      }
+      return h('div', { key: p.id, className: 'yfm-checkin', role: 'group', 'aria-label': p.full_name },
+        h('div', { className: 'yfm-checkin-name' },
+          onOpenPlayer
+            ? h('button', { type: 'button', onClick: () => onOpenPlayer(p.id) }, h('bdi', null, p.full_name))
+            : h('bdi', null, p.full_name),
+          p.saving && h('span', { role: 'status', className: 'yfm-note' }, 'שומר…')),
+        h('div', { className: 'yfm-marks' },
+          choice('present', 'הגיע'), !p.bench && choice('absent', 'לא הגיע'), choice(null, 'ללא סימון')),
+        p.retry !== undefined && h('div', { role: 'alert', className: 'yfm-attendance-error' },
+          'הסימון לא נשמר.', action('ניסיון חוזר', () => mark(p, p.retry), false, 'yfm-small')));
+    }
+
+    function content() {
+      if (loadError) return h('div', { role: 'alert', className: 'yfm-attendance-error' },
+        'טעינת הנוכחות נכשלה.', action('ניסיון חוזר', () => setAttempt(n => n + 1), false, 'yfm-small'));
+      if (!rows) return h('p', { role: 'status', className: 'yfm-note' }, 'טוען נוכחות…');
+      if (!rows.length) return h('p', { className: 'yfm-note' }, 'אין נרשמים למשחק הזה.');
+      const roster = rows.filter(p => !p.bench);
+      const bench = rows.filter(p => p.bench);
+      const marked = roster.filter(p => p.attendance).length;
+      const arrived = rows.filter(p => p.attendance === 'present').length;
+      return h('div', null,
+        h('div', { className: 'yfm-attendance-count', role: 'status' },
+          h('span', null, 'סומנו ' + marked + ' מתוך ' + roster.length + ' בסגל'),
+          h('strong', null, 'הגיעו ' + arrived)),
+        h('p', { className: 'yfm-note' }, 'כל סימון נשמר מיד.'),
+        roster.map(playerRow),
+        bench.length > 0 && h('div', { className: 'yfm-attendance-bench' },
+          h('h4', null, 'רשימת המתנה'),
+          h('p', { className: 'yfm-note' }, 'סמנו רק את מי שהגיע מרשימת ההמתנה.'),
+          bench.map(playerRow)));
+    }
+
+    return h('section', { className: 'yfm-attendance' },
+      h('button', { type: 'button', className: 'yfm-btn yfm-attendance-toggle',
+        'aria-expanded': open, disabled: rows?.some(p => p.saving),
+        onClick: () => { setRows(null); setLoadError(false); setOpen(!open); } },
+        h('svg', { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+          strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+          h('rect', { x: 8, y: 2, width: 8, height: 5, rx: 2 }),
+          h('path', { d: 'M8 4H5a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-3M8 14l3 3 5-6' })),
+        'סימון נוכחות'),
+      open && h('div', { className: 'yfm-attendance-body' }, content()));
   }
 
   function RegistrationTime({ game, onSchedule, busy }) {
@@ -162,7 +343,8 @@ window.LeagueMatchUI = function (helpers) {
     const capacity = limit(game);
     const roster = props.roster.slice(0, capacity);
     const waitlist = props.roster.slice(capacity).concat(props.waitlist || []);
-    const started = isPast || now >= time.starts(game);
+    const kickoffReached = now >= time.starts(game);
+    const started = isPast || kickoffReached;
     const scheduled = game.opens_at && now < Date.parse(game.opens_at);
     const open = !started && game.status === 'open' && !scheduled;
     const full = roster.length === capacity;
@@ -190,6 +372,12 @@ window.LeagueMatchUI = function (helpers) {
       h('div', { className: 'yfm-meter', 'aria-hidden': true },
         h('span', { style: { width: (100 * roster.length / capacity) + '%' } })),
       h('div', { role: 'status', className: 'yfm-status' + (open ? ' yfm-open' : '') }, status),
+      !isAdmin && !started && scheduled && props.reminderDb &&
+        h(window.LeagueReminder, { db: props.reminderDb, game, now }),
+      isAdmin && props.attendanceDb && (kickoffReached
+        ? h(Attendance, { key: game.id + ':' + names(roster) + ':' + names(waitlist),
+          gameId: game.id, db: props.attendanceDb, onOpenPlayer: props.onOpenPlayer })
+        : h('p', { className: 'yfm-note' }, 'אפשר לסמן נוכחות מתחילת המשחק.')),
       joined
         ? h('div', { className: 'yfm-answer' },
           h('strong', null, place ? 'מקום ' + place + ' ברשימת ההמתנה' : '✓ נרשמת למשחק'),
