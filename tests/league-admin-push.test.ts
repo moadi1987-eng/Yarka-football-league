@@ -201,3 +201,10 @@ Deno.test("manager opening delivers a short-lived private inbox reference", asyn
   check(calls[1].headers.get("TTL") === "600", "stale opening push");
   check(payloads[0] === JSON.stringify({ id, kind: "opening" }), "unexpected opening payload");
 });
+
+Deno.test("private opening test uses the opening action without sending a game or a phone", async () => {
+  const { handler, calls, payloads } = fixture([row(endpoint, "opening_test")]);
+  check((await handler(post())).status === 204 && calls.length === 2, "test not delivered");
+  check(payloads[0] === JSON.stringify({ id, kind: "opening", test: true }), "incompatible worker test");
+  check(calls[1].headers.get("TTL") === "600", "test push lifetime");
+});

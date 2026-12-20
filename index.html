@@ -874,7 +874,7 @@ function openAlert(item) {
  if (!user) return;
  setApprovalDialog(null);setNotifyDialog(null);setRejectDialog(null);setEventDetail(null);
  if(item.kind==='opening'){
-   setFocusAlert({kind:'opening',target:item.target_id,view:'players',nonce:Date.now()});
+   setFocusAlert({kind:item.test?'opening_test':'opening',target:item.target_id,view:'players',nonce:Date.now()});
    openGame(item.target_id,true);
    window.scrollTo(0,0);
    return;
@@ -891,7 +891,7 @@ function openAlert(item) {
 useEffect(()=>{
  if(!focusAlert)return;
  if(!user || view!==focusAlert.view){setFocusAlert(null);return;}
- if(focusAlert.kind==='opening')return; // The manager screen loads just the selected game.
+ if(focusAlert.kind==='opening'||focusAlert.kind==='opening_test')return; // The manager screen loads just the selected game.
  const signup=focusAlert.kind==='signup';
  const id=(signup?'game-':'league-'+focusAlert.kind+'-')+focusAlert.target;
  let frame;
@@ -2216,14 +2216,15 @@ showRatings && __h("span", { className: `font-num ${p.rated ? 'text-amber-300' :
 const {GameCard, TeamSplitDialog, invitation, Share} = window.LeagueMatchUI({formatGameDate,buildTeamsShareText,TeamsView,TEAM_STYLES});
 
 // Fetch the game in the authenticated hub. Never forward alert IDs or cached notification text.
-function OpeningInvite({game,roster,now}) {
+function OpeningInvite({game,roster,now,test}) {
  const closed=game.status!=='open'||T.starts(game)<=now;
  const rescheduled=game.opens_at&&Date.parse(game.opens_at)>now;
  const full=roster.length>=Math.min(18,game.max_players||18);
- const message=!closed&&!rescheduled&&invitation(game,false,full);
+ const message=!closed&&(test||!rescheduled)&&invitation(game,!!rescheduled,full);
  return __h('section',{className:'yfa-opening yfm-card','aria-labelledby':'opening-title'},
-  __h('h2',{id:'opening-title'},closed?'ההרשמה סגורה':rescheduled?'מועד הפתיחה השתנה':'⚽ ההרשמה נפתחה'),
+  __h('h2',{id:'opening-title'},test?'⚽ בדיקת התראה לפתיחת ההרשמה':closed?'ההרשמה סגורה':rescheduled?'מועד הפתיחה השתנה':'⚽ ההרשמה נפתחה'),
   __h('p',null,formatGameDate(game.game_date),' · ',__h('bdi',{dir:'ltr'},[game.start_time,game.end_time].filter(Boolean).map(t=>t.slice(0,5)).join('–'))),
+  test&&closed&&__h('p',null,'ההרשמה סגורה'),
   !closed&&rescheduled&&__h('p',null,'ההרשמה תיפתח ב־',formatGameDate(T.today(Date.parse(game.opens_at))),' בשעה ',T.hm(game.opens_at)),
   message&&__h('p',{className:'yfm-note'},full?'הסגל מלא. ההזמנה היא לרשימת ההמתנה. ':'','בחרו את הקבוצה בוואטסאפ ואשרו את השליחה.'),
   message&&__h(Share,{key:message,text:message,label:'שליחה לקבוצה בוואטסאפ',preview:true}));
@@ -2793,7 +2794,7 @@ return __h('div',{className:'max-w-2xl mx-auto px-4 py-8'},
  !managing&&!profileOnly&&me?.status==='approved'&&onProfile&&__h('button',{onClick:onProfile,className:'league-muted'},'הפרופיל שלי ←'),
  loading?blank('טוען…'):loadFailed?__h('div',{role:'alert',className:'league-offer'},'טעינת הנתונים נכשלה.',__h('button',{className:'league-button',onClick:loadPublic},'נסה שוב')):
  managing&&selectedGame?(selected?__h(React.Fragment,null,
-  alertKind==='opening'&&__h(OpeningInvite,{game:selected.game,roster:selected.roster,now}),
+  (alertKind==='opening'||alertKind==='opening_test')&&__h(OpeningInvite,{game:selected.game,roster:selected.roster,now,test:alertKind==='opening_test'}),
   gameCard(selected)):blank('המשחק אינו זמין')):managing?management():
  missingProfile(me)?null:
  ratingTab && me?.status==='approved'?__h('div',{className:'mt-6'},ranking(),__h('button',{className:'league-muted',onClick:ratingsOnly?onBack:()=>setTab('games')},selectedGame?'סיום וחזרה למשחק':'סיום הדירוג')):

@@ -347,3 +347,13 @@ test('existing manager push workers update without prompting, even if the update
   assert.equal(checks, 1);
   assert.deepEqual(d.log, ['admin_push_enabled']);
 });
+
+test('private opening test is labeled and uses the same authenticated action', async () => {
+  const w=worker([],2);
+  await w.push(JSON.stringify({ id,kind:'opening',test:true }));
+  const {options}=w.notices[0];
+  assert.match(options.body,/בדיק/);
+  assert.match(options.actions[0].title,/וואטסאפ/);
+  await w.click(options.data);
+  assert.deepEqual(w.opened,[target]);
+});

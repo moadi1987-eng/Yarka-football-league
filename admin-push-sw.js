@@ -27,7 +27,9 @@ self.addEventListener('push', event => {
   const { id, kind } = alert;
   const reminder = kind === 'reminder';
   event.waitUntil(self.registration.showNotification('ירכא ליג', {
-    body: messages.get(kind),
+    body: kind === 'opening' && alert.test === true
+      ? '⚽ בדיקת התראה לפתיחת ההרשמה. לחצו להכנת הודעה לקבוצה בוואטסאפ.'
+      : messages.get(kind),
     ...(kind === 'opening' && self.Notification?.maxActions > 0
       ? { actions: [{ action: 'share-opening', title: 'הכנת הודעה לוואטסאפ' }] } : {}),
     dir: 'rtl', lang: 'he',

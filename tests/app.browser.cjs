@@ -450,3 +450,24 @@ test('live opening toast and bell both open the manager WhatsApp draft',async t=
  await p.locator('.yfa-event').filter({hasText:/וואטסאפ/}).click();await link.waitFor();
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 });
+
+test('private opening test offers a truthful scheduled WhatsApp draft and leaves the real game untouched',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:375,height:800}});p.setDefaultTimeout(3400);
+ const row={id:'ab080206-1132-4cd9-b3e6-d8ab6a558fe5',kind:'opening_test',target_id:mainId,
+  game_date:'2099-01-23',start_time:'20:00',created_at:new Date().toISOString()};
+ await routeFixture(p);
+ await p.addInitScript(row=>{
+  window.startAsManager=[row];
+  Object.defineProperty(window,'testdb',{set(v){v.games[0].opens_at='2099-01-22T10:00:00Z';this._fixture=v},get(){return this._fixture}});
+ },row);
+ await p.goto(base+'?alert='+row.id);
+ const box=p.locator('.yfa-opening');
+ await box.getByText(/בדיקת התראה/).waitFor();
+ const url=new URL(await box.getByRole('link',{name:'שליחה לקבוצה בוואטסאפ'}).getAttribute('href'));
+ assert.equal(url.hostname,'api.whatsapp.com');
+ assert.match(url.searchParams.get('text'),/פתיחת ההרשמה/);
+ assert.doesNotMatch(url.searchParams.get('text'),/ההרשמה פתוחה עכשיו|alert=/);
+ assert.ok(url.searchParams.get('text').includes(mainId));
+ assert.equal(await p.evaluate(()=>scenario.updates.length),0);
+});

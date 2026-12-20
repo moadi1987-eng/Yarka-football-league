@@ -4,6 +4,9 @@
   const titles = { member: 'משתמש חדש באתר', player: 'שחקן חדש בליגה', booking: 'בקשה חדשה לשריון המגרש', signup: 'הרשמה חדשה למשחק', opening: '⚽ ההרשמה נפתחה' };
 
   function describe(row) {
+    if (row.kind === 'opening_test') {
+      return { ...describe({ ...row, kind: 'opening' }), test: true, title: '⚽ בדיקת התראה לפתיחת ההרשמה' };
+    }
     const when = row.game_date && row.game_date.split('-').slice(1).reverse().join('/');
     const info = row.kind === 'signup' || row.kind === 'opening' ? [when, row.start_time?.slice(0,5)]
       : row.status === 'pending' ? ['ממתין לאישור'] : [];
