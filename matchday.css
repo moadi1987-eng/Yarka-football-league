@@ -1,0 +1,129 @@
+/* Matchday cover and navigation. */
+.yfl-home {padding:24px 16px 36px}
+.yfl-matchday {
+  --lime:#b7f44c;
+  position:relative;isolation:isolate;overflow:hidden;
+  background:#101811;color:#fff;border:1px solid #404b33;
+  border-radius:22px;box-shadow:0 16px 34px #0003;
+}
+.yfl-matchday::before,.yfl-matchday::after {
+  content:"";position:absolute;inset:0;pointer-events:none;z-index:-1
+}
+.yfl-matchday::before {
+  right:33%;background:url('/futsal-share.jpg') center 89%/cover no-repeat;
+  filter:saturate(.83);
+}
+.yfl-matchday::after {
+  background:linear-gradient(270deg,#101811 33%,rgba(16,24,17,.95) 38%,rgba(16,24,17,.65) 49%,rgba(16,24,17,.02) 69%),
+    linear-gradient(0deg,rgba(4,14,10,.68),transparent 60%);
+}
+.ym-content {display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:273px;padding:30px 36px;max-width:61%}
+.ym-kicker,.ym-meta,.ym-meta span,.ym-count,.ym-cta,.ym-shortcuts button,.ym-registration,.ym-live,.ym-status {
+  display:flex;align-items:center
+}
+.ym-kicker {color:var(--lime);gap:8px;font-size:16px;font-weight:700}
+.ym-content h2 {font-family:Karantina,Heebo,Arial,sans-serif;line-height:1.04;margin:10px 0;font-size:clamp(52px,7vw,84px);font-weight:700;text-wrap:balance}
+.ym-content h2 bdi {color:var(--lime);font-family:"Bebas Neue","Heebo",sans-serif;font-size:.83em;font-weight:700;letter-spacing:.01em;margin-inline-end:6px;text-shadow:0 1px 12px #0d1c09}
+.ym-meta {gap:6px 20px;flex-wrap:wrap;font-size:17px;font-weight:700;color:#f4f7ed}
+.ym-meta span {gap:7px;overflow-wrap:anywhere}
+.ym-meta svg,.ym-count svg {flex:none;color:var(--lime)}
+.ym-content .ym-cta {
+  width:fit-content;justify-content:space-between;gap:30px;min-height:49px;
+  font:800 17px/1.2 Heebo,sans-serif;background:var(--lime);color:#132309;
+  border:none;border-radius:11px;padding:12px 18px;margin:23px 0 0;
+}
+.ym-content .ym-cta:hover {background:#d1ff83}
+.ym-live {background:#151b15;border-top:1px solid #ffffff24;padding:19px 36px;gap:30px}
+.ym-registration,.ym-roster {flex:1;min-width:0}
+.ym-registration {justify-content:space-between;gap:10px}
+.ym-status {font-size:18px;gap:10px}
+.ym-status:before {content:'';width:9px;height:9px;border-radius:50%;background:#a3e635;box-shadow:0 0 0 5px #a3e63518}
+.ym-status.ym-closed:before {background:#e7a445;box-shadow:0 0 0 5px #e7a44518}
+.ym-opens {display:grid;gap:3px}
+.ym-opens strong,.ym-count strong {font-size:16px}
+.ym-opens span,.ym-count small {font-size:13px;color:#bfcbba}
+.ym-clock {display:flex;align-items:center;gap:18px}
+.ym-clock div {display:grid;text-align:center;position:relative;gap:3px}
+.ym-clock div+div:before {content:':';position:absolute;top:1px;left:-12px;font:26px/1 'Bebas Neue',sans-serif;color:#737e65}
+.ym-clock bdi.font-num {font-size:30px;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:.02em;color:var(--lime)}
+.ym-clock span {font-size:11px;color:#c4cfbb;line-height:1.15}
+.ym-roster {padding-inline-start:30px;border-inline-start:1px solid #ffffff23}
+.ym-count {gap:8px}
+.ym-count bdi {margin-inline-end:auto;font-size:15px;color:#c4cfbb;font-weight:700}
+.ym-count b {font-size:21px;line-height:1;color:#fff}
+.ym-meter {display:flex;gap:3px;margin-top:11px}
+.ym-meter span {height:8px;flex:1;background:#394435;border-radius:2px}
+.ym-meter .ym-filled {background:var(--lime)}
+.ym-shortcuts {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0 33px}
+.ym-shortcuts button {background:#1a1c18;border:1px solid #353a30;border-radius:14px;
+  padding:17px 16px;min-height:68px;font-size:17px;font-weight:700;gap:11px;line-height:1.25}
+.ym-shortcuts button>svg:first-child {color:#b7f44c;flex:none}
+.ym-shortcuts button>svg:last-child {margin-inline-start:auto;opacity:.6}
+.ym-shortcuts button:hover {background:#23291c;border-color:#7ea14d}
+.ym-shortcuts button:disabled {opacity:.65}
+.ym-idle h2 {font-size:clamp(32px,5vw,60px)}
+.yfl-home .league-week {border:1px solid #31372a;padding:4px;border-radius:14px}
+.yfl-home .league-week button:nth-child(2){font-size:16px}
+@media(max-width:860px){
+  .ym-live {padding:18px 24px;gap:20px}
+  .ym-registration {flex:1.3}
+  .ym-clock {gap:13px}
+  .ym-clock div+div:before {left:-9px}
+  .ym-roster {padding-inline-start:20px}
+  .ym-shortcuts button {padding:14px 10px;font-size:16px;gap:8px}
+  .ym-shortcuts button>svg:last-child {display:none}
+  .ym-shortcuts button {justify-content:center}
+}
+@media(max-width:730px){
+  .yfl-home {padding:16px 14px 30px}
+  .yfl-matchday {border-radius:18px}
+  .yfl-matchday::before {right:18%;bottom:118px;background-position:calc(50% - 13vw) 76%;background-size:cover}
+  .yfl-matchday::after {background:linear-gradient(270deg,#101811 18%,rgba(16,24,17,.91) 30%,rgba(16,24,17,.45) 55%,transparent 78%),
+    linear-gradient(0deg,#101811 37%,rgba(16,24,17,.05) 68%)}
+  .ym-content {min-height:252px;padding:23px 20px 19px;max-width:none}
+  .ym-kicker {font-size:14px}
+  .ym-content h2 {font-size:clamp(46px,9vw,65px);margin:10px 0}
+  .ym-meta {display:grid;gap:5px;font-size:15px;line-height:1.3}
+  .ym-meta span {max-width:65vw}
+  .ym-content .ym-cta {font-size:16px;margin-top:19px;min-height:46px;gap:18px;padding:11px 15px}
+  .ym-live {flex-direction:column;align-items:stretch;gap:14px;padding:15px 20px 18px}
+  .ym-roster {padding:13px 0 0;border:none;border-top:1px solid #ffffff1f}
+  .ym-count strong,.ym-opens strong {font-size:15px}
+  .ym-opens span {font-size:12px}
+  .ym-count bdi {font-size:14px}
+  .ym-clock bdi.font-num {font-size:26px}
+  .ym-clock div+div:before {top:0;font-size:24px}
+  .ym-shortcuts {grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0 23px}
+  .ym-shortcuts button {min-height:56px;font-size:15px;gap:9px;border-radius:12px}
+  .ym-shortcuts button>svg:first-child {width:21px;height:21px}
+  .ym-idle .ym-content {min-height:212px}
+  .ym-idle:before {bottom:0}
+  .ym-idle h2 {font-size:37px;max-width:75%}
+  .yfl-home .league-week button:nth-child(2){font-size:13px}
+}
+@media(max-width:590px){
+  .ym-content h2 {display:grid;gap:2px;font-size:44px}
+  .ym-content h2 bdi {margin:0;text-align:right;font-size:34px}
+  .ym-content {min-height:268px}
+  .ym-content .ym-cta {margin-top:15px}
+  .ym-meta {text-shadow:0 1px 5px #000}
+  .ym-idle h2 {font-size:33px}
+}
+@media(max-width:390px){
+  .ym-content {padding:18px 15px}
+  .ym-live {padding:14px 13px}
+  .ym-count {gap:5px}
+  .ym-clock {gap:10px}
+  .ym-clock div+div:before {left:-7px}
+  .ym-clock bdi.font-num {font-size:23px}
+  .ym-clock span {font-size:10px}
+  .ym-clock div+div:before {font-size:20px}
+  .ym-opens span {font-size:11px}
+  .ym-shortcuts button {font-size:14px;gap:7px}
+  .ym-count strong,.ym-opens strong {font-size:14px}
+  .ym-count small {font-size:11px}
+  .ym-meta {font-size:14px}
+  .ym-content h2 {font-size:38px}
+  .ym-content h2 bdi {font-size:30px}
+  .ym-idle h2 {font-size:30px}
+}

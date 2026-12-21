@@ -4,11 +4,15 @@ A Hebrew, right-to-left site for court reservations and futsal attendance. Verce
 
 ## Match operations
 
+The home card reads `league_next_match()` for the next active fixture, approved signup count and server time. Before opening, its link goes to game details and reminders. The counter caps the active roster at the game limit and shows the bench separately. League signup, ratings, profiles and court booking remain independent.
+
 Use the admin panel to edit a weekly series. Each series has a default local opening time on the day before a game. Each dated game has its own controls under ניהול המשחק. The WhatsApp action prepares a message with a direct link. The organizer chooses the group and confirms sending.
 
 A daily database job extends a six-week schedule. The first 18 approved players to confirm form the active roster. Further confirmations go to the bench in order. Removing a player promotes the next substitute and invalidates a changed lineup. Three teams are balanced by ratings, age and team size. The draw minimizes gaps in average age and skill independently. A five-year age gap has the same weight as 0.2 rating stars. Missing ages are neutral for the draw and excluded from displayed averages. Foot preference does not affect the draw.
 
-Players provide their full name, WhatsApp number, age in years and preferred foot. Returning players complete any missing fields once. A reported age increments on the anniversary of the report. For older records with only a birth year, the organizer sees an estimate based on the calendar year. Public lineups and WhatsApp messages omit ages, foot preferences and ratings.
+Players provide their full name, WhatsApp number, age in years and preferred foot. Returning players complete any missing fields once. A reported age increments on the anniversary of the report. For older records with only a birth year, the organizer sees an estimate based on the calendar year. Public lineups and team announcements omit ages, foot preferences and ratings. The roster on each pitch is sorted by name. The manager toolbar keeps the poll or saved teams available for sharing and shows rating completion across the active roster and bench.
+
+Only the manager sees team averages and the spread between the highest and lowest average in each measure. The display calls gaps of up to 0.20 stars and 5 years high balance, then up to 0.40 stars and 10 years moderate balance. Larger gaps are flagged. Missing input is marked as partial. These labels do not affect the draw or manual swaps.
 
 A new player without a rating receives the roster average for the calculation, or 3 if no one has been rated.
 
@@ -31,6 +35,8 @@ Before registration opens, הוספה ליומן בטלפון downloads a 15-min
 Share `/?ratings=1` or choose דירוג שחקנים on the home page. The directory lists every other approved league player, independently of game attendance. Each saved score applies across games. Players can search by name and filter for outstanding or previous ratings. New players complete a single league profile and need approval before voting.
 
 Open מעקב דירוגים in the admin panel to share the public link via WhatsApp or copy it. The report shows given and received ratings, with the names still missing for each person. Only an authenticated account in `league_rating_admins` can read `admin_rating_progress()`. The report counts current approved peers, excludes separate manager votes, and returns no scores or phone numbers.
+
+Under דירוג, open טבלת דירוגים לשיתוף בוואטסאפ to preview the group message. The manager-only `admin_peer_rating_table()` includes every approved player, ordered by average with unrated players at the end. It averages only votes from other approved players. The draft contains names and averages out of five or טרם דורג. The manager can copy the table or open WhatsApp, choose the group and confirm. Long drafts can be shared in parts.
 
 Players and managers choose 1 to 5 stars in half-star steps. An approved player's vote has weight 1. A vote saved from the manager's דירוג tab has weight 2. Each voter can update one score per target in that role. Votes from an unverified phone cannot acquire manager privileges. The original player votes remain ordinary votes.
 

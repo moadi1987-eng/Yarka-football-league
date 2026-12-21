@@ -1,0 +1,180 @@
+/* A lineup can be mounted in a narrow match card or in the wider draw dialog. */
+.yfpitch {
+  container: yfpitch / inline-size;
+  min-width: 0;
+  color: #f7faf6;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  margin-block: 8px;
+}
+.yfpitch-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.yfpitch-team {
+  --kit: #c2f65a;
+  --tint: #28351e;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(115deg, #131a16, var(--tint));
+  border-radius: 13px;
+  overflow: hidden;
+  border: 1px solid #ffffff20;
+  border-top: 3px solid var(--kit);
+}
+.yfpitch-team:nth-child(2) { --kit: #ffcc4e; --tint: #39301c; }
+.yfpitch-team:nth-child(3) { --kit: #7dd9ff; --tint: #183141; }
+.yfpitch .yfpitch-team h4 {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--kit);
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+.yfpitch-head, .yfpitch-title, .yfpitch-lock {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.yfpitch-head { justify-content: space-between; flex-wrap: wrap; }
+.yfpitch-shirt {
+  height: 35px;
+  width: 37px;
+  flex-shrink: 0;
+  color: var(--kit);
+  filter: drop-shadow(0 2px 2px #041c1780);
+}
+.yfpitch-title .yfpitch-shirt { width: 24px; height: 23px; }
+.yfpitch-count, .yfpitch-lock {
+  color: #d0d9d3;
+  font-weight: 500;
+  font-size: .8rem;
+  white-space: nowrap;
+}
+.yfpitch-balance {
+  padding: 12px;
+  margin-block: 10px 12px;
+  border-radius: 12px;
+  background: #101612;
+  border: 1px solid #3b493d;
+  font-size: 1rem;
+}
+.yfpitch-balance p { margin-top: 7px; color: #d8ddd7; font-size: .83rem; }
+.yfpitch-stats {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  text-align: center;
+  font-size: .8rem;
+  font-weight: 400;
+  color: #d7dfd8;
+}
+.yfpitch-stats > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 1px 6px;
+  padding-inline: 3px;
+}
+.yfpitch-stats > span + span { border-inline-start: 1px solid #ffffff30; }
+.yfpitch-stats strong { font-size: .98rem; white-space: nowrap; color: #fff; }
+.yfpitch-balance .yfpitch-stats strong { font-size: 1.07rem; color: #c3f481; }
+.yfpitch-field {
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  background:
+    radial-gradient(ellipse at center, #b1ffb217, #061e1640 83%),
+    repeating-linear-gradient(180deg, #154c34 0 10%, #19573b 10% 20%);
+  border-top: 1px solid #ffffff18;
+  padding: 20px 11px;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: space-evenly;
+  justify-content: center;
+  align-items: center;
+  gap: 12px 4px;
+  min-height: 155px;
+}
+.yfpitch-markings {
+  pointer-events: none;
+  z-index: -1;
+  position: absolute;
+  inset: 8px;
+  color: #d7fbe960;
+  border: 1.25px solid;
+}
+.yfpitch-markings svg { width: 100%; height: 100%; overflow: visible; }
+.yfpitch-markings::before {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%,-50%);
+  width: min(27%, 69px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1.25px solid;
+}
+.yfpitch .yfpitch-player {
+  flex: 0 0 calc(50% - 2px);
+  min-width: 0;
+  min-height: 54px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  text-align: center;
+  font-size: .87rem;
+  color: #fff;
+  font-weight: 700;
+  border-radius: 9px;
+  line-height: 1.24;
+}
+.yfpitch-name {
+  max-width: 100%;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: #071b15db;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.yfpitch-score { color: #fff0c3; font-size: .8rem; text-shadow: 0 1px 3px #021a10; }
+.yfpitch button.yfpitch-player:hover:not(:disabled),
+.yfpitch button.yfpitch-player:focus-visible { background: #001f14a3; }
+.yfpitch button.yfpitch-player:focus-visible { outline: 2px solid #fff; outline-offset: 0; }
+.yfpitch button.yfpitch-player[aria-pressed=true] {
+  background: #001b14db;
+  box-shadow: inset 0 0 0 2px var(--kit);
+}
+.yfpitch button.yfpitch-player[aria-pressed=true] .yfpitch-name { background: var(--kit); color: #091711; }
+.yfpitch button.yfpitch-player:disabled { opacity: .68; cursor: default; }
+@container yfpitch (min-width: 290px) and (max-width: 574px) {
+  .yfpitch-field { padding: 14px 13px; gap: 16px 4px; }
+  .yfpitch-field:is([data-size="5"], [data-size="6"]) .yfpitch-player { flex-basis: calc((100% - 8px) / 3); }
+  .yfpitch-markings g { transform: rotate(90deg); transform-origin: center; }
+}
+@container yfpitch (min-width: 575px) {
+  .yfpitch-grid { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; }
+  .yfpitch .yfpitch-team h4 { padding: 9px; }
+  .yfpitch-title { gap: 4px; }
+  .yfpitch .yfpitch-player { font-size: .82rem; padding-inline: 0; }
+  .yfpitch-stats > span { padding-inline: 1px; }
+  .yfpitch-field { padding-inline: 10px; }
+  .yfpitch-balance { display:grid; grid-template-columns: auto minmax(0,1fr); gap: 0 14px; align-items: center; }
+  .yfpitch-balance .yfpitch-head { flex-direction: column; align-items: flex-start; gap: 3px; }
+  .yfpitch-balance .yfpitch-stats { margin: 0; }
+  .yfpitch-balance p { grid-column: 1 / -1; }
+}
+@container yfpitch (min-width: 740px) {
+  .yfpitch-grid { gap: 12px; }
+  .yfpitch .yfpitch-player { font-size: .9rem; }
+  .yfpitch-field { padding: 23px 13px; }
+}
+
+.yfpitch-level { grid-column: 1 / -1; margin-top: 8px; }
+.yfpitch-level summary { color: #d8ddd7; cursor: pointer; font-size: .86rem; padding-block: 4px; }
+.yfpitch-level summary strong { color: #fff; }
+.yfpitch-level summary:hover { color: #c3f481; }

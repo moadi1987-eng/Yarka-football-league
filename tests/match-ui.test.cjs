@@ -210,7 +210,7 @@ test('preview swaps two players, blocks a stale save, and publishes only active 
   assert.equal(game.id, 'a1');
   assert.equal(payload.length, 3);
   for (const team of payload) {
-    assert.deepEqual(Object.keys(team).sort(), ['avg', 'name', 'players']);
+    assert.deepEqual(Object.keys(team).sort(), ['name', 'players']);
     assert.equal(team.players.length, 6);
     for (const p of team.players) assert.deepEqual(Object.keys(p).sort(), ['id', 'name']);
   }
@@ -306,7 +306,7 @@ test('public views and WhatsApp receive no age, dominant foot or personal rating
   for (const teams of await page.evaluate(() => [publicLineup, sharedLineup])) {
     assert.equal(teams.length, 3);
     for (const t of teams) {
-      assert.deepEqual(Object.keys(t).sort(), ['avg', 'name', 'players']);
+      assert.deepEqual(Object.keys(t).sort(), ['name', 'players']);
       assert.deepEqual(Object.keys(t.players[0]).sort(), ['id', 'name']);
     }
   }

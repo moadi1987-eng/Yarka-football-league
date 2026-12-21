@@ -193,8 +193,7 @@ window.LeagueMatchUI = function (helpers) {
   function publicTeam(team, i) {
     return {
       name: team.name || TEAM_STYLES[i % TEAM_STYLES.length].name,
-      avg: Math.round(team.avg * 100) / 100,
-      players: (team.players || []).map(({ id, name }) => ({ id, name }))
+      players: (balance.publicOrder?.(team.players || []) || team.players || []).map(({ id, name }) => ({ id, name }))
     };
   }
 
@@ -238,7 +237,18 @@ window.LeagueMatchUI = function (helpers) {
         '\n', h('bdi', { dir: 'ltr' }, url)));
   }
 
-  function Share({ text, label, preview }) {
+  function WhatsAppLink({ text, label }) {
+    return h('a', { className:'yfm-btn yfm-whatsapp', 'aria-label':label,
+      href:'https://api.whatsapp.com/send/?text=' + encodeURIComponent(text),
+      target:'_blank', rel:'noopener noreferrer' },
+      h('svg', { width:18, height:18, viewBox:'0 0 24 24', 'aria-hidden':true, stroke:'currentColor',
+        strokeWidth:1.7, strokeLinecap:'round', strokeLinejoin:'round', fill:'none' },
+        h('path', { d:'M3 21l1.3-4.1A9.6 9.6 0 1 1 8 20.1L3 21Z' }),
+        h('path', { d:'M8.2 6.9c-.7.4-1.4 1.4-1.1 2.7.8 3.1 4.3 6.6 7.4 7.3 1.2.2 2.3-.3 2.7-1.2l.4-1.2-3.4-1.7-1 1.3a9.3 9.3 0 0 1-3.3-3.3l1.2-1.1L9.4 6.5Z' })),
+      label);
+  }
+
+  function Share({ text, label, preview, copyOnly }) {
     const [copied, setCopied] = useState(false);
     const [manual, setManual] = useState(false);
     useEffect(() => {
@@ -254,12 +264,11 @@ window.LeagueMatchUI = function (helpers) {
         setManual(true);
       }
     }
-    return h('div', { className: 'yfm-share' },
+    return h('div', { className: 'yfm-share' + (copyOnly && preview ? ' yfm-invite-tools' : '') },
       preview && h(InvitePreview, { text }),
       h('div', { className: 'yfm-row' },
-        h('a', { className: 'yfm-btn yfm-whatsapp', href: 'https://api.whatsapp.com/send/?text=' + encodeURIComponent(text),
-          target: '_blank', rel: 'noopener noreferrer' }, label),
-        action(copied ? 'הועתק ✓' : 'העתקה', copy, false, 'yfm-small')),
+        !copyOnly && h(WhatsAppLink, { text, label }),
+        action(copied ? 'הועתק ✓' : copyOnly && !preview ? 'העתקת הקבוצות' : 'העתקה', copy, false, 'yfm-small')),
       manual && h('label', { className: 'yfm-note' }, 'אפשר לסמן ולהעתיק את ההודעה מכאן',
         h('textarea', { readOnly: true, rows: 5, value: text, autoFocus: true,
           onFocus: event => event.target.select(), className: 'yfm-input' })));
@@ -274,6 +283,62 @@ window.LeagueMatchUI = function (helpers) {
             h('span', { className: 'yfm-number' }, i + 1),
             h('bdi', null, p.full_name))))
         : h('p', { className: 'yfm-note' }, 'עדיין אין נרשמים'));
+  }
+
+  // A player's league-wide progress doesn't reset when a new match opens.
+  function ManagerRoster({ roster, waitlist, ratingProgress, onProgress, onOpenPlayer, game }) {
+    const [filter, setFilter] = window.LeagueResume
+      ? window.LeagueResume.useState('roster.' + game.id, 'all') : useState('all');
+    const progress = window.React.useMemo(() => {
+      if (!Array.isArray(ratingProgress)) return null;
+      const ids = new Set(ratingProgress.map(p => p.id));
+      const result = new Map();
+      for (const { id, rated_ids } of ratingProgress) {
+        const given = new Set((rated_ids || []).filter(other => id !== other && ids.has(other)));
+        const left = ids.size - 1 - given.size;
+        result.set(id, { left, label: !left ? 'הושלם' : !given.size ? 'טרם דירג' :
+          left === 1 ? 'נותר 1' : 'נותרו ' + left });
+      }
+      return result;
+    }, [ratingProgress]);
+    const participants = [...roster, ...waitlist];
+    const completeData = progress && participants.every(p => progress.has(p.id));
+    const missing = completeData ? participants.filter(p => progress.get(p.id).left > 0).length : null;
+    const shown = filter === 'missing' && missing === null ? 'all' : filter;
+
+    function counter(id, value, label) {
+      return h('button', { type: 'button', className: 'yfm-counter', 'aria-pressed': shown === id,
+        onClick: () => setFilter(shown === id ? 'all' : id), disabled: value === null },
+        h('b', { dir: 'ltr', className: 'font-num' }, value ?? '—'), h('span', null, label));
+    }
+    function group(players, bench) {
+      if (shown === (bench ? 'roster' : 'bench')) return null;
+      const rows = players.map((player, index) => ({ player, index, status: progress?.get(player.id) }))
+        .filter(({status}) => shown !== 'missing' || status?.left);
+      if (shown === 'missing' && !rows.length) return null;
+      return h('section', { className: 'yfm-participants' + (bench ? ' yfm-reserves' : '') },
+        h('h4', null, bench ? 'ספסל · לפי סדר ההמתנה' : 'נרשמו למשחק'),
+        !rows.length ? h('p', { className: 'yfm-note' }, bench ? 'אין ממתינים' : 'עדיין אין נרשמים') :
+          h('ol', null, rows.map(({ player, index, status }) =>
+            h('li', { key: player.id, value: index + 1 },
+              h('span', { className: 'yfm-number', 'aria-hidden': true }, index + 1),
+              onOpenPlayer
+                ? h('button', { type:'button', onClick: () => onOpenPlayer(player.id) }, h('bdi', null, player.full_name))
+                : h('bdi', null, player.full_name),
+              status && h('span', { className: 'yfm-vote-state', 'data-complete': !status.left }, status.label)))));
+    }
+    return h('section', { className: 'yfm-overview', 'aria-label': 'נרשמים ודירוגי הליגה' },
+      h('div', { className:'yfm-counters', role: 'group', 'aria-label': 'סינון נרשמים' },
+        counter('roster', roster.length, 'בסגל'),
+        counter('bench', waitlist.length, 'על הספסל'),
+        counter('missing', missing, 'טרם השלימו דירוג')),
+      h('div', { className:'yfm-progress-head' },
+        h('p', { className: 'yfm-note' }, ratingProgress === false ? 'טעינת הדירוגים נכשלה' :
+          !progress ? 'טוען נתוני דירוג…' : !completeData ? 'נתוני הדירוג חלקיים' : 'דירוג שחקני הליגה'),
+        onProgress && h('button', { type: 'button', onClick: onProgress }, 'מעקב מלא ←')),
+      shown === 'missing' && missing === 0 && h('p', { className: 'yfm-note' },
+        participants.length ? 'כל הנרשמים השלימו את הדירוג' : 'עדיין אין נרשמים'),
+      group(roster, false), (waitlist.length > 0 || shown === 'bench') && group(waitlist, true));
   }
 
   function Attendance({ gameId, db, onOpenPlayer }) {
@@ -384,6 +449,7 @@ window.LeagueMatchUI = function (helpers) {
   }
 
   function AdminPanel({ game, roster, waitlist, freePlayers = [], busy, started, locked, scheduled, declinedCount,
+    teamText, suppressPoll,
     onSplit, onClearTeams, onSchedule, onToggleStatus, onEdit, onDelete, onAdminAdd, onAdminRemove }) {
     const [addId, setAddId] = useState('');
     const [removeId, setRemoveId] = useState('');
@@ -391,7 +457,7 @@ window.LeagueMatchUI = function (helpers) {
     const toRemove = all.find(p => String(p.id) === removeId);
     const toAdd = freePlayers.find(p => String(p.id) === addId);
     const open = game.status === 'open';
-    const poll = invitation(game, scheduled, roster.length >= limit(game));
+    const poll = !suppressPoll && !started && open && invitation(game, scheduled, roster.length >= limit(game));
 
     function playerPicker(players, value, setValue, selected, label, button, callback) {
       return players.length > 0 && h('div', { className: 'yfm-row' },
@@ -402,11 +468,23 @@ window.LeagueMatchUI = function (helpers) {
         action(button, () => { callback(selected); setValue(''); }, busy || !selected, 'yfm-small'));
     }
 
-    const panel = window.LeagueResume?.useDetails('admin.game.' + game.id);
-    return h('details', { className: 'yfm-admin', ...panel },
-      h('summary', null, 'ניהול המשחק'),
-      h('div', { className: 'yfm-admin-content' },
-        !started && open && h(Share, { key: poll, label: 'שלח סקר בוואטסאפ', text: poll, preview: true }),
+    const [expanded, setExpanded] = window.LeagueResume
+      ? window.LeagueResume.useState('admin.game.' + game.id, false) : useState(false);
+    const controls = window.React.useId();
+    // Keep the toolbar pinned within this article, independently of the long editing panel.
+    return h(window.React.Fragment, null,
+      h('div', { className:'yfm-toolbar yfm-admin' },
+        h('details', { className:'yfm-admin', open: expanded, onToggle:e=>setExpanded(e.currentTarget.open) },
+          h('summary', { 'aria-controls':controls, onClick: event => {
+            // User-initiated openings of the pinned bar should reveal the panel.
+            // Automatic restores keep the saved scroll position.
+            const article = event.currentTarget.closest('article');
+            if (!expanded && article.getBoundingClientRect().top < 0) article.scrollIntoView({ block:'start' });
+          } }, 'ניהול המשחק')),
+        (teamText || poll) && h(WhatsAppLink, { text:teamText || poll,
+          label:teamText ? 'שתף קבוצות בוואטסאפ' : 'שלח סקר בוואטסאפ' })),
+      h('div', { id:controls, className: 'yfm-admin-content', hidden:!expanded },
+        poll && h(Share, { key:poll, label:'שלח סקר בוואטסאפ', text:poll, preview:true, copyOnly:!teamText }),
         declinedCount != null && h('p', { className: 'yfm-note' }, 'סימנו שלא מגיעים · ' + declinedCount),
         locked
           ? action('בטל חלוקה והסר נעילה', () => onClearTeams(game), busy)
@@ -437,7 +515,7 @@ window.LeagueMatchUI = function (helpers) {
     const open = !started && game.status === 'open' && !scheduled;
     const full = roster.length === capacity;
     const place = waitlist.findIndex(p => p.id === me?.id) + 1;
-    const joined = !!place || roster.some(p => p.id === me?.id);
+    const joined = !isAdmin && (!!place || roster.some(p => p.id === me?.id));
     const teams = Array.isArray(game.teams) && game.teams.length ? game.teams.map(publicTeam) : null;
     const stale = teams && names(teams.flatMap(team => team.players || [])) !== names(roster);
     const teamText = teams && !stale && (buildTeamsShareText({ ...game, teams }, teams) +
@@ -462,6 +540,7 @@ window.LeagueMatchUI = function (helpers) {
       h('div', { role: 'status', className: 'yfm-status' + (open ? ' yfm-open' : '') }, status),
       !isAdmin && !started && scheduled &&
         h(window.LeagueReminder, { db: props.reminderDb, game, now }),
+      isAdmin && h(AdminPanel, { ...props, roster, waitlist, started, locked:!!teams, scheduled, teamText }),
       isAdmin && props.attendanceDb && (kickoffReached
         ? h(Attendance, { key: game.id + ':' + names(roster) + ':' + names(waitlist),
           gameId: game.id, db: props.attendanceDb, onOpenPlayer: props.onOpenPlayer })
@@ -470,21 +549,24 @@ window.LeagueMatchUI = function (helpers) {
         ? h('div', { className: 'yfm-answer' },
           h('strong', null, place ? 'מקום ' + place + ' ברשימת ההמתנה' : '✓ נרשמת למשחק'),
           open && action(place ? 'ביטול המתנה' : 'ביטול הגעה', () => onLeave(game), busy, 'yfm-small'))
-        : open && h('div', { className: 'yfm-row yfm-rsvp' },
+        : !isAdmin && open && h('div', { className: 'yfm-row yfm-rsvp' },
           action(full ? 'הצטרף לרשימת ההמתנה' : 'אני מגיע', () => onJoin(game), busy, 'yfm-primary'),
           action(meDeclined ? '✓ לא מגיע' : 'לא מגיע', () => onDecline(game), busy || meDeclined, meDeclined ? 'yfm-declined' : '')),
-      !joined && !open && meDeclined && h('p', { className: 'yfm-note' }, 'סימנת שלא תגיע'),
+      !isAdmin && !joined && !open && meDeclined && h('p', { className: 'yfm-note' }, 'סימנת שלא תגיע'),
       joined && !place && onRate && h('button', { type: 'button', className: 'yfm-rate', onClick: () => onRate() },
         '★ דירוג שחקנים'),
-      h(PlayerList, { players: roster, me }),
-      waitlist.length > 0 && h(PlayerList, { players: waitlist, me, waiting: true }),
       teams && (stale
         ? h('p', { className: 'yfm-warning' }, 'רשימת השחקנים השתנתה. הקבוצות יופיעו לאחר חלוקה מחדש.')
         : h('section', { className: 'yfm-published' },
           h('h4', null, 'הקבוצות למשחק'),
-          h(TeamsView, { teams, showRatings: false }),
-          h(Share, { key: teamText, text: teamText, label: 'שתף קבוצות בוואטסאפ' }))),
-      isAdmin && h(AdminPanel, { ...props, roster, waitlist, started, locked: !!teams, scheduled }));
+          window.LeagueTeamPitch
+            ? h(window.LeagueTeamPitch, { teams, roster:isAdmin ? roster : undefined, isAdmin:!!isAdmin })
+            : h(TeamsView, { teams, showRatings: false }),
+          h(Share, { key: teamText, text: teamText, label: 'שתף קבוצות בוואטסאפ', copyOnly:isAdmin }))),
+      isAdmin ? h(ManagerRoster, { game, roster, waitlist, ratingProgress:props.ratingProgress,
+        onProgress:props.onProgress, onOpenPlayer:props.onOpenPlayer }) :
+        h(window.React.Fragment, null, h(PlayerList, { players: roster, me }),
+          waitlist.length > 0 && h(PlayerList, { players: waitlist, me, waiting: true })));
   }
 
   function TeamSplitDialog({ game, roster, onClose, onSave }) {
@@ -549,6 +631,8 @@ window.LeagueMatchUI = function (helpers) {
       h('div', { className: 'yfm-preview' },
         h('p', { role: 'status', className: 'yfm-help' },
           selected ? 'בחרו שחקן מקבוצה אחרת להחלפה עם ' + selected.player.name : 'להחלפה ידנית בחרו שני שחקנים מקבוצות שונות.'),
+        window.LeagueTeamPitch ? h(window.LeagueTeamPitch, { teams, roster:active, isAdmin:true,
+          selectedId:selected?.player.id, onSelect:select, disabled }) :
         h('div', { className: 'yfm-teams' }, teams.map((t, i) =>
           h('section', { className: 'yfm-team', key: i, role: 'group', 'aria-label': TEAM_STYLES[i].name },
             h('h4', null, TEAM_STYLES[i].name, ' (' + t.players.length + ')',
@@ -561,8 +645,8 @@ window.LeagueMatchUI = function (helpers) {
             },
             h('bdi', null, p.name),
             h('span', { className: p.rated ? 'yfm-rating' : 'yfm-note', dir: 'ltr' }, balance.formatRating(p.r) + (p.rated ? '' : '*'))))))),
-        teams.length > 0 && h('p', { className: 'yfm-note' }, 'הפרש בין ממוצעי הקבוצות · ' + balance.formatRating(gap) + ' ★'),
-        unrated > 0 && h('p', { className: 'yfm-note' }, '* לשחקנים ללא דירוג ניתן ממוצע המדורגים, או 3 אם אין דירוגים.')),
+        !window.LeagueTeamPitch && teams.length > 0 && h('p', { className: 'yfm-note' }, 'הפרש בין ממוצעי הקבוצות · ' + balance.formatRating(gap) + ' ★'),
+        !window.LeagueTeamPitch && unrated > 0 && h('p', { className: 'yfm-note' }, '* לשחקנים ללא דירוג ניתן ממוצע המדורגים, או 3 אם אין דירוגים.')),
       h('footer', null,
         (locked || stale || active.length < 3 || error) && h('p', { role: 'alert', className: 'yfm-warning' },
           locked ? 'הקבוצות כבר פורסמו. יש לבטל את החלוקה לפני פרסום חוזר.'

@@ -108,5 +108,11 @@
   }
 
   const stars = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return { split, swap, formatRating: value => stars.format(Number(value)) };
+  // Player placement on a public pitch or in a shared list must not reveal rating order.
+  const byName = new Intl.Collator('he', { numeric: true });
+  function publicOrder(players) {
+    return players.slice().sort((a,b) =>
+      byName.compare(a.name || '',b.name || '') || String(a.id).localeCompare(String(b.id)));
+  }
+  return { split, swap, publicOrder, formatRating: value => stars.format(Number(value)) };
 });

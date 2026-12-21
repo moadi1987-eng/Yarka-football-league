@@ -18,6 +18,12 @@ auth:{getSession:async()=>getSession(),onAuthStateChange(cb){state.userEvent=cb;
 channel:()=>({on(ev,f,cb){state.callbacks[f.table]=cb;return this},subscribe(){return this}}),removeChannel(){},
 from(table){let action='',args;return {select(){return this},eq(){return this},is(){return this},single(){return this},order(){return this},limit(){return this},gte(){return this},in(){return this},lte(){return this},range(){return this},update(x){action='update';args=x;return this},then(res){if(action==='update'){state.updates.push({table,num:args.teams?.map(t=>t.players.length)});Object.assign(db[table][0],args)}return Promise.resolve({data:JSON.parse(JSON.stringify(db[table])),error:null}).then(res)}}},
 async rpc(name,args){
+ if(name==='league_next_match'){
+   state.matchCalls=(state.matchCalls||0)+1;
+   if(state.noMatchData)return {error:{message:'Lost connection'}};
+   const g=db.games.find(g=>!g.cancelled&&!g.series_paused);
+   return {data:g?[{...g,signup_count:db.game_signups.filter(s=>s.game_id===g.id).length,server_now:new Date().toISOString()}]:[]};
+ }
  if(name==='admin_recent_alerts')return {data:state.alerts.filter(a=>!args?.p_id||a.id===args.p_id).map(a=>({...a}))};
  if(name==='admin_alerts_read'){
    for(const a of state.alerts)if(args.p_ids.includes(a.id))a.read_at=new Date().toISOString();
@@ -35,6 +41,10 @@ async rpc(name,args){
    const profile={...players.find(t=>t.id===args.p_player),created_at:'2026-05-03',age:29,phone:'0501234567',history:[],peer_count:14,rated_count:2,...state.patch};
    if(!args.p_admin){delete profile.rating;delete profile.ratings_count;}
    return {data:profile};
+ }
+ if(name==='admin_peer_rating_table'){
+   if(!state.admin)return {error:{code:'42501'}};
+   return {data:players.map(({id,full_name})=>({full_name,peer_average:state.votes[id]??null,peer_count:state.votes[id]?1:0}))};
  }
  if(name==='admin_rating_progress'){
    state.progressCalls=(state.progressCalls||0)+1;
@@ -85,7 +95,7 @@ test('a game link, returning player, rating, cancellation and dashboard work tog
  p.setDefaultTimeout(2300);p.on('dialog',dialog=>dialog.accept());
  await routeFixture(p);
  const click=async pat=>p.getByRole('button',{name:pat}).first().click();
- await p.goto(base);await click(/רישום למשחק|הרשמת שחקן/);
+ await p.goto(base);await click(/הרשמה לליגה/);
  await p.locator('#player-phone-input').waitFor();
  assert.equal(await p.locator('[data-game-id]').count(),0);
  await p.evaluate(()=>{scenario.member=null});
@@ -137,16 +147,23 @@ test('a game link, returning player, rating, cancellation and dashboard work tog
  await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'test'}})});
  await click(/ניהול$/);await p.getByText('משחקים קבועים',{exact:true}).waitFor();
  await click(/ניהול משחק בודד/);
- await p.getByText(/שליחת סקר בוואטסאפ/).first().waitFor();
+ await p.getByRole('link',{name:'שלח סקר בוואטסאפ'}).first().waitFor();
  const card=p.locator('[data-game-id]').first();
  await card.locator('summary').first().click();
  assert.ok(decodeURIComponent(await card.getByRole('link',{name:'שלח סקר בוואטסאפ'}).first().getAttribute('href')).includes('/?game='+mainId));
  await card.getByRole('button',{name:/חלוקה ל/}).click();
  await p.getByRole('dialog').waitFor();
- assert.match(await p.getByRole('dialog').innerText(),/גיל[^\n]*[1-9][0-9]/);
+ const preview=p.getByRole('dialog');
+ await preview.getByText('למנהל בלבד').waitFor();
+ assert.equal(await preview.locator('.yfpitch-team').count(),3);
+ assert.equal(await preview.locator('.yfpitch-team .yfpitch-stats').filter({hasText:/גיל ממוצע\s*29\.0/}).count(),3);
  await p.getByRole('button',{name:/שמור ונעל/}).click();
  await p.getByRole('dialog').waitFor({state:'hidden'});
  assert.deepEqual(await p.evaluate(()=>scenario.updates.at(-1).num),[4,4,4]);
+ const lineup=new URL(await card.getByRole('link',{name:'שתף קבוצות בוואטסאפ'}).first().getAttribute('href')).searchParams.get('text');
+ assert.match(lineup,/גיל.*דירוג/);
+ assert.match(lineup,/לפי סדר האלף־בית/);
+ assert.doesNotMatch(lineup,/3\.50|29\.0|★/);
  assert.deepEqual(errors,[]);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 });
@@ -157,7 +174,7 @@ test('peer half-stars stay private and an admin can rate independently of a reme
  const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(3500);
  await routeFixture(p);
  const click=async pattern=>p.getByRole('button',{name:pattern}).first().click();
- await p.goto(base);await click(/רישום למשחק|הרשמת שחקן/);
+ await p.goto(base);await click(/הרשמה לליגה/);
  await p.locator('#player-phone-input').fill('0000000000');await click(/המשך/);
  await click(/דירוג שחקנים/);
  const row=p.locator('[data-rating-id="p0"]');
@@ -166,6 +183,7 @@ test('peer half-stars stay private and an admin can rate independently of a reme
  await p.waitForFunction(()=>scenario.votes.p0===3.5);
  assert.deepEqual(await p.evaluate(()=>scenario.writes.at(-1)),['player_rate',{p_phone:'0000000000',p_target:'p0',p_score:3.5}]);
  assert.equal(await row.locator('[data-average]').count(),0);
+ assert.equal(await p.locator('.yfps').count(),0);
  assert.equal(await p.locator('[data-rating-id="p12"]').count(),0);
  await click(/חזרה לרישום/);await click(/לא אתה/);
  await p.evaluate(()=>{scenario.member=null;scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
@@ -183,6 +201,14 @@ test('peer half-stars stay private and an admin can rate independently of a reme
  await p.waitForFunction(()=>scenario.writes.length===3);
  await row.locator('button[aria-label="דירוג 4.5 מתוך 5"][aria-checked=true]').waitFor();
  assert.equal(await p.evaluate(()=>scenario.managerVotes.p0),4.5);
+ await click(/טבלת דירוגים לשיתוף/);
+ const share=p.locator('.yfps');
+ const draft=new URL(await share.getByRole('link',{name:'שיתוף בוואטסאפ'}).getAttribute('href')).searchParams.get('text');
+ assert.equal(await share.locator('tbody tr').count(),15);
+ assert.match(draft,/שחקן 1 · 3\.50/);
+ assert.match(draft,/שחקן 15 · טרם דורג/);
+ assert.doesNotMatch(draft,/4\.17|4\.5|0501234567/);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await click(/^משחקים$/);await click(/^דירוג$/);
  await row.locator('button[aria-label="דירוג 4.5 מתוך 5"][aria-checked=true]').waitFor();
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -558,4 +584,46 @@ test('reload restores the selected calendar booking from fresh data and closing 
  await p.getByRole('button',{name:'×',exact:true}).first().click();
  await detail.waitFor({state:'hidden'});
  await p.reload();await event.waitFor();assert.equal(await detail.count(),0);
+});
+
+test('home match counts down to the actual opening and switches from roster to waitlist in place',async t=>{
+ const [p]=await reloadPage(t);
+ const hero=p.locator('.yfl-matchday');
+ await hero.waitFor();
+ assert.equal(await hero.getByRole('progressbar').getAttribute('aria-valuenow'),'12');
+ await p.evaluate(()=>{
+   testdb.games[0].opens_at=new Date(Date.now()+3500).toISOString();scenario.callbacks.games({});
+ });
+ await hero.getByRole('timer').waitFor();
+ assert.match(await hero.innerText(),/פתיחת ההרשמה/);
+ await hero.getByRole('timer').waitFor({state:'detached',timeout:6000});
+ assert.match(await hero.innerText(),/ההרשמה פתוחה/);
+ await p.evaluate(()=>{
+   for(let i=0;i<7;i++)testdb.game_signups.push({game_id:testdb.games[0].id,player_id:'extra'+i});
+   scenario.callbacks.game_signups({});
+ });
+ await hero.getByText(/1 בהמתנה/).waitFor();
+ assert.equal(await hero.getByRole('progressbar').getAttribute('aria-valuenow'),'18');
+ await p.locator('.league-next').click();
+ await p.locator('#player-phone-input').waitFor();assert.equal(new URL(p.url()).searchParams.get('game'),mainId);
+ assert.equal(await p.evaluate(()=>scenario.writes.length),0);
+});
+
+test('home fixture recovers on reconnect, does not invent availability and keeps all shortcuts usable',async t=>{
+ const [p]=await reloadPage(t);
+ const hero=p.locator('.yfl-matchday');await hero.waitFor();
+ await p.evaluate(()=>{scenario.noMatchData=true;window.dispatchEvent(new Event('online'))});
+ await hero.getByRole('button',{name:/ניסיון נוסף/}).waitFor();
+ await p.evaluate(()=>{scenario.noMatchData=false;testdb.games[0].cancelled=true;testdb.games[1].status='closed';window.dispatchEvent(new Event('online'))});
+ await hero.getByText(/ההרשמה סגורה/).first().waitFor();
+ await p.evaluate(()=>{testdb.games[1].series_paused=true;scenario.callbacks.games({})});
+ await hero.getByText(/אין משחק קרוב/).waitFor();
+ assert.equal(await p.locator('.league-next').count(),0);
+ for(const width of [320,390,768,1280]){
+  await p.setViewportSize({width,height:740});
+  assert.equal(await p.locator('main [data-nav]').count(),4);
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ }
+ await p.locator('[data-nav=players]').click();await p.locator('#player-phone-input').waitFor();
+ assert.equal(new URL(p.url()).searchParams.has('game'),false);
 });

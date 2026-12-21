@@ -378,6 +378,10 @@ img,video{max-width:100%;height:auto}
 <link rel="stylesheet" href="/match-ui.css">
 <link rel="stylesheet" href="/rating-input.css">
 <link rel="stylesheet" href="/league.css">
+<link rel="stylesheet" href="/matchday.css">
+<link rel="stylesheet" href="/team-pitch.css">
+<link rel="stylesheet" href="/peer-rating-share.css">
+<link rel="preload" as="image" href="/futsal-share.jpg" media="(min-width: 320px)">
 <link rel="stylesheet" href="/admin-alerts.css">
 <link rel="stylesheet" href="/rating-progress.css">
 <link rel="stylesheet" href="/player-profile.css">
@@ -389,6 +393,9 @@ img,video{max-width:100%;height:auto}
 <script defer src="/rating-progress.js"></script>
 <script defer src="/schedule.js"></script>
 <script defer src="/balance.js"></script>
+<script defer src="/matchday.js"></script>
+<script defer src="/team-pitch.js"></script>
+<script defer src="/peer-rating-share.js"></script>
 <script defer src="/match-ui.js"></script>
 <script defer src="/rating-input.js"></script>
 <script defer src="/remember.js"></script>
@@ -397,7 +404,15 @@ img,video{max-width:100%;height:auto}
 <script defer src="/profile-access.js"></script>
 </head>
 <body class="pitch-bg">
-<div id="root"><div class="min-h-screen relative"><header class="border-b border-lime-500/10"><div class="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between"><div class="cursor-pointer flex items-center gap-2"><div class="w-9 h-9 rounded-full bg-lime-400 flex items-center justify-center text-stone-950 text-xl">⚽</div><div><h1 class="text-2xl font-black leading-none font-display text-stone-100">ירכא ליג</h1><p class="text-[10px] text-lime-400 uppercase tracking-widest">YARKA LEAGUE</p></div></div><button class="text-stone-500 hover:text-lime-400 text-sm">🛡️ מנהלים</button></div></header><main class="max-w-5xl mx-auto"><div class="px-4 py-8"><div class="text-center py-8 mb-8 border-y border-lime-500/10"><div class="text-xs text-lime-400 uppercase tracking-[0.3em] mb-2">לוח שבועי רשמי</div><h1 class="text-6xl md:text-8xl font-black text-stone-100 leading-[0.9] font-display">המגרש שלנו</h1><h2 class="text-6xl md:text-8xl font-black text-lime-400 leading-[0.9] font-display">המשחק שלך</h2><p class="text-stone-400 mt-4 max-w-md mx-auto">הירשם, קבל אישור ממנהל המגרש, ותפוס את הזמן שלך השבוע</p><div class="league-home-actions"><div><button data-nav="book" class="inline-flex items-center gap-2 bg-lime-400 hover:bg-lime-300 border-2 border-lime-400 text-stone-950 font-black px-8 py-4 rounded-md uppercase tracking-wider shadow-xl shadow-lime-400/20 active:scale-95 transition-all font-display text-2xl">➕ שיריון מגרש</button><div class="text-xs text-stone-500 mt-2">הזמנת המגרש לקבוצה</div></div><div><button data-nav="players" class="inline-flex items-center gap-2 border-2 border-lime-400 text-lime-400 hover:bg-lime-400/10 font-black px-8 py-4 rounded-md uppercase tracking-wider active:scale-95 transition-all font-display text-2xl">⚽ רישום למשחק</button><div class="text-xs text-stone-500 mt-2">הרשמה כשחקן בליגה</div></div><div><button data-nav="ratings" class="league-home-rate font-display">★ דירוג שחקנים</button><div class="text-xs text-stone-400 mt-2">חד־פעמי · אפשר לערוך תמיד</div></div><div><button data-nav="profile" class="league-home-profile font-display">הפרופיל שלי</button><div class="text-xs text-stone-400 mt-2">המשחקים והפרטים שלי</div></div></div></div><div><div class="flex items-center justify-between mb-4"><h2 class="text-3xl font-black text-stone-100 font-display">הלוח השבועי</h2><div class="text-xs text-stone-500 uppercase tracking-wider">טוען...</div></div><div class="text-center py-16 border border-stone-800 bg-stone-900/30 rounded-lg"><div class="text-lime-400 animate-pulse">טוען את הלוח...</div></div></div></div></main><footer class="border-t border-stone-800 mt-16 py-6 text-center text-xs text-stone-600">⚽ ירכא ליג</footer></div></div>
+<div id="root"><div class="min-h-screen relative"><header class="border-b border-lime-500/10"><div class="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between"><div class="cursor-pointer flex items-center gap-2"><div class="w-9 h-9 rounded-full bg-lime-400 flex items-center justify-center text-stone-950 text-xl">⚽</div><div><h1 class="text-2xl font-black leading-none font-display text-stone-100">ירכא ליג</h1><p class="text-[10px] text-lime-400 uppercase tracking-widest">YARKA LEAGUE</p></div></div><button class="text-stone-500 hover:text-lime-400 text-sm">🛡️ מנהלים</button></div></header><main class="max-w-5xl mx-auto">
+<div class="yfl-home">
+  <section class="yfl-matchday ym-idle"><div class="ym-content"><div class="ym-kicker">המשחק הקרוב</div>
+    <h2 role="status" class="font-display">טוענים את המשחק…</h2></div></section>
+  <nav class="ym-shortcuts" aria-label="פעולות בליגה">
+    <button data-nav="book">שריון מגרש</button><button data-nav="players">הרשמה לליגה</button>
+    <button data-nav="ratings">דירוג שחקנים</button><button data-nav="profile">הפרופיל שלי</button>
+  </nav>
+</div></main><footer class="border-t border-stone-800 mt-16 py-6 text-center text-xs text-stone-600">⚽ ירכא ליג</footer></div></div>
 <script>
 // A button pressed before the app has finished loading is remembered and acted on once it is ready
 document.addEventListener('click', function (e) {
@@ -1397,34 +1412,9 @@ const today = T.today();
 const [savedWeek,setWeek] = Resume.useState('schedule.week',() => T.week(today));
 const week=Array.from({length:6},(_,i)=>T.add(T.week(today),7*i)).find(d=>d===savedWeek && d<=lastBookingDate())||T.week(today);
 const registrations=allRegistrations.filter(r=>r.status!=='archived' && r.match_date && T.week(r.match_date)===week);
-const next = allRegistrations.filter(r=>r.game_id && r.status==='approved' &&
- T.starts({game_date:r.match_date,start_time:r.scheduled_time})>Date.now())
- .sort((a,b)=>(a.match_date+a.scheduled_time).localeCompare(b.match_date+b.scheduled_time))[0];
 const waitingForBoard = loading && registrations.length === 0;
-return (__h("div", { className: "px-4 py-8" },
-__h("div", { className: "text-center py-8 mb-8 border-y border-lime-500/10" },
-__h("div", { className: "text-xs text-lime-400 uppercase tracking-[0.3em] mb-2" }, "\u05DC\u05D5\u05D7 \u05E9\u05D1\u05D5\u05E2\u05D9 \u05E8\u05E9\u05DE\u05D9"),
-__h("h1", { className: "text-6xl md:text-8xl font-black text-stone-100 leading-[0.9] font-display" }, "\u05D4\u05DE\u05D2\u05E8\u05E9 \u05E9\u05DC\u05E0\u05D5"),
-__h("h2", { className: "text-6xl md:text-8xl font-black text-lime-400 leading-[0.9] font-display" }, "\u05D4\u05DE\u05E9\u05D7\u05E7 \u05E9\u05DC\u05DA"),
-__h("p", { className: "text-stone-400 mt-4 max-w-md mx-auto" }, "\u05D4\u05D9\u05E8\u05E9\u05DD, \u05E7\u05D1\u05DC \u05D0\u05D9\u05E9\u05D5\u05E8 \u05DE\u05DE\u05E0\u05D4\u05DC \u05D4\u05DE\u05D2\u05E8\u05E9, \u05D5\u05EA\u05E4\u05D5\u05E1 \u05D0\u05EA \u05D4\u05D6\u05DE\u05DF \u05E9\u05DC\u05DA \u05D4\u05E9\u05D1\u05D5\u05E2"),
-__h("div", { className: "league-home-actions" },
-__h("div", null,
-__h("button", { "data-nav": "book", onClick: onRegister, disabled: bookingBusy, className: "inline-flex items-center gap-2 bg-lime-400 hover:bg-lime-300 border-2 border-lime-400 text-stone-950 font-black px-8 py-4 rounded-md uppercase tracking-wider shadow-xl shadow-lime-400/20 active:scale-95 transition-all font-display text-2xl" }, bookingBusy ? '⏳ רגע...' : '➕ שיריון מגרש'),
-__h("div", { className: "text-xs text-stone-400 mt-2" }, "\u05D4\u05D6\u05DE\u05E0\u05EA \u05D4\u05DE\u05D2\u05E8\u05E9 \u05DC\u05E7\u05D1\u05D5\u05E6\u05D4")),
-__h("div", null,
-__h("button", { "data-nav": "players", onClick: onPlayers, className: "inline-flex items-center gap-2 border-2 border-lime-400 text-lime-400 hover:bg-lime-400/10 font-black px-8 py-4 rounded-md uppercase tracking-wider active:scale-95 transition-all font-display text-2xl" }, "\u26BD \u05E8\u05D9\u05E9\u05D5\u05DD \u05DC\u05DE\u05E9\u05D7\u05E7"),
-__h("div",{className:"text-xs text-stone-400 mt-2"},"הרשמה כשחקן בליגה")),
-__h("div",null,
-__h("button",{"data-nav":"ratings",onClick:onRatings,className:"league-home-rate font-display"},"★ דירוג שחקנים"),
-__h("div",{className:"text-xs text-stone-400 mt-2"},"חד־פעמי · אפשר לערוך תמיד")),
-__h("div",null,
-__h("button",{"data-nav":"profile",onClick:onProfile,className:"league-home-profile font-display"},
- __h("svg",{viewBox:"0 0 24 24",fill:"none",width:22,height:22,stroke:"currentColor",strokeWidth:2,"aria-hidden":true},
- __h("circle",{cx:12,cy:8,r:4}),__h("path",{d:"M4 21a8 7 0 0 1 16 0"})),"הפרופיל שלי"),
-__h("div",{className:"text-xs text-stone-400 mt-2"},"המשחקים והפרטים שלי")))),
-next && __h("button",{className:"league-next",onClick:()=>openGame(next.game_id)},
- __h("span",null,__h("small",null,"המשחק הקרוב"), __h("strong",null,formatGameDate(next.match_date)," • ",__h("bdi",{dir:"ltr"},next.scheduled_time,"–",next.scheduled_end_time))),
- __h("span",null,"לפרטים והרשמה ←")),
+return (__h("div", { className: "yfl-home" },
+__h(window.LeagueMatchday,{db:supabase,openGame,onRegister,bookingBusy,onPlayers,onRatings,onProfile}),
 __h("div", null,
 __h("div", { className: "flex items-center justify-between mb-4" },
 __h("h2", { className: "text-3xl font-black text-stone-100 font-display" }, "\u05D4\u05DC\u05D5\u05D7 \u05D4\u05E9\u05D1\u05D5\u05E2\u05D9"),
@@ -2089,9 +2079,10 @@ if (game.field)
 lines.push(E_PIN + ' ' + game.field);
 teams.forEach((t, i) => {
 lines.push('');
-lines.push('*' + (t.name || TEAM_STYLES[i % TEAM_STYLES.length].name) + '*');
+lines.push((['🟢 ', '🟡 ', '🔵 '][i] || '') + '*' + (t.name || TEAM_STYLES[i % TEAM_STYLES.length].name) + '*');
 (t.players || []).forEach((p, n) => lines.push((n + 1) + '. ' + p.name));
 });
+lines.push('', '⚖️ החלוקה מתחשבת בגיל, בדירוג ובמספר השחקנים בכל קבוצה. השמות בכל קבוצה מופיעים לפי סדר האלף־בית.');
 return lines.join('\n');
 }
 function buildWhatsAppPlayerApproveLink(player) {
@@ -2462,6 +2453,7 @@ const [editGame,setEditGame]=useState(null);
 const [loadFailed,setLoadFailed]=useState(false);
 const [declines,setDeclines]=useState([]);
 const [adminDeclines,setAdminDeclines]=useState([]);
+const [ratingProgress,setRatingProgress]=useState(null);
 const currentLoad=useRef(0);
 useEffect(()=>{
  if(me?.status!=='pending' || !phone) return;
@@ -2471,6 +2463,28 @@ useEffect(()=>{
  return ()=>{clearInterval(timer);window.removeEventListener('focus',refresh)};
 },[me?.status,phone]);
 const managing = isAdmin && manage;
+// All visible game cards share one manager-only progress request, even on a busy match day.
+const needProgress=managing && !standalone && !playerCard && !historyGame && (!!selectedGame || tab==='games');
+useEffect(()=>{
+ if(!needProgress){setRatingProgress(null);return;}
+ let live=true, pending=false;
+ const refresh=async()=>{
+  if(!live||pending||document.hidden)return;
+  pending=true;
+  try{
+   const {data,error}=await withTimeout(supabase.rpc('admin_rating_progress'),10000);
+   if(live)setRatingProgress(!error&&Array.isArray(data)?data:false);
+  }catch{if(live)setRatingProgress(false);}
+  finally{pending=false;}
+ };
+ refresh();
+ const timer=setInterval(refresh,45000);
+ window.addEventListener('focus',refresh);
+ window.addEventListener('online',refresh);
+ document.addEventListener('visibilitychange',refresh);
+ return ()=>{live=false;clearInterval(timer);window.removeEventListener('focus',refresh);
+   window.removeEventListener('online',refresh);document.removeEventListener('visibilitychange',refresh);};
+},[needProgress,user?.id]);
 
 
 const [more,setMore]=Resume.useState(scope+'more',alertKind==='signup');
@@ -2761,6 +2775,8 @@ const showRating=()=>{ setTab('ranking');window.scrollTo(0,0); };
 const tabBtn=(id,label)=>__h('button',{onClick:()=>setTab(id),className:'league-tab'+(tab===id?' current':'')},label);
 const gameCard=x=>__h(GameCard,{
  key:x.game.id,...x,me,isAdmin:managing,attendanceDb:managing?supabase:null,onOpenPlayer:managing&&!selectedGame?openPlayer:null,reminderDb:managing?null:supabase,busy:busyGame===x.game.id,now,
+ ratingProgress:managing?ratingProgress:null,onProgress:managing?onProgress:null,
+ suppressPoll:managing && !!selectedGame && (alertKind==='opening'||alertKind==='opening_test'),
  onJoin:joinGame,onLeave:leaveGame,onDecline:declineGame,meDeclined:declines.includes(x.game.id),
  declinedCount:adminDeclines.filter(d=>d.game_id===x.game.id).length,
  onRate:showRating,onSplit:async g=>{
@@ -2791,8 +2807,9 @@ const admins=()=>__h(PlayersAdmin,{players:adminPlayers,query:directoryQuery,onQ
 const management=()=>__h(React.Fragment,null,
  __h('div',{className:'league-tabs'},tabBtn('games','משחקים'),tabBtn('ranking','דירוג'),tabBtn('admin','שחקנים'+(pendingPlayers?' ('+pendingPlayers+')':''))),
  tab==='admin'?admins():ratingTab?__h(React.Fragment,null,
- __h('button',{className:'league-progress-link',onClick:onProgress},'📊 מעקב דירוגים ושיתוף הקישור',' ←'),ranking()):__h(React.Fragment,null,
- __h('p',{className:'text-sm text-stone-300 mb-4'},'לשליחת סקר בוואטסאפ, לשינוי שעת ההרשמה ולחלוקה לקבוצות, פתחו את ״ניהול המשחק״ בתאריך הרצוי.'),
+ __h('button',{className:'league-progress-link',onClick:onProgress},'📊 מעקב דירוגים ושיתוף הקישור',' ←'),
+ __h(window.LeaguePeerRatingShare,{db:supabase}),ranking()):__h(React.Fragment,null,
+ __h('p',{className:'text-sm text-stone-300 mb-4'},'לשינוי שעת ההרשמה ולחלוקה לקבוצות, פתחו את ״ניהול המשחק״ בתאריך הרצוי.'),
  newGame(),upcoming.length===0 && blank('אין משחקים קרובים'),
  __h('div',{className:'space-y-4'},(more?upcoming:upcoming.slice(0,2)).map(gameCard)),
  upcoming.length>2 && __h('button',{className:'league-muted',onClick:()=>setMore(!more)},more?'הצג פחות':'הצג עוד '+(upcoming.length-2)+' משחקים'),

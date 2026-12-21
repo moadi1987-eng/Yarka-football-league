@@ -1,0 +1,167 @@
+const { before, after, test } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const { chromium } = require('playwright');
+const local = name => path.resolve(__dirname,'..',name);
+const index = fs.readFileSync(local('index.html'), 'utf8');
+let browser, page;
+const errors = [];
+
+before(async () => {
+  assert.ok(fs.existsSync(local('team-pitch.js')), 'Missing pitch renderer');
+  browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+  page = await browser.newPage({ viewport:{width:375, height:812} });
+  page.setDefaultTimeout(2500);
+  page.on('pageerror', error => errors.push(error.message));
+  await page.setContent('<!doctype html><html dir="rtl" lang="he"><meta charset="utf-8">'+
+    index.match(/<style>[\s\S]*?<\/style>/)[0]+'<main style="padding:16px"><div class="yfm-card"></div></main></html>');
+  for (const lib of ['react', 'react-dom']) {
+    await page.addScriptTag({ path:path.join(path.dirname(require.resolve(lib)), 'umd', lib+'.production.min.js') });
+  }
+  for (const file of ['schedule.js','balance.js','team-pitch.js','match-ui.js']) await page.addScriptTag({path:local(file)});
+  for (const file of ['match-ui.css','team-pitch.css']) await page.addStyleTag({path:local(file)});
+  await page.evaluate(() => {
+    const root = window.pitchTestRoot = ReactDOM.createRoot(document.querySelector('.yfm-card'));
+    window.roster = ['גדי','אלון','דוד','יוסף','חיים','חסן','ספסל'].map((name,i) => ({
+      id:'p'+i, full_name:name, rating:[4,2,5,null,2,3,1][i], ratings_count:i===3?0:2,
+      age:[18,22,24,null,33,37,98][i], phone:'private'
+    }));
+    window.teams = [[0,1],[2,3],[4,5]].map(ns => ({
+      players: ns.map(i=>({id:roster[i].id, name:roster[i].full_name, age:99, r:4.79, rated:true})),
+      avgAge:99, avg:4.79
+    }));
+    window.render = (props={}) => ReactDOM.flushSync(() =>
+      root.render(React.createElement(LeagueTeamPitch,{teams,roster,...props})));
+  });
+});
+
+after(async () => {
+  await browser?.close();
+  assert.deepEqual(errors, []);
+});
+
+test('public pitches use neutral name order with no legacy metrics, personal details or controls', async () => {
+  await page.evaluate(()=>render({isAdmin:false,onSelect:()=>{throw Error('no public edits')}}));
+  assert.equal(await page.getByRole('group',{name:/^קבוצה /}).count(),3);
+  assert.equal(await page.locator('.yfpitch-field').count(),3);
+  assert.equal(await page.locator('.yfpitch-player svg').count(),6);
+  assert.deepEqual(await page.locator('.yfpitch-field').first().locator('.yfpitch-name').allTextContents(),['אלון','גדי']);
+  assert.equal(await page.getByRole('button').count(),0);
+  assert.doesNotMatch(await page.locator('main').innerHTML(),/private|4\.79|דירוג|ממוצע|ספסל|איזון/);
+});
+
+test('published metrics use the current playing roster only, with the draw fallback for missing scores', async () => {
+  await page.evaluate(()=>render({isAdmin:true}));
+  const groups=page.getByRole('group',{name:/^קבוצה /});
+  // Mean rating among the five rated players is 3.2, so the second team averages (5+3.2)/2.
+  for (const [i,mean] of ['3.00','4.10','2.50'].entries()) {
+    assert.ok((await groups.nth(i).innerText()).includes(mean));
+  }
+  const stats=await page.locator('.yfpitch-balance').innerText();
+  assert.match(stats,/1\.60/);
+  assert.match(stats,/15\.0/);
+  assert.match(stats,/5 מתוך 6/);
+  assert.match(stats,/ללא דירוג/);
+  assert.doesNotMatch(await page.locator('main').innerHTML(),/private|4\.79|ספסל/);
+  assert.equal(await page.getByRole('button').count(),0);
+  await page.evaluate(()=>render({isAdmin:true,roster:[]}));
+  assert.doesNotMatch(await page.locator('.yfpitch-balance').innerText(),/0\.00|0\.0|NaN/);
+  assert.match(await page.locator('.yfpitch-balance').innerText(),/אין דירוגים/);
+});
+
+test('balance level follows both displayed gaps and flags incomplete data',async()=>{
+  const label=page.locator('.yfpitch-level summary');
+  await page.evaluate(()=>render({isAdmin:true}));
+  assert.match(await label.innerText(),/נתונים חלקיים/);
+  for (const [stars,years,expected] of [[.2,5,'איזון גבוה'],[.1,6,'איזון בינוני'],[.4,0,'איזון בינוני'],[.41,0,'פערים גדולים'],[0,11,'פערים גדולים']]) {
+    await page.evaluate(([stars,years])=>render({isAdmin:true,roster:roster.map((p,i)=>({
+      ...p,ratings_count:1,rating:3+(i<2?stars:0),age:30+(i<2?years:0)
+    }))}),[stars,years]);
+    assert.ok((await label.innerText()).includes(expected));
+  }
+  await page.evaluate(()=>render({isAdmin:false}));
+  assert.equal(await label.count(),0);
+});
+
+test('manager swaps operate on the actual preview players and recompute the means',async()=>{
+  await page.evaluate(()=>{
+    let chosen=null;
+    window.preview=LeagueBalance.split(roster.slice(0,6));
+    window.show=()=>render({teams:preview,isAdmin:true,selectedId:chosen?.id,onSelect(player,i){
+      if (!preview[i].players.includes(player)) throw Error('not the original preview player');
+      if (!chosen) chosen=player;
+      else {
+        window.swapped=[chosen.id,player.id];
+        preview=LeagueBalance.swap(preview,chosen.id,player.id);
+        chosen=null;
+      }
+      show();
+    }});
+    show();
+  });
+  const groups=page.getByRole('group',{name:/^קבוצה /});
+  await groups.nth(0).getByRole('button').first().click();
+  assert.equal(await page.locator('button[aria-pressed=true]').count(),1);
+  await groups.nth(1).getByRole('button').first().click();
+  assert.equal(await page.locator('button[aria-pressed=true]').count(),0);
+  assert.equal(await page.evaluate(()=>preview[1].players.some(p=>p.id===swapped[0])),true);
+  for (const [i,t] of (await page.evaluate(()=>preview)).entries()) {
+    const text=await groups.nth(i).innerText();
+    assert.ok(text.includes(t.avg.toFixed(2)));
+    assert.ok(text.includes(t.avgAge?.toFixed(1) ?? '—'));
+  }
+  await page.evaluate(()=>render({teams:preview,isAdmin:true,onSelect:()=>{},disabled:true}));
+  assert.equal(await page.locator('button:disabled').count(),6);
+});
+
+test('long names and every team size fit without overlap or truncation on narrow phones and desktop',async()=>{
+  for (const width of [320,375,680,900]) {
+    await page.setViewportSize({width,height:760});
+    for (const n of [3,7,11,13,16,18]) {
+      const result=await page.evaluate(n=>{
+        const names=['שחקן ארוך עם הרבה שמות','أحمد محمود عبدالرحمن','A'.repeat(44),'ירכא ליג'];
+        const list=Array.from({length:n},(_,i)=>({id:'p'+i,full_name:names[i%4],age:24,rating:4,ratings_count:2}));
+        render({teams:LeagueBalance.split(list),roster:list,isAdmin:true,onSelect:()=>{}});
+        const buttons=Array.from(document.querySelectorAll('.yfpitch-player'),b=>b.getBoundingClientRect());
+        return {
+          count:buttons.length, fits:document.documentElement.scrollWidth<=innerWidth,
+          visible:[...document.querySelectorAll('.yfpitch-name')].every(e=>e.scrollWidth<=e.clientWidth+1 && e.scrollHeight<=e.clientHeight+1),
+          touch:buttons.every(r=>r.width>=44 && r.height>=44 && r.left>=0 && r.right<=innerWidth),
+          separate:buttons.every((r,i)=>buttons.slice(i+1).every(b=>r.right<=b.left || r.left>=b.right || r.top>=b.bottom || r.bottom<=b.top))
+        };
+      },n);
+      assert.deepEqual(result,{count:n,fits:true,visible:true,touch:true,separate:true},'width='+width+' roster='+n);
+    }
+  }
+});
+
+test('the real draw dialog swaps the selected shirts, saves and renders the same squads publicly',async()=>{
+  await page.setViewportSize({width:360,height:720});
+  await page.evaluate(()=>{
+    const { GameCard,TeamSplitDialog }=LeagueMatchUI({
+      formatGameDate:()=> 'יום שישי',
+      TEAM_STYLES:['קבוצה א׳','קבוצה ב׳','קבוצה ג׳'].map(name=>({name})),
+      buildTeamsShareText:(_,teams)=>teams.flatMap(team=>team.players.map(p=>p.name)).join('\n')
+    });
+    const game={id:'sample',game_date:'2099-01-05',start_time:'12:00',status:'open'};
+    const active=roster.slice(0,6);
+    const props={game,roster:active,onSave:(_,split)=>{window.saved=split;return true}};
+    window.publish=()=>ReactDOM.flushSync(()=>pitchTestRoot.render(
+      React.createElement(GameCard,{...props,game:{...game,teams:saved}})));
+    ReactDOM.flushSync(()=>pitchTestRoot.render(React.createElement(TeamSplitDialog,props)));
+  });
+  const dialog=page.getByRole('dialog');
+  const teams=dialog.getByRole('group',{name:/^קבוצה /});
+  const first=teams.first().locator('.yfpitch-player').first();
+  const name=await first.locator('.yfpitch-name').textContent();
+  await first.click();
+  await teams.nth(1).locator('.yfpitch-player').first().click();
+  assert.ok((await teams.nth(1).innerText()).includes(name));
+  await dialog.getByRole('button',{name:/שמור ונעל/}).click();
+  const expected=await dialog.locator('.yfpitch-name').allTextContents();
+  await page.evaluate(()=>publish());
+  assert.deepEqual(await page.locator('.yfpitch-name').allTextContents(),expected);
+  assert.equal(await page.locator('.yfpitch-balance,.yfpitch-score,.yfpitch-stats').count(),0);
+  assert.equal(await page.locator('.yfpitch-field').count(),3);
+});

@@ -197,3 +197,11 @@ test('manual swaps exchange only the selected players and recompute both average
   assert.deepEqual(after.map(t => t.players.map(p => p.id)), [[2, 3], [1], [4]]);
   for (const id of [1, 2, 99]) assert.deepEqual(swap(teams, 1, id), before);
 });
+
+test('public team order is independent of skill and never mutates the manager preview',()=>{
+ const {publicOrder}=require('../balance.js');
+ const players=[{id:'c',name:'יוסף',r:5},{id:'b',name:'אמיר',r:4},{id:'a',name:'אמיר',r:2}];
+ assert.deepEqual(publicOrder(players).map(p=>p.id),['a','b','c']);
+ assert.deepEqual(publicOrder([...players].reverse()).map(p=>p.id),['a','b','c']);
+ assert.deepEqual(players.map(p=>p.id),['c','b','a']);
+});
