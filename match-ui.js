@@ -615,6 +615,9 @@ window.LeagueMatchUI = function (helpers) {
       : scheduled ? 'ההרשמה תיפתח ב' + opening(game)
       : full ? 'הסגל מלא · ההרשמה להמתנה פתוחה' : 'ההרשמה פתוחה';
 
+    const answer = joined && h('div', { className: 'yfm-answer' },
+      h('strong', null, place ? 'מקום ' + place + ' ברשימת ההמתנה' : '✓ נרשמת למשחק'),
+      open && action(place ? 'ביטול המתנה' : 'ביטול הגעה', () => onLeave(game), busy, 'yfm-small'));
     return h('article', { className: 'yfm-card' + (joined ? ' yfm-joined' : ''), dir: 'rtl',
       id: 'game-' + game.id, 'data-game-id': game.id, 'aria-labelledby': 'yfm-date-' + game.id },
       h('header', { className: 'yfm-header' },
@@ -632,14 +635,20 @@ window.LeagueMatchUI = function (helpers) {
       !isAdmin && !started && scheduled &&
         h(window.LeagueReminder, { db: props.reminderDb, game, now }),
       isAdmin && h(AdminPanel, { ...props, roster, waitlist, started, locked:!!teams, scheduled, teamText }),
+      isAdmin && props.attendanceDb && window.LeagueBenchManager && !isPast &&
+        (roster.length > 0 || props.promotionAlert) && h(window.LeagueBenchManager, {
+          game, db:props.attendanceDb, roster, started, fromAlert:props.promotionAlert
+        }),
+      isAdmin && props.promotionAlert && isPast && h('p',{className:'yfm-note'},'המשחק הסתיים. אין צורך באישור הגעה.'),
       isAdmin && props.attendanceDb && (kickoffReached
         ? h(Attendance, { key: game.id + ':' + names(roster) + ':' + names(waitlist),
           gameId: game.id, db: props.attendanceDb, onOpenPlayer: props.onOpenPlayer })
         : h('p', { className: 'yfm-note' }, 'אפשר לסמן נוכחות מתחילת המשחק.')),
       joined
-        ? h('div', { className: 'yfm-answer' },
-          h('strong', null, place ? 'מקום ' + place + ' ברשימת ההמתנה' : '✓ נרשמת למשחק'),
-          open && action(place ? 'ביטול המתנה' : 'ביטול הגעה', () => onLeave(game), busy, 'yfm-small'))
+        ? !isPast && props.reminderDb && props.playerPhone && window.LeagueBenchPlayer
+          ? h(window.LeagueBenchPlayer, { key:game.id+':'+me.id, game, db:props.reminderDb,
+              phone:props.playerPhone, place, started, onRefresh:props.onPromotionAnswer }, answer)
+          : answer
         : !isAdmin && open && h('div', { className: 'yfm-row yfm-rsvp' },
           action(full ? 'הצטרף לרשימת ההמתנה' : 'אני מגיע', () => onJoin(game), busy, 'yfm-primary'),
           action(meDeclined ? '✓ לא מגיע' : 'לא מגיע', () => onDecline(game), busy || meDeclined, meDeclined ? 'yfm-declined' : '')),

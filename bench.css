@@ -1,0 +1,37 @@
+/* Bench actions live inside the match card. Use its button sizing and focus rings. */
+.yfm-reminder.yfb-notice button[data-enabled=false] {
+  background: #142f46;
+  border-color: #407da7;
+  color: #bde5ff;
+}
+.yfb-panel, .yfb-done, .yfb-retry {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #315b78;
+  border-radius: 12px;
+  background: #15232e;
+  color: #e1f1ff;
+  font-size: .91rem;
+  overflow-wrap: anywhere;
+}
+.yfb-done { padding: 8px 12px; }
+.yfb-panel .yfb-head, .yfb-panel li, .yfb-retry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 7px 10px;
+}
+.yfb-panel .yfb-head h4 { margin: 0; color: #9ed8ff; }
+.yfb-panel [data-pending] { display: block; color: #bef264; font-size: .85rem; }
+.yfb-panel [data-pending=true], .yfb-retry { color: #ffdf8a; }
+.yfb-panel li { margin-top: 9px; padding-top: 9px; border-top: 1px solid #314453; }
+.yfb-panel li > div { flex: 1 1 7rem; min-width: 0; }
+.yfb-panel li strong { font-size: 1rem; }
+.yfb-panel li a { flex: 1 0 9rem; max-width: 14rem; }
+.yfb-offer { background: #1c2d17; border-color: #7fbb40; color: #e4f4db; }
+.yfb-offer > strong { color: #bef264; font-size: 1.13rem; }
+.yfb-offer p { margin: 5px 0 12px; }
+.yfb-offer button.yfm-btn { flex-basis: 7rem; }
+.yfb-offer button.yfm-danger { background: #291d1a; }
+.yfb-retry { background: #2c281a; border-color: #6f562b; }

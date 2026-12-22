@@ -25,7 +25,7 @@
 
   function Toast({ item, onOpen, onDismiss }) {
     const { createElement: h, useEffect, useRef, useState } = window.React;
-    const opening = item.kind === 'opening';
+    const opening = item.kind === 'opening' || (item.kind === 'promotion' && item.status !== 'confirmed');
     const [focused, setFocused] = useState(false);
     const [hovered, setHovered] = useState(false);
     const dismiss = useRef(onDismiss);
@@ -138,7 +138,8 @@
               !item.read && h('span', { className: 'yfa-dot', role: 'img', 'aria-label': 'לא נקראה' }),
               h('strong', null, item.title),
               item.body && h('span', null, item.body),
-              item.kind === 'opening' && h('span', { className: 'yfa-draft' }, 'הכנת הודעה לוואטסאפ ←'),
+              (item.kind === 'opening' || (item.kind === 'promotion' && item.status !== 'confirmed')) &&
+                h('span', { className: 'yfa-draft' }, 'הכנת הודעה לוואטסאפ ←'),
               Number.isFinite(date) && h('time', { dateTime: item.created_at, dir: 'ltr' }, timestamp.format(date))));
         }))));
 

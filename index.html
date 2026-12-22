@@ -376,6 +376,7 @@ img,video{max-width:100%;height:auto}
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link rel="stylesheet" href="/schedule.css">
 <link rel="stylesheet" href="/match-ui.css">
+<link rel="stylesheet" href="/bench.css">
 <link rel="stylesheet" href="/rating-input.css">
 <link rel="stylesheet" href="/league.css">
 <link rel="stylesheet" href="/matchday.css">
@@ -394,6 +395,7 @@ img,video{max-width:100%;height:auto}
 <script defer src="/admin-alerts.js"></script>
 <script defer src="/rating-progress.js"></script>
 <script defer src="/schedule.js"></script>
+<script defer src="/bench.js"></script>
 <script defer src="/balance.js"></script>
 <script defer src="/matchday.js"></script>
 <script defer src="/team-pitch.js"></script>
@@ -895,13 +897,14 @@ const [eventId,setEventId] = useState(()=>initial?.view==='home'?initial.data?.e
 const eventDetail=view==='home' && eventId && registrations.find(r=>r.id===eventId && r.status!=='archived');
 const [notifyDialog, setNotifyDialog] = useState(null);
 const [rejectDialog, setRejectDialog] = useState(null);
-const [focusAlert,setFocusAlert]=useState(()=>initial?.owner && initial.game && ['opening','opening_test'].includes(initial.opening)
+const gameAlerts=['opening','opening_test','promotion'];
+const [focusAlert,setFocusAlert]=useState(()=>initial?.owner && initial.game && gameAlerts.includes(initial.opening)
  ? {kind:initial.opening,target:initial.game,view:'players'} : null);
 function openAlert(item) {
  if (!user) return;
  setApprovalDialog(null);setNotifyDialog(null);setRejectDialog(null);setEventDetail(null);
- if(item.kind==='opening'){
-   setFocusAlert({kind:item.test?'opening_test':'opening',target:item.target_id,view:'players',nonce:Date.now()});
+ if(gameAlerts.includes(item.kind)){
+   setFocusAlert({kind:item.test?'opening_test':item.kind,target:item.target_id,view:'players',nonce:Date.now()});
    openGame(item.target_id,true);
    window.scrollTo(0,0);
    return;
@@ -918,7 +921,7 @@ function openAlert(item) {
 useEffect(()=>{
  if(!focusAlert||!authReady)return;
  if(!user || view!==focusAlert.view){setFocusAlert(null);return;}
- if(focusAlert.kind==='opening'||focusAlert.kind==='opening_test')return; // The manager screen loads just the selected game.
+ if(gameAlerts.includes(focusAlert.kind))return; // The manager screen loads just the selected game.
  const signup=focusAlert.kind==='signup';
  const id=(signup?'game-':'league-'+focusAlert.kind+'-')+focusAlert.target;
  let frame;
@@ -979,7 +982,7 @@ useEffect(() => {
 }, []);
 const privatePage=view==='admin'||view==='progress'||(view==='players'&&manage);
 const readyForView=!privatePage || (authReady && !!user && (!restoreOwner || restoreOwner===user.id));
-const opening=privatePage&&view==='players'&&['opening','opening_test'].includes(focusAlert?.kind)?focusAlert.kind:null;
+const opening=privatePage&&view==='players'&&gameAlerts.includes(focusAlert?.kind)?focusAlert.kind:null;
 const page=Resume.usePage(view,view==='players'?selectedGame:null,
  privatePage?(restoreOwner||user?.id||null):null,opening,focusAlert?.nonce);
 function setEventDetail(item){
@@ -1004,7 +1007,7 @@ useEffect(() => {
    const saved=Resume.read(true);
    const allowed=saved && (!saved.owner || saved.owner===user?.id);
    setManage(!!(allowed && saved.owner && saved.view==='players'));
-   setPlayersTab(false);setFocusAlert(allowed && saved.owner && id && ['opening','opening_test'].includes(saved.opening)
+   setPlayersTab(false);setFocusAlert(allowed && saved.owner && id && gameAlerts.includes(saved.opening)
      ? {kind:saved.opening,view:'players',target:id} : null);
    setEventDetail(null);setApprovalDialog(null);setCurrentMember(null);
    setSelectedGame(id);
@@ -2785,7 +2788,13 @@ const tabBtn=(id,label)=>__h('button',{onClick:()=>setTab(id),className:'league-
 const gameCard=x=>__h(GameCard,{
  key:x.game.id,...x,me,isAdmin:managing,attendanceDb:managing?supabase:null,onOpenPlayer:managing&&!selectedGame?openPlayer:null,reminderDb:managing?null:supabase,busy:busyGame===x.game.id,now,
  ratingProgress:managing?ratingProgress:null,onProgress:managing?onProgress:null,peerAverages:managing?peerAverages:undefined,
- suppressPoll:managing && !!selectedGame && (alertKind==='opening'||alertKind==='opening_test'),
+ suppressPoll:managing && !!selectedGame && ['opening','opening_test','promotion'].includes(alertKind),
+ promotionAlert:managing && alertKind==='promotion', playerPhone:managing?null:phone,
+ onPromotionAnswer:accepted=>{
+   if(!accepted)setDeclines(list=>[...list.filter(id=>id!==x.game.id),x.game.id]);
+   showToast(accepted?'אישרת הגעה למשחק ✓':'ויתרת על המקום במשחק');
+   return loadPublic();
+ },
  onJoin:joinGame,onLeave:leaveGame,onDecline:declineGame,meDeclined:declines.includes(x.game.id),
  declinedCount:adminDeclines.filter(d=>d.game_id===x.game.id).length,
  onRate:showRating,onSplit:async g=>{

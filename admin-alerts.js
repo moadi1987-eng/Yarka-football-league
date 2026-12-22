@@ -8,6 +8,11 @@
       return { ...describe({ ...row, kind: 'opening' }), test: true, title: '⚽ בדיקת התראה לפתיחת ההרשמה' };
     }
     const when = row.game_date && row.game_date.split('-').slice(1).reverse().join('/');
+    if (row.kind === 'promotion') {
+      const confirmed = row.status === 'confirmed';
+      return { ...row, read: !!row.read_at, title: confirmed ? '✓ המחליף אישר הגעה' : '⚽ שחקן עלה מהספסל',
+        body: [row.name,when,row.start_time?.slice(0,5)].filter(Boolean).join(' · ') };
+    }
     const info = row.kind === 'signup' || row.kind === 'opening' ? [when, row.start_time?.slice(0,5)]
       : row.status === 'pending' ? ['ממתין לאישור'] : [];
     return { ...row, read: !!row.read_at, title: titles[row.kind], body: [row.name,...info].filter(Boolean).join(' · ') };

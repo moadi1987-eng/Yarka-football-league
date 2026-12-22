@@ -12,6 +12,7 @@ if(sessionStorage.getItem('incomplete')){
 }
 state.alerts=[];
 if(window.startAsManager){state.admin=true;state.alerts=window.startAsManager;}
+if(window.benchFixture)window.benchFixture(state,db);
 const getSession=()=>({data:{session:state.admin?{user:{id:'local-admin'}}:null}});
 window.supabase={createClient(){return {
 auth:{getSession:async()=>getSession(),onAuthStateChange(cb){state.userEvent=cb;return {data:{subscription:{unsubscribe(){}}}}}},
@@ -25,6 +26,19 @@ async rpc(name,args){
    return {data:g?[{...g,signup_count:db.game_signups.filter(s=>s.game_id===g.id).length,server_now:new Date().toISOString()}]:[]};
  }
  if(name==='admin_recent_alerts')return {data:state.alerts.filter(a=>!args?.p_id||a.id===args.p_id).map(a=>({...a}))};
+ if(name==='admin_game_promotions')return state.admin?{data:state.promotions||[]}:{error:{code:'42501'}};
+ if(name==='league_my_promotion')return {data:state.promotion||null};
+ if(name==='league_answer_promotion'){
+   if(!state.promotion || args.p_promotion!==state.promotion.id || args.p_phone!=='0501234567' || args.p_game!==event.id)
+     return {error:{code:'22023'}};
+   state.answer=args;
+   if(args.p_accept)state.promotion.confirmed=true;
+   else {
+     state.promotion=null;
+     db.game_signups=db.game_signups.filter(x=>x.player_id!==state.member.id);
+   }
+   return {data:true};
+ }
  if(name==='admin_alerts_read'){
    for(const a of state.alerts)if(args.p_ids.includes(a.id))a.read_at=new Date().toISOString();
    return {data:null};
@@ -103,6 +117,61 @@ async function routeFixture(p){
  });
 }
 const mainId='11111111-1111-4111-8111-111111111111';
+test('a manager push opens the private WhatsApp action, its link lets only the substitute confirm',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});
+ t.after(()=>b.close());
+ const row={id:'7f080206-1132-4cd9-b3e6-d8ab6a558fe5',kind:'promotion',target_id:mainId,
+   game_date:'2099-01-23',start_time:'20:00',name:'שחקן 13 במקום שחקן 1',created_at:new Date().toISOString()};
+ const errors=[],external=[];
+ async function load(manager,url){
+   const p=await b.newPage({viewport:{width:360,height:760}});
+   await routeFixture(p);
+   p.setDefaultTimeout(5000);p.on('pageerror',e=>errors.push(e.message));
+   p.on('request',r=>{if(r.url().includes('whatsapp.com'))external.push(r.url())});
+   await p.addInitScript(({manager,row})=>{
+     if(manager)window.startAsManager=[row];
+     else localStorage.setItem('ym_player_phone','0501234567');
+     window.benchFixture=(s,db)=>{
+       const g=db.games[0];g.status='closed';g.max_players=12;
+       db.game_signups[0].player_id=s.member.id;
+       s.promotion={id:'fresh',confirmed:false};
+       if(manager)s.promotions=[{...s.promotion,player_id:s.member.id,full_name:s.member.full_name,phone:'0501234567'}];
+     };
+   },{manager,row});
+   await p.goto(url);
+   return p;
+ }
+ const admin=await load(true,base+'?alert='+row.id);
+ const action=admin.getByRole('link',{name:/שליחת הודעה בוואטסאפ אל שחקן 13/});
+ await action.waitFor();
+ await admin.waitForFunction(()=>scenario.alerts[0].read_at);
+ assert.equal(await admin.locator('.yfa-opening').count(),0);
+ assert.equal(await admin.locator('[data-game-id]').count(),1);
+ assert.equal(await admin.getByText('טרם אישר הגעה').count(),1);
+ const wa=new URL(await action.getAttribute('href'));
+ assert.equal(wa.hostname,'api.whatsapp.com');
+ assert.equal(wa.searchParams.get('phone'),'972501234567');
+ const message=wa.searchParams.get('text');
+ assert.doesNotMatch(message,/alert=|0501234567|fresh|שחקן 1 במקום/);
+ assert.equal(message.split('\n').at(-1),base+'?game='+mainId);
+ await admin.reload();
+ await action.waitFor();
+ const player=await load(false,message.split('\n').at(-1));
+ const accept=player.getByRole('button',{name:'אישור הגעה',exact:true});
+ await accept.waitFor();
+ assert.equal(await player.locator('a[href*="972501234567"]').count(),0);
+ assert.equal(await player.evaluate(()=>scenario.answer),undefined);
+ await accept.click();
+ await player.getByText(/אישרת הגעה אחרי/).waitFor();
+ assert.equal(await player.evaluate(()=>scenario.answer.p_accept),true);
+ assert.equal(await player.locator('.yfb-offer').count(),0);
+ const refuse=await load(false,base+'?game='+mainId);
+ refuse.on('dialog',d=>d.accept());
+ await refuse.getByRole('button',{name:'ויתור על המקום'}).click();
+ await refuse.getByText('סימנת שלא תגיע').waitFor();
+ assert.equal(await refuse.evaluate(()=>scenario.answer.p_accept),false);
+ assert.deepEqual(external,[]); assert.deepEqual(errors,[]);
+});
 test('a game link, returning player, rating, cancellation and dashboard work together',async t=>{
  const b=await chromium.launch({executablePath:process.env.CHROME_PATH});
  t.after(()=>b.close());

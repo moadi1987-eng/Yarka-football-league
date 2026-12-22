@@ -44,6 +44,14 @@ Players can subscribe from the game link before the scheduled registration openi
 
 Before registration opens, הוספה ליומן בטלפון downloads a 15-minute iCalendar event starting at the opening instant, with a display alarm at that time and a link to the game. יומן Google opens a calendar draft. Save the event and check the reminder settings in your calendar app. Calendar copies do not sync with later edits. Replace the saved event if the organizer reschedules the opening.
 
+## Bench promotions
+
+On a game page, a waiting player can choose עדכנו אותי כשיתפנה מקום for that device and match. When the player moves into the active roster, the page offers אישור הגעה or ויתור על המקום. The spot is held until an explicit response or removal. Declining frees the spot for the next waiting player, even after public registration closes. Accepting is separate from the manager's attendance record. An old offer cannot remove a new signup.
+
+The manager inbox opens the relevant match. נכנסו מהספסל lists the players who moved up and their confirmation status. הודעה בוואטסאפ prepares a private message to the pending player's phone. The manager reviews and sends it. Push links open a page for review and never answer on behalf of a player.
+
+Deploy the updated league-admin-push handler and apply `20261222130000_bench_promotions.sql` before publishing the new UI. The migration records the existing waiting list without sending notices. Subsequent queue changes create private offers and enqueue push notifications immediately. The `yarka-bench-promotions` job retries unclaimed tickets for up to ten minutes. This retry window does not limit the time to answer. The server accepts a pending answer until the end of the game, unless the game is unavailable or the signup has changed.
+
 ## Ratings
 
 Share `/?ratings=1` or choose דירוג שחקנים on the home page. The directory lists every other approved league player, independently of game attendance. Each saved score applies across games. Players can search by name and filter for outstanding or previous ratings. New players complete a single league profile and need approval before voting.

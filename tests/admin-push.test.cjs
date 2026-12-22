@@ -206,6 +206,87 @@ const id = '32143214-5678-42bc-a234-123456789abc';
 const origin = 'https://league.example.test';
 const target = origin + '/?alert=' + id;
 
+test('bench opt-in requests permission only on click, binds to one player and game, and reuses the device', async () => {
+  const d = device();
+  const phone = '0501234567';
+  const calls = [];
+  const db = { async rpc(name, args) {
+    calls.push([name, structuredClone(args)]);
+    if (name === 'league_reminder_key') return { data: key.toString('base64url') };
+    return { data: true };
+  }};
+  assert.equal(await d.api.benchStatus(db, id, phone), 'off');
+  assert.equal(await d.api.toggleBench(db, id, '', 'off'), 'error');
+  assert.equal(await d.api.toggleBench(db, id, phone, 'busy'), 'error');
+  assert.deepEqual(d.log, []);
+  assert.deepEqual(calls, []);
+  const enabling = d.api.toggleBench(db, id, phone, 'off');
+  assert.deepEqual(d.log, ['request']);
+  assert.deepEqual(await Promise.all([enabling, d.api.toggleBench(db, id, phone, 'off')]), ['on', 'on']);
+  const registration = await d.window.navigator.serviceWorker.getRegistration('/');
+  let refreshed = 0;
+  registration.update = async () => { refreshed++; };
+  assert.equal(await d.api.benchStatus(db, id, phone), 'on');
+  assert.equal(refreshed, 1);
+  assert.equal(await d.api.toggleBench(db, id, phone, 'on'), 'off');
+  assert.deepEqual(calls, [
+    ['league_reminder_key', undefined],
+    ['league_bench_subscribe', { p_game: id, p_phone: phone, p_subscription: json }],
+    ['league_bench_enabled', { p_game: id, p_phone: phone, p_endpoint: endpoint }],
+    ['league_bench_cancel', { p_game: id, p_phone: phone, p_endpoint: endpoint }]
+  ]);
+  assert.deepEqual(d.log, ['request', 'register', 'subscribe']);
+  assert.equal(d.subscribed(), true);
+});
+
+test('manager logout during bench enrollment cannot revoke that player subscription', async () => {
+  const d = device({ subscribed: true, permission: 'granted' });
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  const db = { async rpc(name, args) {
+    if (name === 'league_reminder_key') return { data: key.toString('base64url') };
+    if (name === 'league_bench_subscribe') { started.resolve(); await resume.promise; return { data: true }; }
+    return d.db.rpc(name, args);
+  }};
+  const optIn = d.api.toggleBench(db, id, '0501234567', 'off');
+  await started.promise;
+  assert.equal(await d.api.disconnect(db), 'off');
+  resume.resolve();
+  assert.equal(await optIn, 'on');
+  assert.ok(d.subscribed());
+  assert.ok(!d.log.some(name => ['subscribe', 'request', 'unsubscribe'].includes(name)));
+});
+
+test('a failed or denied bench opt-in never disables the shared endpoint or reports success', async () => {
+  const phone = '0501234567';
+  const denied = device({ answer: 'denied' });
+  assert.equal(await denied.api.toggleBench(denied.db, id, phone, 'off'), 'denied');
+  assert.deepEqual(denied.log, ['request']);
+  const d = device({ subscribed: true, permission: 'granted' });
+  const db = { async rpc(name) {
+    return { data: name === 'league_reminder_key' ? key.toString('base64url') : null };
+  }};
+  assert.equal(await d.api.benchStatus(db, id, phone), 'error');
+  for (const state of ['on','off']) assert.equal(await d.api.toggleBench(db, id, phone, state), 'error');
+  assert.ok(d.subscribed());
+});
+
+test('an outdated logout check cannot revoke a bench opt-in completed while that check was in flight', async () => {
+  const d = device({ subscribed: true, permission: 'granted' });
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  const db = { async rpc(name, args) {
+    if (name === 'league_reminders_active') { started.resolve(); await resume.promise; return { data: false }; }
+    if (name === 'league_reminder_key') return { data: key.toString('base64url') };
+    if (name === 'league_bench_subscribe') return { data: true };
+    return d.db.rpc(name, args);
+  }};
+  const signingOut = d.api.disconnect(db);
+  await started.promise;
+  assert.equal(await d.api.toggleBench(db, id, '0501234567', 'off'), 'on');
+  resume.resolve();
+  assert.equal(await signingOut, 'off');
+  assert.ok(d.subscribed());
+});
+
 function worker(windows = [], maxActions = 0) {
   const events = {}, notices = [], opened = [];
   let activated = false;
@@ -356,4 +437,34 @@ test('private opening test is labeled and uses the same authenticated action', a
   assert.match(options.actions[0].title,/וואטסאפ/);
   await w.click(options.data);
   assert.deepEqual(w.opened,[target]);
+});
+
+test('bench and promotion pushes only open the correct local review page, with or without native actions', async () => {
+  for (const actions of [0, 2]) {
+    const w = worker([], actions);
+    for (const kind of ['bench', 'promotion']) {
+      await w.push(JSON.stringify({ kind, id, name: 'private', phone: 'private', url: 'https://evil.test' }));
+      const { options } = w.notices.at(-1);
+      assert.doesNotMatch(JSON.stringify(options), /private|evil/);
+      assert.match(options.body, kind === 'bench' ? /נכנסת לסגל/ : /מהספסל/);
+      assert.equal(options.actions?.length || 0, actions ? 1 : 0);
+      if (actions) assert.match(options.actions[0].title, kind === 'bench' ? /אישור הגעה/ : /וואטסאפ/);
+      await w.click(options.data);
+      await w.click({ kind, id: id + '&confirm=1' });
+    }
+    assert.notEqual(w.notices[0].options.tag, w.notices[1].options.tag);
+    assert.deepEqual(w.opened, [origin + '/?game=' + id, target]);
+  }
+});
+
+test('a promotion reopens a stale game or admin alert to check current status before responding', async () => {
+  for (const [kind, url] of [['bench', origin + '/?game=' + id], ['promotion', target]]) {
+    const visits = [];
+    const tab = { url, navigate: async next => { visits.push(next); return tab; }, focus: async () => visits.push('focus') };
+    const w = worker([tab]);
+    await w.push(JSON.stringify({ kind, id }));
+    await w.click(w.notices[0].options.data);
+    assert.deepEqual(visits, [url, 'focus']);
+    assert.deepEqual(w.opened, []);
+  }
 });

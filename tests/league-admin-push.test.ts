@@ -208,3 +208,17 @@ Deno.test("private opening test uses the opening action without sending a game o
   check(payloads[0] === JSON.stringify({ id, kind: "opening", test: true }), "incompatible worker test");
   check(calls[1].headers.get("TTL") === "600", "test push lifetime");
 });
+
+Deno.test("promotion notifications send only the game ID to the player and the inbox ID to the manager", async () => {
+  const gameId = "cc345678-3000-4000-8000-123456789abc";
+  const deliveries = [
+    { ...row(endpoint, "bench"), id: gameId, phone: "fixture-private" },
+    { ...row(endpoint + "2", "promotion"), name: "fixture-private" },
+  ];
+  const { handler, calls, payloads } = fixture(deliveries);
+  check((await handler(post())).status === 204 && calls.length === 3, "missing promotion");
+  for (const [i, { id, kind }] of deliveries.entries()) {
+    check(payloads[i] === JSON.stringify({ id, kind }), "unsafe notification payload");
+    check(calls[i + 1].headers.get("TTL") === "600", "stale promotion notification");
+  }
+});
