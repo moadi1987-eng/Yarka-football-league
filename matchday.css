@@ -13,6 +13,9 @@
   right:33%;background:url('/futsal-share.jpg') center 89%/cover no-repeat;
   filter:saturate(.83);
 }
+@media(min-width:731px){
+  .yfl-matchday:not(.ym-idle)::before {bottom:88px}
+}
 .yfl-matchday::after {
   background:linear-gradient(270deg,#101811 33%,rgba(16,24,17,.95) 38%,rgba(16,24,17,.65) 49%,rgba(16,24,17,.02) 69%),
     linear-gradient(0deg,rgba(4,14,10,.68),transparent 60%);
@@ -41,7 +44,7 @@
 .ym-status.ym-closed:before {background:#e7a445;box-shadow:0 0 0 5px #e7a44518}
 .ym-opens {display:grid;gap:3px}
 .ym-opens strong,.ym-count strong {font-size:16px}
-.ym-opens span,.ym-count small {font-size:13px;color:#bfcbba}
+.ym-opens span {font-size:13px;color:#bfcbba}
 .ym-clock {display:flex;align-items:center;gap:18px}
 .ym-clock div {display:grid;text-align:center;position:relative;gap:3px}
 .ym-clock div+div:before {content:':';position:absolute;top:1px;left:-12px;font:26px/1 'Bebas Neue',sans-serif;color:#737e65}
@@ -77,7 +80,7 @@
 @media(max-width:730px){
   .yfl-home {padding:16px 14px 30px}
   .yfl-matchday {border-radius:18px}
-  .yfl-matchday::before {right:18%;bottom:118px;background-position:calc(50% - 13vw) 76%;background-size:cover}
+  .yfl-matchday::before {right:18%;bottom:170px;background-position:calc(50% - 13vw) 76%;background-size:cover}
   .yfl-matchday::after {background:linear-gradient(270deg,#101811 18%,rgba(16,24,17,.91) 30%,rgba(16,24,17,.45) 55%,transparent 78%),
     linear-gradient(0deg,#101811 37%,rgba(16,24,17,.05) 68%)}
   .ym-content {min-height:252px;padding:23px 20px 19px;max-width:none}
@@ -121,7 +124,6 @@
   .ym-opens span {font-size:11px}
   .ym-shortcuts button {font-size:14px;gap:7px}
   .ym-count strong,.ym-opens strong {font-size:14px}
-  .ym-count small {font-size:11px}
   .ym-meta {font-size:14px}
   .ym-content h2 {font-size:38px}
   .ym-content h2 bdi {font-size:30px}

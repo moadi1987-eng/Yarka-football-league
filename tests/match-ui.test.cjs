@@ -110,6 +110,16 @@ test('capacity and waitlist show actual queue numbers and cancellation stays sep
   await fits();
 });
 
+test('player and manager cards count every substitute once under the active roster',async()=>{
+  for(const isAdmin of [true,false]){
+    await page.evaluate(isAdmin=>renderCard({isAdmin,roster:players.slice(0,19),waitlist:players.slice(19)}),isAdmin);
+    const bench=page.locator('article .yfm-meter + .yfl-bench');
+    assert.equal(await bench.locator('.yfl-bench-filled').count(),3);
+    assert.match(await bench.innerText(),/3 בהמתנה/);
+    await fits();
+  }
+});
+
 test('only admins can share a poll or move its previous-day opening, even in another client timezone', async () => {
   await page.evaluate(() => renderCard());
   assert.equal(await page.locator('a[href*="whatsapp.com/send"]').count(), 0);

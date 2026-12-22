@@ -74,11 +74,11 @@
             : h('strong',{className:'ym-status'+(closed?' ym-closed':'')},label)),
         h('div',{className:'ym-roster'},
           h('div',{className:'ym-count'},icon('shirt',19),h('strong',null,'נרשמו למשחק'),
-            bench>0&&h('small',null,bench+' בהמתנה'),
             h('bdi',{dir:'ltr'},h('b',null,count),' / '+capacity)),
           h('div',{className:'ym-meter',role:'progressbar','aria-valuenow':count,'aria-valuemin':0,
             'aria-valuemax':capacity,'aria-label':'שחקנים בסגל'},
-            Array.from({length:capacity},(_,i)=>h('span',{key:i,className:i<count?'ym-filled':''}))))));
+            Array.from({length:capacity},(_,i)=>h('span',{key:i,className:i<count?'ym-filled':''}))),
+          h(window.LeagueBenchMeter,{count:bench,capacity}))));
   }
 
   function NextMatch({db,openGame}) {

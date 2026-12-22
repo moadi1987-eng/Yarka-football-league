@@ -176,6 +176,22 @@ window.LeagueReminder = (() => {
   };
 })();
 
+// Use the same width per player as the home roster, without limiting the queue.
+window.LeagueBenchMeter = function LeagueBenchMeter({ count, capacity }) {
+  const h = window.React.createElement;
+  const slots = capacity * Math.max(1, Math.ceil(count / capacity));
+  return h('div', { className:'yfl-bench' },
+    h('div', { className:'yfl-bench-label' },
+      h('svg', { width:19, height:19, viewBox:'0 0 24 24', 'aria-hidden':true, fill:'none',
+        stroke:'currentColor', strokeWidth:1.8, strokeLinecap:'round', strokeLinejoin:'round' },
+        h('path', { d:'M3 5h18v5H3zM6 10v4m12-4v4M2 14h20v3H2zM5 17v3m14-3v3' })),
+      h('strong', null, 'ספסל מחליפים'),
+      h('span', { 'aria-live':'polite', 'aria-atomic':true }, count + ' בהמתנה')),
+    h('div', { className:'yfl-bench-track', 'aria-hidden':true,
+      style:{ gridTemplateColumns:'repeat('+capacity+', minmax(0, 1fr))' } },
+      Array.from({length:slots},(_,i)=>h('span',{key:i,className:i<count?'yfl-bench-filled':''}))));
+};
+
 window.LeagueMatchUI = function (helpers) {
   'use strict';
   const { formatGameDate, buildTeamsShareText, TeamsView, TEAM_STYLES } = helpers;
@@ -583,6 +599,7 @@ window.LeagueMatchUI = function (helpers) {
           h('span', null, 'שחקנים'))),
       h('div', { className: 'yfm-meter', 'aria-hidden': true },
         h('span', { style: { width: (100 * roster.length / capacity) + '%' } })),
+      h(window.LeagueBenchMeter, { count:waitlist.length, capacity }),
       h('div', { role: 'status', className: 'yfm-status' + (open ? ' yfm-open' : '') }, status),
       !isAdmin && !started && scheduled &&
         h(window.LeagueReminder, { db: props.reminderDb, game, now }),

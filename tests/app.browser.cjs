@@ -635,6 +635,33 @@ test('home match counts down to the actual opening and switches from roster to w
  assert.equal(await p.evaluate(()=>scenario.writes.length),0);
 });
 
+test('the blue bench line tracks the live waitlist separately from the green roster',async t=>{
+ const [p]=await reloadPage(t);
+ const hero=p.locator('.yfl-matchday'), bench=hero.locator('.yfl-bench');
+ await hero.locator('.ym-meter').waitFor();
+ assert.equal(await bench.locator('.yfl-bench-filled').count(),0);
+ assert.match(await bench.innerText(),/0 בהמתנה/);
+ for(const [count,width] of [[1,320],[4,390],[24,1024],[0,360]]) {
+   await p.setViewportSize({width,height:790});
+   await p.evaluate(count=>{
+     testdb.game_signups=Array.from({length:18+count},(_,i)=>({game_id:testdb.games[0].id,player_id:'player'+i}));
+     scenario.callbacks.game_signups({});
+   },count);
+   await bench.getByText(count+' בהמתנה',{exact:true}).waitFor();
+   assert.equal(await hero.locator('.ym-filled').count(),18);
+   const filled=bench.locator('.yfl-bench-filled');
+   assert.equal(await filled.count(),count);
+   if(count>0){
+     const [red,green,blue]=await filled.first().evaluate(el=>getComputedStyle(el).backgroundColor.match(/\d+/g).map(Number));
+     assert.ok(blue>green && green>red);
+   }
+   const top=await hero.locator('.ym-meter').boundingBox();
+   const bottom=await bench.locator('.yfl-bench-track').boundingBox();
+   assert.ok(bottom.y>=top.y+top.height && Math.abs(top.width-bottom.width)<1);
+   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ }
+});
+
 test('home fixture recovers on reconnect, does not invent availability and keeps all shortcuts usable',async t=>{
  const [p]=await reloadPage(t);
  const hero=p.locator('.yfl-matchday');await hero.waitFor();
