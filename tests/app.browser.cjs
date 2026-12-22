@@ -26,6 +26,11 @@ async rpc(name,args){
    return {data:g?[{...g,signup_count:db.game_signups.filter(s=>s.game_id===g.id).length,server_now:new Date().toISOString()}]:[]};
  }
  if(name==='admin_recent_alerts')return {data:state.alerts.filter(a=>!args?.p_id||a.id===args.p_id).map(a=>({...a}))};
+ if(name==='admin_device_test_status')return {data:null};
+ if(name==='admin_device_test'&&state.admin&&args.p_endpoint==='fixture'){
+   state.testRequests=(state.testRequests||0)+1;
+   return {data:{id:'demo',due_at:new Date(Date.now()+20000).toISOString(),state:'scheduled'}};
+ }
  if(name==='admin_game_promotions')return state.admin?{data:state.promotions||[]}:{error:{code:'42501'}};
  if(name==='league_my_promotion')return {data:state.promotion||null};
  if(name==='league_answer_promotion'){
@@ -117,6 +122,28 @@ async function routeFixture(p){
  });
 }
 const mainId='11111111-1111-4111-8111-111111111111';
+test('the device test link opens the private bell after login and sends only on click',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});
+ t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:360,height:750}});
+ p.setDefaultTimeout(5000);
+ await routeFixture(p);
+ const target=base+'?pushTest=1';
+ await p.goto(target);
+ await p.locator('input[type=password]').waitFor();
+ assert.equal(await p.locator('.ypt').count(),0);
+ await p.addInitScript(()=>{window.startAsManager=[]});
+ await p.goto(target);
+ const button=p.getByRole('button',{name:'הפעלת התראות ובדיקה במכשיר הזה'});
+ await button.waitFor();
+ await p.evaluate(()=>{LeaguePush.prepareTest=async()=>({state:'on',endpoint:'fixture'})});
+ assert.equal(await p.evaluate(()=>scenario.testRequests),undefined);
+ await button.click();
+ await p.getByText('אפשר לסגור את האתר עכשיו').waitFor();
+ assert.equal(await p.evaluate(()=>scenario.testRequests),1);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+});
+
 test('private promotion test opens a safe WhatsApp draft and never changes the roster',async t=>{
  const b=await chromium.launch({executablePath:process.env.CHROME_PATH});
  t.after(()=>b.close());

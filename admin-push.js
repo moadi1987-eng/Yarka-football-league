@@ -4,6 +4,7 @@ window.LeaguePush = (() => {
   'use strict';
   let revision = 0;
   let pending = null;
+  let preparing = null;
   let gameRevision = 0;
   let checkedWorker = false;
   const gameWrites = new Map();
@@ -91,6 +92,42 @@ window.LeaguePush = (() => {
     }
   }
 
+  // An existing push subscription may outlive the worker that first created it.
+  // Only prepare a drill once the active worker can acknowledge its display.
+  async function supportsDrill(registration) {
+    const worker = registration.active;
+    if (worker?.state !== 'activated' || !window.MessageChannel) return false;
+    const channel = new window.MessageChannel();
+    try {
+      return await bounded(new Promise(resolve => {
+        channel.port1.onmessage = event => resolve(
+          event.data === 'league-push-receipt-v1' && registration.active === worker
+        );
+        worker.postMessage({ type: 'league-push-capabilities' }, [channel.port2]);
+      }), 1200);
+    } catch {
+      return false;
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
+    }
+  }
+
+  async function readyForDrill(registration) {
+    if (await supportsDrill(registration)) return true;
+    try { await bounded(registration.update(), 5000); }
+    catch { /* register() may have started the update already. Recheck the live worker. */ }
+    const until = Date.now() + 6000;
+    do {
+      const active = registration.active;
+      if (await supportsDrill(registration)) return true;
+      if (!registration.installing && !registration.waiting && registration.active === active &&
+          active?.state !== 'activating') return false;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    } while (Date.now() < until);
+    return false;
+  }
+
   async function removeIfUnused(db, sub) {
     // The server checks reminders and bench alerts. Its answer can be stale
     // if an opt-in finishes while a manager is signing out.
@@ -118,7 +155,7 @@ window.LeaguePush = (() => {
     }
   }
 
-  async function enable(db, start, game) {
+  async function enable(db, start, game, drill = false) {
     let created;
     // A manager signing out does not revoke a device's game notifications.
     const signedOut = () => !game && start !== revision;
@@ -133,14 +170,22 @@ window.LeaguePush = (() => {
 
       const key = applicationKey(await rpc(db, game ? 'league_reminder_key' : 'admin_push_key'));
       const sw = window.navigator.serviceWorker;
-      await sw.register('/admin-push-sw.js', { scope: '/' });
-      const { pushManager } = await bounded(sw.ready, 15000);
-      let sub = await pushManager.getSubscription();
+      let registration;
+      try {
+        await bounded(sw.register('/admin-push-sw.js', { scope: '/' }), 12000);
+        registration = await bounded(sw.ready, 15000);
+        if (drill && !await readyForDrill(registration)) return 'worker';
+      } catch {
+        return drill ? 'worker' : 'error';
+      }
+      const { pushManager } = registration;
+      let sub = await bounded(pushManager.getSubscription(), 10000);
       if (signedOut()) return 'off';
       const previous = sub?.options?.applicationServerKey;
       const bytes = previous && new Uint8Array(previous);
       if (bytes && (bytes.length !== key.length || key.some((byte, i) => bytes[i] !== byte))) {
-        if (game) return 'error';
+        // A diagnostic must never revoke a device used by other notifications.
+        if (game || drill) return 'error';
         await bounded(remove(db, sub), 3500);
         sub = null;
       }
@@ -157,12 +202,22 @@ window.LeaguePush = (() => {
       const saved = await rpc(db, 'admin_push_subscribe', { p_subscription: sub.toJSON() });
       // A logout may have raced with the server write.
       if (signedOut()) return await bounded(remove(db, sub), 3500);
-      if (saved === false) throw Error('Subscription rejected');
-      return 'on';
+      if (saved === false || (drill && saved !== true)) throw Error('Subscription rejected');
+      return drill ? { state: 'on', endpoint: sub.endpoint } : 'on';
     } catch {
       if (created && !game) await removeIfUnused(db, created).catch(() => {});
       return window.Notification?.permission === 'denied' ? 'denied' : 'error';
     }
+  }
+
+  // Called directly by the manager's click handler. No test is sent here.
+  function prepareTest(db) {
+    if (!preparing) {
+      preparing = enable(db, revision, null, true)
+        .then(result => typeof result === 'string' ? { state: result } : result)
+        .finally(() => { preparing = null; });
+    }
+    return preparing;
   }
 
   async function toggle(db, currentState) {
@@ -202,5 +257,5 @@ window.LeaguePush = (() => {
     return toggleGameAlert(db, bench(gameId, phone), state);
   }
 
-  return { status, toggle, disconnect, toggleReminder, benchStatus, toggleBench };
+  return { status, toggle, disconnect, toggleReminder, benchStatus, toggleBench, prepareTest };
 })();

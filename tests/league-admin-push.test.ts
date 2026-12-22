@@ -43,7 +43,7 @@ function fixture(rows: unknown, statuses: number[] = [], settings = env) {
     (url, init) => {
       const req = new Request(url, init);
       calls.push(req);
-      if (req.url === db + "admin_push_claim") {
+      if ([db + "admin_push_claim", db + "admin_device_test_claim"].includes(req.url)) {
         return Promise.resolve(rows instanceof Response ? rows : Response.json(rows));
       }
       if (req.url === db + "admin_push_expire") return Promise.resolve(new Response(null, { status: 204 }));
@@ -214,6 +214,41 @@ Deno.test("manager promotion drill keeps the usual action with no player details
   check((await handler(post())).status === 204 && calls.length === 2, "missing manager test");
   check(payloads[0] === JSON.stringify({ id, kind: "promotion", test: true }), "unexpected drill payload");
   check(calls[1].headers.get("TTL") === "600", "test push lifetime");
+});
+
+Deno.test("the delayed check addresses one device and reports transport independently of display", async () => {
+  const receipt = "dc345678-3000-4000-8000-123456789abc";
+  const delivery = { ...row(endpoint, "promotion_test"), receipt };
+  const probe = () => post(JSON.stringify({ probe: token }));
+  for (const code of [201, 503]) {
+    const { handler, calls, payloads } = fixture([delivery], [code]);
+    check((await handler(probe())).status === (code === 201 ? 204 : 502), "push outcome");
+    check(calls[0].url === db + "admin_device_test_claim" && calls.length === 3, "incorrect claim");
+    check(calls[1].headers.get("Urgency") === "high" && calls[1].headers.get("TTL") === "90", "timing");
+    check(payloads[0] === JSON.stringify({ id, kind: "promotion", test: true, receipt }), "expected receipt");
+    check(calls[2].url === db + "admin_device_test_result", "no result reported");
+    check(await calls[2].text() === JSON.stringify({ p_receipt: receipt, p_accepted: code === 201 }), "bad status");
+  }
+  for (const rows of [[delivery, delivery], [row(endpoint, "promotion_test")], [{ ...delivery, kind: "bench" }]]) {
+    const { handler, calls } = fixture(rows);
+    check((await handler(probe())).status === 502 && calls.length === 1, "invalid device list");
+  }
+});
+
+Deno.test("only a valid site receipt reports display without requesting a push", async () => {
+  const site = "https://yarka-football-league.vercel.app";
+  const ack = (origin: string, shown: unknown) => new Request("https://function.invalid/", {
+    method: "POST", headers: { Origin: origin, "Content-Type": "text/plain;charset=UTF-8" },
+    body: JSON.stringify({ receipt: id, shown }),
+  });
+  const { handler, calls, payloads } = fixture([]);
+  for (const request of [ack("https://other.invalid", true), ack(site, null), ack(site, "true")]) {
+    check((await handler(request)).status === 400, "invalid acknowledgment");
+  }
+  const response = await handler(ack(site, false));
+  check(response.status === 204 && response.headers.get("Access-Control-Allow-Origin") === site, "receipt response");
+  check(calls.length === 1 && calls[0].url === db + "admin_device_test_receipt" && !payloads.length, "receipt only");
+  check(await calls[0].text() === JSON.stringify({ p_receipt: id, p_shown: false }), "incorrect receipt");
 });
 
 Deno.test("promotion notifications send only the game ID to the player and the inbox ID to the manager", async () => {

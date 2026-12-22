@@ -386,11 +386,13 @@ img,video{max-width:100%;height:auto}
 <link rel="stylesheet" href="/match-reviews.css">
 <link rel="preload" as="image" href="/futsal-share.jpg" media="(min-width: 320px)">
 <link rel="stylesheet" href="/admin-alerts.css">
+<link rel="stylesheet" href="/push-test.css">
 <link rel="stylesheet" href="/rating-progress.css">
 <link rel="stylesheet" href="/player-profile.css">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/league-icon.png">
 <script defer src="/admin-push.js"></script>
+<script defer src="/push-test.js"></script>
 <script defer src="/admin-alerts-ui.js"></script>
 <script defer src="/admin-alerts.js"></script>
 <script defer src="/rating-progress.js"></script>
@@ -855,7 +857,7 @@ const [initial] = useState(Resume.read);
 const [restoreOwner,setRestoreOwner] = useState(initial?.owner || null);
 const [authReady,setAuthReady] = useState(false);
 const [view, setView] = useState(() => initial ?
-  (initial.view==='awaitingApproval'?'phoneCheck':initial.view) : window.LeagueAlertId() ? 'adminLogin' :
+  (initial.view==='awaitingApproval'?'phoneCheck':initial.view) : (window.LeagueAlertId() || new URLSearchParams(location.search).get('pushTest')==='1') ? 'adminLogin' :
   gameParam() || window.__earlyNav === 'players' ? 'players' :
   profileParam() || window.__earlyNav === 'profile' ? 'profile' :
   ratingsParam() || window.__earlyNav === 'ratings' ? 'ratings' : 'home');

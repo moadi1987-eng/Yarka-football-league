@@ -54,14 +54,15 @@
   }
 
   window.LeagueAlertsUI = function LeagueAlertsUI({
-    items = [], latest, onOpen, onReadAll, onDismiss, pushState = 'off', onTogglePush, loading, error, onRetry
+    items = [], latest, onOpen, onReadAll, onDismiss, pushState = 'off', onTogglePush, loading, error, onRetry,
+    deviceTest, openTest = false
   }) {
     const { createElement: h, Fragment, useId, useEffect, useLayoutEffect, useState, useRef } = window.React;
     const id = useId();
     const bell = useRef(null);
     const panel = useRef(null);
     const closeButton = useRef(null);
-    const [open, setOpen] = useState(false);
+    const [open, setOpen] = useState(openTest);
     const [visible, setVisible] = useState(!document.hidden);
     const [anchor, setAnchor] = useState({ top: 0, left: 0 });
     const unread = items.filter(item => !item.read).length;
@@ -122,9 +123,11 @@
         h('button', { type: 'button', className: 'yfa-close', ref: closeButton,
           'aria-label': 'סגירת חלונית ההתראות', onClick: close }, '×')),
       h('div', { className: 'yfa-content' },
+        openTest && deviceTest,
         h('div', { className: 'yfa-push', 'aria-live': 'polite' },
           h('p', null, hint),
           action && h('button', { type: 'button', className: 'yfa-push-button', onClick: () => onTogglePush() }, action)),
+        !openTest && deviceTest,
         unread > 0 && h('button', { type: 'button', className: 'yfa-text-action',
           onClick: () => onReadAll(), disabled: !!loading }, 'סימון הכול כנקרא'),
         error && h('div', { role: 'alert', className: 'yfa-state' },

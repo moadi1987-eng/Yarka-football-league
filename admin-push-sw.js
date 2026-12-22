@@ -24,6 +24,53 @@ function validId(id) {
 // Activate new alert types even when a league tab stays open.
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 
+self.addEventListener('message', event => {
+  if (event.data?.type === 'league-push-capabilities') {
+    event.ports?.[0]?.postMessage('league-push-receipt-v1');
+  }
+});
+
+async function bounded(task, ms) {
+  let timer;
+  try {
+    return await Promise.race([task, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error('Timed out')), ms);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function display(options) {
+  try {
+    await self.registration.showNotification('ירכא ליג', options);
+  } catch (error) {
+    if (!options.actions) throw error;
+    // Some browsers advertise actions but reject a notification containing them.
+    const { actions, ...simple } = options;
+    await self.registration.showNotification('ירכא ליג', simple);
+  }
+}
+
+async function deliver(options, receipt) {
+  let shown = false;
+  try {
+    await bounded(display(options), 8000);
+    // The browser accepted showNotification. This does not imply a human saw it.
+    shown = true;
+  } catch { /* Report display failure only for an explicit drill. */ }
+  if (!receipt) return;
+  const controller = new AbortController();
+  try {
+    await bounded(fetch('https://xbrrxdxxfsmxllgtnoep.supabase.co/functions/v1/league-admin-push', {
+      method: 'POST', headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ receipt, shown }), credentials: 'omit',
+      referrerPolicy: 'no-referrer', redirect: 'error', signal: controller.signal
+    }), 5000);
+  } catch { /* Offline or timed out. Never show the notification twice. */ }
+  finally { controller.abort(); }
+}
+
 self.addEventListener('push', event => {
   let alert;
   try {
@@ -35,7 +82,8 @@ self.addEventListener('push', event => {
   const { id, kind } = alert;
   const action = actions.get(kind);
   const tag = kind === 'bench' ? 'bench' : kind === 'reminder' ? 'reminder' : 'alert';
-  event.waitUntil(self.registration.showNotification('ירכא ליג', {
+  const receipt = kind === 'promotion' && alert.test === true && validId(alert.receipt) ? alert.receipt : null;
+  event.waitUntil(deliver({
     body: kind === 'opening' && alert.test === true
       ? '⚽ בדיקת התראה לפתיחת ההרשמה. לחצו להכנת הודעה לקבוצה בוואטסאפ.'
       : kind === 'promotion' && alert.test === true
@@ -46,7 +94,7 @@ self.addEventListener('push', event => {
     icon: '/league-icon.png',
     tag: 'league-' + tag + '-' + id,
     data: kind === 'reminder' || kind === 'bench' || kind === 'promotion' ? { id, kind } : { id }
-  }));
+  }, receipt));
 });
 
 async function openNotification(id, kind) {

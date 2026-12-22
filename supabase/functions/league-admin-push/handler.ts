@@ -14,9 +14,11 @@ const timeSensitive = new Set(["opening", "reminder", "promotion", "bench"]);
 const kinds = new Set(["member", "player", "booking", "signup", "opening_test", "promotion_test", ...timeSensitive]);
 const subject = "https://yarka-football-league.vercel.app/";
 
-async function readToken(req: Request): Promise<string | null> {
+type Input = { token: string; probe: boolean } | { receipt: string; shown: boolean };
+
+async function readInput(req: Request): Promise<Input | null> {
   const type = req.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
-  if (type !== "application/json" || !req.body) return null;
+  if ((type !== "application/json" && type !== "text/plain") || !req.body) return null;
   // The public webhook only needs room for one UUID, even with a chunked body.
   const bytes = new Uint8Array(512);
   let length = 0;
@@ -27,8 +29,17 @@ async function readToken(req: Request): Promise<string | null> {
       length += chunk.length;
     }
     const body = JSON.parse(new TextDecoder().decode(bytes.subarray(0, length)));
-    if (typeof body?.token === "string" && Object.keys(body).length === 1 && uuid.test(body.token)) {
-      return body.token;
+    if (type === "text/plain") {
+      // The worker can acknowledge one test without sending credentials.
+      if (req.headers.get("origin") === new URL(subject).origin && typeof body?.receipt === "string" &&
+        uuid.test(body.receipt) && typeof body.shown === "boolean" && Object.keys(body).length === 2) {
+        return { receipt: body.receipt, shown: body.shown };
+      }
+      return null;
+    }
+    const token = body?.token ?? body?.probe;
+    if (typeof token === "string" && Object.keys(body).length === 1 && uuid.test(token)) {
+      return { token, probe: body.probe !== undefined };
     }
   } catch {
     // Invalid or interrupted requests never reach the one-time claim.
@@ -53,8 +64,8 @@ export function createPushHandler(
 ) {
   return async (req: Request): Promise<Response> => {
     if (req.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
-    const token = await readToken(req);
-    if (!token) return new Response(null, { status: 400 });
+    const input = await readInput(req);
+    if (!input) return new Response(null, { status: 400 });
 
     const base = env("SUPABASE_URL");
     const service = env("SUPABASE_SERVICE_ROLE_KEY");
@@ -66,7 +77,7 @@ export function createPushHandler(
     }
     const vapidDetails = { subject, publicKey, privateKey };
 
-    const rpc = (name: string, args: Record<string, string>) =>
+    const rpc = (name: string, args: Record<string, string | boolean>) =>
       send(new URL("/rest/v1/rpc/" + name, base), {
         method: "POST",
         headers: {
@@ -79,7 +90,7 @@ export function createPushHandler(
         signal: AbortSignal.timeout(8000),
       });
 
-    async function deliver({ id, kind, subscription }: Delivery) {
+    async function deliver({ id, kind, subscription }: Delivery, receipt?: string) {
       if (
         typeof id !== "string" || !uuid.test(id) || !kinds.has(kind) ||
         typeof subscription?.endpoint !== "string" || !trustedEndpoint(subscription.endpoint)
@@ -88,12 +99,13 @@ export function createPushHandler(
       }
       const { endpoint } = subscription;
       // Use the same notification actions as a live event on installed workers.
-      const payload = kind.endsWith("_test") ? { id, kind: kind.slice(0, -5), test: true } : { id, kind };
+      const payload = kind.endsWith("_test") ? { id, kind: kind.slice(0, -5), test: true, receipt } : { id, kind };
       const details = generate(subscription, JSON.stringify(payload), {
-        TTL: timeSensitive.has(payload.kind) ? 600 : 3600, vapidDetails,
+        TTL: receipt ? 90 : timeSensitive.has(payload.kind) ? 600 : 3600, vapidDetails,
       });
       const headers = new Headers();
       for (const [key, value] of Object.entries(details.headers)) headers.set(key, String(value));
+      if (timeSensitive.has(payload.kind)) headers.set("Urgency", "high");
       const result = await send(endpoint, {
         method: "POST",
         headers,
@@ -105,13 +117,20 @@ export function createPushHandler(
       if (result.status === 410 || result.status === 404) {
         const expired = await rpc("admin_push_expire", { p_endpoint: endpoint });
         await expired.body?.cancel();
-        return expired.ok;
+        return !receipt && expired.ok;
       }
       return result.ok;
     }
 
     try {
-      const claimed = await rpc("admin_push_claim", { p_token: token });
+      if ("receipt" in input) {
+        const outcome = await rpc("admin_device_test_receipt", { p_receipt: input.receipt, p_shown: input.shown });
+        await outcome.body?.cancel();
+        return new Response(null, { status: outcome.ok ? 204 : 502, headers: {
+          "Access-Control-Allow-Origin": new URL(subject).origin,
+        } });
+      }
+      const claimed = await rpc(input.probe ? "admin_device_test_claim" : "admin_push_claim", { p_token: input.token });
       if (!claimed.ok) {
         await claimed.body?.cancel();
         return new Response(null, { status: 502 });
@@ -119,8 +138,17 @@ export function createPushHandler(
       const rows = await claimed.json();
       if (!Array.isArray(rows)) return new Response(null, { status: 502 });
       if (!rows.length) return new Response(null, { status: 403 });
+      if (input.probe) {
+        const [row] = rows;
+        if (rows.length !== 1 || row?.kind !== "promotion_test" ||
+          typeof row.receipt !== "string" || !uuid.test(row.receipt)) return new Response(null, { status: 502 });
+        const accepted = await deliver(row, row.receipt).catch(() => false);
+        const saved = await rpc("admin_device_test_result", { p_receipt: row.receipt, p_accepted: accepted });
+        await saved.body?.cancel();
+        return new Response(null, { status: saved.ok && accepted ? 204 : 502 });
+      }
       // One invalid or expired subscription must not prevent delivery to other devices.
-      const results = await Promise.allSettled(rows.map(deliver));
+      const results = await Promise.allSettled(rows.map(row => deliver(row)));
       const ok = results.every((result) => result.status === "fulfilled" && result.value);
       return new Response(null, { status: ok ? 204 : 502 });
     } catch {

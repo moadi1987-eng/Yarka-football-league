@@ -1,0 +1,45 @@
+.ypt {
+  display: grid;
+  gap: 8px;
+  margin-block: 10px;
+  padding: 11px 12px 6px;
+  background: #172632;
+  border: 1px solid #355670;
+  border-radius: 12px;
+  line-height: 1.45;
+  color: #e3eff9;
+  overflow-wrap: anywhere;
+}
+.ypt button {
+  min-height: 44px;
+  background: #25445d;
+  color: #f3faff;
+  border: 1px solid #5983a5;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 800;
+  padding: 8px;
+  line-height: 1.3;
+}
+.ypt button svg { flex: none; }
+.ypt button:disabled { opacity: .65; }
+.ypt summary {
+  min-height: 36px;
+  padding: 7px 0;
+  color: #acd9ff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ypt details p { padding-bottom: 7px; font-size: 13px; }
+.ypt summary:focus-visible { outline: 2px solid var(--yfa-accent); outline-offset: 1px; }
+.ypt-result strong { display: block; color: #bde3ff; font-size: 15px; margin-bottom: 3px; }
+.ypt-result small { display: block; color: #adbfcc; font-size: 13px; }
+.ypt-result bdi { font-variant-numeric: tabular-nums; }
+.ypt-result[data-state=shown] strong { color: var(--yfa-accent); }
+.ypt-result[data-state=blocked] strong, .ypt-result[data-state=expired] strong,
+.ypt-result[data-state=failed] strong, .ypt-warning { color: #ffe09a; }

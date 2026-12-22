@@ -24,6 +24,7 @@
 
   window.LeagueAdminAlerts = function LeagueAdminAlerts({db, userId, onOpen, showToast}) {
     const { createElement: h, useState, useEffect, useRef } = window.React;
+    const [openTest] = useState(()=>new URLSearchParams(location.search).get('pushTest')==='1' && !window.LeagueAlertId());
     const [items, setItems] = useState([]);
     const [queue, setQueue] = useState([]);
     const [pushState, setPushState] = useState('busy');
@@ -127,7 +128,8 @@
       setPushState('busy');
       window.LeaguePush.toggle(db,pushState).then(setPushState,()=>setPushState('error'));
     }
-    return h(window.LeagueAlertsUI, {items,latest:queue[0],pushState,loading,error,
+    const deviceTest = window.LeaguePushTest && h(window.LeaguePushTest,{db,onEnabled:()=>setPushState('on')});
+    return h(window.LeagueAlertsUI, {items,latest:queue[0],pushState,loading,error,deviceTest,openTest,
       onOpen:item=>open.current(item),onReadAll:()=>read(items),onDismiss:()=>setQueue(old=>old.slice(1)),
       onTogglePush:toggle,onRetry:()=>refresh.current?.()});
   };

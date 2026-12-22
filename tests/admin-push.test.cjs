@@ -36,7 +36,7 @@ function device({ permission = 'default', answer = 'granted', subscribed = false
     ready: Promise.resolve(registration)
   };
   const window = {
-    isSecureContext: true, PushManager: function () {}, Uint8Array, atob, setTimeout, clearTimeout,
+    isSecureContext: true, PushManager: function () {}, MessageChannel, Uint8Array, atob, setTimeout, clearTimeout,
     navigator: { serviceWorker: sw, userAgent, standalone },
     Notification: {
       permission,
@@ -57,6 +57,7 @@ function device({ permission = 'default', answer = 'granted', subscribed = false
       if (name === 'admin_push_subscribe') {
         assert.deepEqual(structuredClone(args), { p_subscription: json });
         enabled = true;
+        return { data: true };
       } else {
         assert.deepEqual(structuredClone(args), { p_endpoint: endpoint });
         if (name === 'league_reminders_active') return { data: reminders };
@@ -287,8 +288,8 @@ test('an outdated logout check cannot revoke a bench opt-in completed while that
   assert.ok(d.subscribed());
 });
 
-function worker(windows = [], maxActions = 0) {
-  const events = {}, notices = [], opened = [];
+function worker(windows = [], maxActions = 0, overrides = {}) {
+  const events = {}, notices = [], opened = [], requests = [];
   let activated = false;
   const self = {
     Notification: { maxActions },
@@ -298,14 +299,18 @@ function worker(windows = [], maxActions = 0) {
     clients: { matchAll: async () => windows, openWindow: async url => opened.push(url) },
     addEventListener: (type, handler) => { events[type] = handler; }
   };
-  vm.runInNewContext(script('admin-push-sw.js'), { self, URL });
+  const fetch = async (url, options) => { requests.push({ url, options }); };
+  vm.runInNewContext(script('admin-push-sw.js'), {
+    self, URL, fetch, AbortController, setTimeout, clearTimeout, ...overrides
+  });
   async function dispatch(type, data) {
     let work;
     events[type]({ ...data, waitUntil: task => { work = task; } });
     await work;
   }
   return {
-    events, notices, opened,
+    events, notices, opened, requests, registration: self.registration,
+    active: { state: 'activated', postMessage(data, ports) { events.message({ data, ports }); } },
     install: async () => { await dispatch('install', {}); return activated; },
     push: payload => dispatch('push', { data: { json: () => JSON.parse(payload) } }),
     click: data => dispatch('notificationclick', { notification: { data, close() {} } })
@@ -314,7 +319,7 @@ function worker(windows = [], maxActions = 0) {
 
 test('the updated worker can handle reminders without first closing every existing league tab', async () => {
   const w = worker();
-  assert.deepEqual(Object.keys(w.events).sort(), ['install', 'notificationclick', 'push']);
+  assert.deepEqual(Object.keys(w.events).sort(), ['install', 'message', 'notificationclick', 'push']);
   assert.equal(await w.install(), true);
   assert.deepEqual(w.notices, []);
   assert.deepEqual(w.opened, []);
@@ -477,4 +482,139 @@ test('a promotion reopens a stale game or admin alert to check current status be
     assert.deepEqual(visits, [url, 'focus']);
     assert.deepEqual(w.opened, []);
   }
+});
+
+test('preparing a test prompts on click, rechecks the worker and returns only the saved endpoint', async () => {
+  const d = device();
+  const w = worker();
+  const registration = await d.window.navigator.serviceWorker.ready;
+  registration.active = w.active;
+  assert.deepEqual(d.log, []);
+  const preparing = d.api.prepareTest(d.db);
+  assert.deepEqual(d.log, ['request']);
+  assert.equal(d.api.prepareTest(d.db), preparing);
+  assert.deepEqual(structuredClone(await preparing), { state: 'on', endpoint });
+  assert.deepEqual(d.log, ['request', 'admin_push_key', 'register', 'subscribe', 'admin_push_subscribe']);
+  assert.deepEqual(w.requests, []);
+  assert.deepEqual(w.notices, []);
+});
+
+test('an old worker must be replaced and activated before a shared subscription is re-saved', async () => {
+  const d = device({ permission: 'granted', subscribed: true, reminders: true });
+  const registration = await d.window.navigator.serviceWorker.ready;
+  const w = worker();
+  let updates = 0;
+  registration.active = { state: 'activated', postMessage: (_, [port]) => port.postMessage('stale') };
+  registration.update = async () => {
+    updates++;
+    registration.active = { ...w.active, state: 'activating' };
+    setTimeout(() => { registration.active = w.active; }, 10);
+  };
+  const result = await d.api.prepareTest(d.db);
+  assert.deepEqual(structuredClone(result), { state: 'on', endpoint });
+  assert.equal(updates, 1);
+  assert.deepEqual(d.log, ['admin_push_key', 'register', 'admin_push_subscribe']);
+  assert.ok(d.subscribed());
+});
+
+test('an unresponsive, obsolete or offline worker cannot cause an unverified test', async () => {
+  const d = device({ permission: 'granted', subscribed: true });
+  const registration = await d.window.navigator.serviceWorker.ready;
+  let updates = 0;
+  registration.active = { state: 'activated', postMessage() {} };
+  registration.update = async () => { updates++; throw Error('offline'); };
+  d.window.setTimeout = (cb, ms) => setTimeout(cb, Math.min(ms, 20));
+  assert.equal(await d.api.status(d.db), 'on');
+  assert.equal(updates, 1);
+  assert.deepEqual(structuredClone(await d.api.prepareTest(d.db)), { state: 'worker' });
+  assert.equal(updates, 2);
+  assert.ok(!d.log.includes('admin_push_subscribe') && d.subscribed());
+});
+
+test('test preparation respects denied permissions, cancellation and shared device settings', async () => {
+  for (const [opts, state] of [
+    [{ permission: 'denied' }, 'denied'], [{ answer: 'default' }, 'off'],
+    [{ userAgent: 'iPhone' }, 'install'], [{ fail: 'admin_push_subscribe' }, 'error']
+  ]) {
+    const d = device({ ...opts, subscribed: true, reminders: true });
+    (await d.window.navigator.serviceWorker.ready).active = worker().active;
+    assert.deepEqual(structuredClone(await d.api.prepareTest(d.db)), { state });
+    assert.ok(!d.log.includes('unsubscribe') && d.subscribed());
+  }
+  const d = device({ permission: 'granted', subscribed: true });
+  const registration = await d.window.navigator.serviceWorker.ready;
+  registration.active = worker().active;
+  const sub = await registration.pushManager.getSubscription();
+  sub.options = { applicationServerKey: Uint8Array.of(1,2,3).buffer };
+  assert.deepEqual(structuredClone(await d.api.prepareTest(d.db)), { state: 'error' });
+  assert.deepEqual(d.log, ['admin_push_key', 'register']);
+  delete d.window.PushManager;
+  assert.deepEqual(structuredClone(await d.api.prepareTest(d.db)), { state: 'unsupported' });
+});
+
+const receipt = 'cd345678-3000-4000-8000-123456789abc';
+const drill = { id, kind: 'promotion', test: true, receipt };
+test('a receipt is sent after the browser accepts display and the worker awaits its POST', async () => {
+  const shown = Promise.withResolvers(), started = Promise.withResolvers(), done = Promise.withResolvers();
+  const w = worker([], 2, { fetch(url, options) { started.resolve({ url, options }); return done.promise; } });
+  let displayed = false, finished = false;
+  w.registration.showNotification = async () => { await shown.promise; displayed = true; };
+  const event = w.push(JSON.stringify({ ...drill, url: 'https://evil.test', phone: 'private' }))
+    .then(() => { finished = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(displayed, false);
+  shown.resolve();
+  const { url, options } = await started.promise;
+  assert.equal(displayed, true);
+  assert.equal(finished, false);
+  assert.equal(url, 'https://xbrrxdxxfsmxllgtnoep.supabase.co/functions/v1/league-admin-push');
+  assert.equal(options.method, 'POST');
+  assert.equal(options.headers['Content-Type'], 'text/plain');
+  assert.equal(options.credentials, 'omit');
+  assert.equal(options.redirect, 'error');
+  assert.equal(options.referrerPolicy, 'no-referrer');
+  assert.deepEqual(JSON.parse(options.body), { receipt, shown: true });
+  done.resolve();
+  await event;
+  assert.equal(finished, true);
+});
+
+test('unsupported actions retry a simple notification and report the final display outcome once', async () => {
+  for (const shown of [true, false]) {
+    const w = worker([], 2);
+    const seen = [];
+    w.registration.showNotification = async (_, options) => {
+      seen.push(options);
+      if (options.actions || !shown) throw Error('blocked');
+    };
+    await w.push(JSON.stringify(drill));
+    assert.equal(seen.length, 2);
+    assert.ok(seen[0].actions);
+    assert.equal(seen[1].actions, undefined);
+    assert.ok(!JSON.stringify(seen).includes(receipt));
+    assert.deepEqual(w.requests.map(r => JSON.parse(r.options.body)), [{ receipt, shown }]);
+    await w.click(seen[1].data);
+    assert.deepEqual(w.opened, [target]);
+    assert.equal(w.requests.length, 1);
+  }
+});
+
+test('only valid manager promotion tests can submit a receipt', async () => {
+  const w = worker([], 2);
+  for (const patch of [
+    { kind: 'opening' }, { kind: 'bench' }, { test: false }, { test: 'true' },
+    { id: 'bad' }, { receipt: null }, { receipt: [receipt] }, { receipt: receipt + '?extra' }
+  ]) await w.push(JSON.stringify({ ...drill, ...patch }));
+  assert.deepEqual(w.requests, []);
+});
+
+test('a stalled receipt request is aborted without redisplaying the notification', async () => {
+  let signal;
+  const w = worker([], 2, {
+    fetch(_, options) { signal = options.signal; return new Promise(() => {}); },
+    setTimeout: cb => setTimeout(cb, 15)
+  });
+  await w.push(JSON.stringify(drill));
+  assert.equal(signal.aborted, true);
+  assert.equal(w.notices.length, 1);
 });
