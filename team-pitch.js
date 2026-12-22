@@ -3,7 +3,8 @@
 (() => {
   'use strict';
   const h = window.React.createElement;
-  const teamNames = ['קבוצה א׳', 'קבוצה ב׳', 'קבוצה ג׳'];
+  const teamLetters = ['א׳', 'ב׳', 'ג׳'];
+  const teamNames = teamLetters.map(letter=>'קבוצה '+letter);
   const average = values => values.length ? values.reduce((a,b) => a+b,0)/values.length : null;
   const display = (value, digits) => Number.isFinite(value) ? value.toFixed(digits) : '—';
   const ltr = text => h('bdi', { dir:'ltr' }, text);
@@ -44,7 +45,8 @@
     const mean = average(ratings);
     const results = groups.map(group => ({
       rating:mean === null ? null : average(group.map(p => p.score ?? mean)),
-      age:average(group.map(p => p.age).filter(Number.isFinite))
+      age:average(group.map(p => p.age).filter(Number.isFinite)),
+      over35:group.filter(p=>window.LeagueBalance.isOver35(p.age)).length
     }));
     function gap(key) {
       const values = results.map(t => t[key]);
@@ -52,16 +54,17 @@
     }
     return {
       results, total:players.length, ages:players.filter(p=>p.age !== null).length,
-      ratings:ratings.length, ratingGap:gap('rating'), ageGap:gap('age'), mean,
+      ratings:ratings.length, ratingGap:gap('rating'), ageGap:gap('age'), over35Gap:gap('over35'), mean,
       unequal:groups.some(group=>group.length !== groups[0].length)
     };
   }
 
   function Balance({ stats }) {
-    const { ages, ratings, total, mean, ratingGap, ageGap, unequal } = stats;
+    const { ages, ratings, total, mean, ratingGap, ageGap, over35Gap, unequal } = stats;
     // Interpret the displayed spreads only. This never changes the draw.
     const stars = Number(ratingGap?.toFixed(2)), years = Number(ageGap?.toFixed(1));
-    const level = ratings < total || ages < total || !Number.isFinite(stars) || !Number.isFinite(years)
+    const level = over35Gap > 1 ? 'פער של ' + over35Gap + ' שחקנים מעל גיל 35'
+      : ratings < total || ages < total || !Number.isFinite(stars) || !Number.isFinite(years)
       ? 'נתונים חלקיים'
       : stars <= .2 && years <= 5 ? 'איזון גבוה'
       : stars <= .4 && years <= 10 ? 'איזון בינוני' : 'פערים גדולים';
@@ -76,14 +79,20 @@
       h('div', { className:'yfpitch-stats', 'aria-live':'polite', 'aria-atomic':true },
         h('span', null, 'פער בדירוג הממוצע ', h('strong', null, ltr(display(ratingGap,2) + (ratingGap !== null ? ' ★' : '')))),
         h('span', null, 'פער בגיל הממוצע ', h('strong', null, ltr(display(ageGap,1)), ageGap !== null && ' שנים'))),
+      ages > 0 && h('div', { className:'yfpitch-over35', 'aria-live':'polite', 'aria-atomic':true },
+        'מעל גיל 35',
+        stats.results.map(({over35},i)=>h('span', { key:i },
+          h('bdi', null, h('span', null, 'קבוצה '), teamLetters[i]), h('strong', null, over35)))),
       h('details', { className:'yfpitch-level' },
-        h('summary', null, h('strong', null, level), ' · איך נקבעת רמת האיזון?'),
+        h('summary', null, h('strong', { className:over35Gap > 1 ? 'yfpitch-warning' : undefined }, level),
+          over35Gap > 1 ? ' · הסבר' : ' · איך נקבעת רמת האיזון?'),
+        h('p', null, 'בחלוקה אוטומטית מפזרים את השחקנים מעל גיל 35 כך שההפרש בין הקבוצות יהיה לכל היותר שחקן אחד.'),
         h('p', null, 'משווים את הממוצע הגבוה לנמוך בכל מדד. פער של עד 0.20 כוכבים ועד 5 שנים נחשב לאיזון גבוה. עד 0.40 כוכבים ועד 10 שנים נחשב לאיזון בינוני. מעבר לכך הפערים גדולים. אם חסרים נתונים, מוצגים רק המדדים הזמינים.')),
       unequal && h('p', null, 'כשחסר שחקן, החלוקה מכוונת לדירוג מעט גבוה יותר בקבוצה הקטנה.'),
       ratings < total && h('p', null, ratings
         ? 'לשחקנים ללא דירוג חושב ממוצע המדורגים במשחק (' + display(mean,2) + ').'
         : 'עדיין אין דירוגים להשוואה. בחלוקה כל השחקנים קיבלו 3 כוכבים.'),
-      ages < total && h('p', null, ages ? 'הגיל הממוצע מבוסס על ' + ages + ' מתוך ' + total + ' שחקנים.'
+      ages < total && h('p', null, ages ? 'נתוני הגיל מבוססים על ' + ages + ' מתוך ' + total + ' שחקנים.'
         : 'אין נתוני גיל להשוואה.'));
   }
 

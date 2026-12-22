@@ -48,7 +48,7 @@ test('public pitches use neutral name order with no legacy metrics, personal det
   assert.equal(await page.locator('.yfpitch-player svg').count(),6);
   assert.deepEqual(await page.locator('.yfpitch-field').first().locator('.yfpitch-name').allTextContents(),['אלון','גדי']);
   assert.equal(await page.getByRole('button').count(),0);
-  assert.doesNotMatch(await page.locator('main').innerHTML(),/private|4\.79|דירוג|ממוצע|ספסל|איזון/);
+  assert.doesNotMatch(await page.locator('main').innerHTML(),/private|4\.79|דירוג|ממוצע|ספסל|איזון|מעל גיל 35|yfpitch-over35/);
 });
 
 test('published metrics use the current playing roster only, with the draw fallback for missing scores', async () => {
@@ -63,9 +63,11 @@ test('published metrics use the current playing roster only, with the draw fallb
   assert.match(stats,/15\.0/);
   assert.match(stats,/5 מתוך 6/);
   assert.match(stats,/ללא דירוג/);
+  assert.deepEqual(await page.locator('.yfpitch-over35 strong').allTextContents(),['0','0','1']);
   assert.doesNotMatch(await page.locator('main').innerHTML(),/private|4\.79|ספסל/);
   assert.equal(await page.getByRole('button').count(),0);
   await page.evaluate(()=>render({isAdmin:true,roster:[]}));
+  assert.equal(await page.locator('.yfpitch-over35').count(),0);
   assert.doesNotMatch(await page.locator('.yfpitch-balance').innerText(),/0\.00|0\.0|NaN/);
   assert.match(await page.locator('.yfpitch-balance').innerText(),/אין דירוגים/);
 });
@@ -76,12 +78,47 @@ test('balance level follows both displayed gaps and flags incomplete data',async
   assert.match(await label.innerText(),/נתונים חלקיים/);
   for (const [stars,years,expected] of [[.2,5,'איזון גבוה'],[.1,6,'איזון בינוני'],[.4,0,'איזון בינוני'],[.41,0,'פערים גדולים'],[0,11,'פערים גדולים']]) {
     await page.evaluate(([stars,years])=>render({isAdmin:true,roster:roster.map((p,i)=>({
-      ...p,ratings_count:1,rating:3+(i<2?stars:0),age:30+(i<2?years:0)
+      ...p,ratings_count:1,rating:3+(i<2?stars:0),age:22+(i<2?years:0)
     }))}),[stars,years]);
     assert.ok((await label.innerText()).includes(expected));
   }
   await page.evaluate(()=>render({isAdmin:false}));
   assert.equal(await label.count(),0);
+});
+
+test('manager compares over-35 counts, sees an uneven swap immediately and can restore the balance',async()=>{
+  await page.evaluate(()=>{
+    const ages=[36,36,35,36,36,35,36,35,35];
+    window.ageRoster=ages.map((age,i)=>({id:'id'+i,full_name:'שחקן '+i,age,rating:3,ratings_count:2}));
+    window.ageTeams=[0,3,6].map(first=>({players:ageRoster.slice(first,first+3).map(p=>({
+      id:p.id,name:p.full_name,age:p.age,r:p.rating,rated:true
+    }))}));
+    window.renderAgePreview=()=>render({teams:ageTeams,isAdmin:true,onSelect:()=>{}});
+    renderAgePreview();
+  });
+  const distribution=page.locator('.yfpitch-over35');
+  const counts=()=>distribution.locator('strong').allTextContents();
+  const label=page.locator('.yfpitch-level summary');
+  assert.deepEqual(await counts(),['2','2','1']);
+  assert.deepEqual(await distribution.locator('bdi').allTextContents(),['קבוצה א׳','קבוצה ב׳','קבוצה ג׳']);
+  assert.match(await distribution.innerText(),/מעל גיל 35/);
+  assert.match(await label.innerText(),/איזון גבוה/);
+  const swap=()=>page.evaluate(()=>{
+    ageTeams=LeagueBalance.swap(ageTeams,'id2','id6');
+    renderAgePreview();
+  });
+  await swap();
+  assert.deepEqual(await counts(),['3','2','0']);
+  assert.doesNotMatch(await label.innerText(),/איזון גבוה/);
+  assert.match(await page.locator('.yfpitch-balance').innerText(),/פער של 3 שחקנים מעל גיל 35/);
+  await page.evaluate(()=>render({teams:ageTeams,roster:ageRoster,isAdmin:true}));
+  assert.deepEqual(await counts(),['3','2','0']);
+  assert.match(await page.locator('.yfpitch-balance').innerText(),/פער של 3 שחקנים מעל גיל 35/);
+  await swap();
+  assert.deepEqual(await counts(),['2','2','1']);
+  assert.match(await label.innerText(),/איזון גבוה/);
+  await page.evaluate(()=>render({teams:ageTeams,roster:ageRoster,isAdmin:false}));
+  assert.equal(await distribution.count(),0);
 });
 
 test('manager swaps operate on the actual preview players and recompute the means',async()=>{
@@ -126,7 +163,7 @@ test('long names and every team size fit without overlap or truncation on narrow
         const buttons=Array.from(document.querySelectorAll('.yfpitch-player'),b=>b.getBoundingClientRect());
         return {
           count:buttons.length, fits:document.documentElement.scrollWidth<=innerWidth,
-          visible:[...document.querySelectorAll('.yfpitch-name')].every(e=>e.scrollWidth<=e.clientWidth+1 && e.scrollHeight<=e.clientHeight+1),
+          visible:[...document.querySelectorAll('.yfpitch-name,.yfpitch-over35,.yfpitch-over35 > span')].every(e=>e.scrollWidth<=e.clientWidth+1 && e.scrollHeight<=e.clientHeight+1),
           touch:buttons.every(r=>r.width>=44 && r.height>=44 && r.left>=0 && r.right<=innerWidth),
           separate:buttons.every((r,i)=>buttons.slice(i+1).every(b=>r.right<=b.left || r.left>=b.right || r.top>=b.bottom || r.bottom<=b.top))
         };

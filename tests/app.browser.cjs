@@ -688,3 +688,47 @@ test('match report goes from a private player profile to manager review, with st
  assert.equal(await p.evaluate(()=>scenario.history[0].report.approved),true);
  assert.deepEqual(errors,[]);
 });
+
+test('age on match day governs the 2/2/1 draw across rerolls and stays private after publication',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});
+ t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:360,height:780},timezoneId:'Asia/Jerusalem'});
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4500);
+ const click=name=>p.getByRole('button',{name}).first().click();
+ await routeFixture(p);
+ await p.addInitScript(()=>{window.startAsManager=[]});
+ await p.goto(base);
+ await p.waitForFunction(()=>window.__appReady);
+ await p.evaluate(()=>{
+  const {players,game_signups,games}=testdb;
+  while(players.length<19)players.push({...players[0],id:'p'+players.length,full_name:'שחקן '+(players.length+1)});
+  players.forEach((p,i)=>{
+    p.age_years=i<4?37+i:i===18?71:i<6?35:22+i%12;
+    // Two 35-year-olds hit their anniversaries on match day and one day later.
+    p.age_recorded_on=i===4?'2098-01-23':'2098-01-24';
+    if(i>=12)game_signups.push({game_id:games[0].id,player_id:p.id});
+  });
+ });
+ await click(/ניהול$/);await click(/ניהול משחק בודד/);
+ const card=p.locator('article[data-game-id]').first();
+ await card.locator('summary').first().click();
+ await card.getByRole('button',{name:/חלוקה ל/}).click();
+ const modal=p.getByRole('dialog');
+ const expectSpread=async root=>{
+   const counts=root.locator('.yfpitch-over35 strong');
+   await counts.first().waitFor();
+   assert.deepEqual((await counts.allTextContents()).sort(),['1','2','2']);
+ };
+ await expectSpread(modal);
+ await click(/ערבב מחדש/);await expectSpread(modal);
+ const message=new URL(await modal.getByRole('link',{name:'שתף טיוטה בוואטסאפ',exact:true}).getAttribute('href')).searchParams.get('text');
+ assert.match(message,/מעל גיל 35/);
+ assert.doesNotMatch(message,/גיל ממוצע|מעל גיל 35 ·|71|2098/);
+ await click(/שמור ונעל/);
+ await modal.waitFor({state:'hidden'});await expectSpread(card);
+ const teams=await p.evaluate(()=>testdb.games[0].teams);
+ assert.deepEqual(teams.map(t=>t.players.length),[6,6,6]);
+ assert.deepEqual(teams.map(t=>t.players.filter(p=>Number(p.id.slice(1))<5).length).sort(),[1,2,2]);
+ assert.ok(teams.flatMap(t=>t.players).every(p=>p.id!=='p18'&&Object.keys(p).sort().join()==='id,name'));
+ assert.deepEqual(errors,[]);
+});

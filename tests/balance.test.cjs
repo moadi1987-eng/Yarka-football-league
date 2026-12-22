@@ -99,9 +99,9 @@ test('balances ages and ratings together without preferring older or younger pla
   assert.deepEqual(ids(draw(list.map(p => ({ ...p, age: 66 - p.age })))), ids(teams));
 });
 
-test('retains skill balance when equal ages would force a full star between teams', () => {
+test('retains skill balance within the same age band when equal ages would force a full star between teams', () => {
   const list = roster(6).map((p, i) => ({
-    ...p, age: [20, 20, 40, 40, 30, 30][i], rating: [1, 5, 2, 4, 3, 3][i]
+    ...p, age: [36, 36, 56, 56, 46, 46][i], rating: [1, 5, 2, 4, 3, 3][i]
   }));
   assert.ok(browser(18).split(list).every(t => t.avg === 3));
 });
@@ -204,4 +204,51 @@ test('public team order is independent of skill and never mutates the manager pr
  assert.deepEqual(publicOrder(players).map(p=>p.id),['a','b','c']);
  assert.deepEqual(publicOrder([...players].reverse()).map(p=>p.id),['a','b','c']);
  assert.deepEqual(players.map(p=>p.id),['c','b','a']);
+});
+
+test('only known ages strictly above 35 count',()=>{
+  const {isOver35}=require(script);
+  for(const value of [null,undefined,NaN,Infinity,0,34,35]) assert.equal(isOver35(value),false);
+  assert.equal(isOver35(36),true);
+});
+
+function over35Counts(teams) {
+  return Array.from(teams, team => team.players.filter(p => p.age > 35).length).sort((a,b)=>b-a);
+}
+
+test('five over 35 split 2/2/1 on every reroll while maintaining skill and age balance', () => {
+  const ages = [36, 39, 42, 45, 48, 35, 35, 35, 34, 33, 32, 31, 30, 28, 27, 25, 23, 22, 72, 67];
+  const list = roster(ages.length).map((p,i)=>({...p,age:ages[i],rating:2.5+(i%6)*0.5}));
+  const {split} = browser(95);
+  for (let i=0; i<12; i++) {
+    const teams = Array.from(split(list));
+    assert.deepEqual(over35Counts(teams),[2,2,1]);
+    assert.deepEqual(teams.map(t=>t.players.length),[6,6,6]);
+    assert.ok(range(teams.map(t=>t.avg))<=0.2);
+    assert.ok(range(teams.map(t=>t.avgAge))<=1.5);
+    assert.ok(teams.every(t=>t.players.every(p=>p.age<=48)));
+  }
+});
+
+test('the over-35 limit holds for all roster sizes, even when age and skill are correlated', () => {
+  const {split} = require(script);
+  for (let size=3; size<=18; size++) {
+    for (let older=0; older<=size; older++) {
+      const list = roster(size).map((p,i)=>({...p,
+        age:i<older ? 36+i : [35,19,null][i%3], rating:i<older?5:1}));
+      const teams = split(list);
+      const counts = over35Counts(teams);
+      assert.equal(counts.reduce((a,b)=>a+b,0),older);
+      assert.ok(range(counts)<=1,JSON.stringify({size,older,counts}));
+      assert.ok(range(teams.map(t=>t.players.length))<=1);
+      assert.deepEqual(teams.flatMap(t=>t.players.map(p=>p.id)).sort(),list.map(p=>p.id).sort());
+    }
+  }
+});
+
+test('over-35 distribution wins when identical mean ratings would group two older players together', () => {
+  const list = roster(6).map((p,i)=>({...p,age:[20,20,40,40,30,30][i],rating:[1,5,2,4,3,3][i]}));
+  const teams = Array.from(browser(18).split(list));
+  assert.deepEqual(over35Counts(teams),[1,1,0]);
+  assert.deepEqual(teams.map(t=>t.avg).sort(),[2.5,3,3.5]);
 });

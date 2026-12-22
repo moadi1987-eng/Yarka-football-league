@@ -13,6 +13,9 @@
     return result;
   }
 
+  const isOver35 = age => Number.isFinite(age) && age > 35;
+  const over35Count = team => team.reduce((count,p) => count + Number(isOver35(p.age)),0);
+
   function averageAge(players) {
     const known = players.filter(p => Number.isFinite(p.age) && p.age > 0);
     return known.length ? known.reduce((sum, p) => sum + p.age, 0) / known.length : null;
@@ -29,16 +32,22 @@
 
   // Only the two teams involved in a proposed swap can change their score.
   function improvePair(a, b, cost) {
+    let olderGap = over35Count(a) - over35Count(b);
     const initial = cost(a) + cost(b);
     let best = initial;
     for (let x = 0; x < a.length; x++) {
       for (let y = 0; y < b.length; y++) {
         const first = a[x], second = b[y];
+        // A cross-age swap may move the extra player from a team with one
+        // more over-35 to the other team, preserving the two counts in reverse.
+        const transfer = Number(isOver35(first.age)) - Number(isOver35(second.age));
+        if (transfer !== 0 && transfer !== olderGap) continue;
         a[x] = second;
         b[y] = first;
         const score = cost(a) + cost(b);
         if (score < best - 1e-9) {
           best = score;
+          olderGap -= 2 * transfer;
         } else {
           a[x] = first;
           b[y] = second;
@@ -75,10 +84,17 @@
     }
 
     const candidates = [];
-    // Deal round-robin to fix team sizes, then limit search to keep rerolls cheap.
+    const older = over35Count(pool);
     for (let draw = 0; draw < 32; draw++) {
       const teams = [[], [], []];
-      shuffle(pool).forEach((p, i) => teams[i % 3].push(p));
+      // Use consecutive round-robin slots for the two age groups, so both
+      // total sizes and over-35 counts differ by at most one from the start.
+      let nextOlder = pool.length % 3 === 0 ? draw % 3 : 0;
+      let nextOther = nextOlder + older;
+      for (const p of shuffle(pool)) {
+        const slot = isOver35(p.age) ? nextOlder++ : nextOther++;
+        teams[slot % 3].push(p);
+      }
       for (let pass = 0; pass < 12; pass++) {
         let improved = false;
         for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
@@ -114,5 +130,5 @@
     return players.slice().sort((a,b) =>
       byName.compare(a.name || '',b.name || '') || String(a.id).localeCompare(String(b.id)));
   }
-  return { split, swap, publicOrder, formatRating: value => stars.format(Number(value)) };
+  return { split, swap, publicOrder, isOver35, formatRating: value => stars.format(Number(value)) };
 });
