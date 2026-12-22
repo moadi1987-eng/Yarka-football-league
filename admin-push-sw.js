@@ -38,6 +38,8 @@ self.addEventListener('push', event => {
   event.waitUntil(self.registration.showNotification('ירכא ליג', {
     body: kind === 'opening' && alert.test === true
       ? '⚽ בדיקת התראה לפתיחת ההרשמה. לחצו להכנת הודעה לקבוצה בוואטסאפ.'
+      : kind === 'promotion' && alert.test === true
+      ? '⚽ בדיקה בלבד · דני ביטל ואורי עלה מהספסל. לחצו להכנת הודעה בוואטסאפ.'
       : messages.get(kind),
     ...(action && self.Notification?.maxActions > 0 ? { actions: [action] } : {}),
     dir: 'rtl', lang: 'he',

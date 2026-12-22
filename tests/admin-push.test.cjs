@@ -439,6 +439,16 @@ test('private opening test is labeled and uses the same authenticated action', a
   assert.deepEqual(w.opened,[target]);
 });
 
+test('a private standby drill is clearly labeled and uses the usual manager action', async () => {
+  const w=worker([],2);
+  await w.push(JSON.stringify({id,kind:'promotion',test:true}));
+  const {options}=w.notices[0];
+  assert.match(options.body,/בדיקה.*מהספסל/);
+  assert.match(options.actions[0].title,/וואטסאפ/);
+  await w.click(options.data);
+  assert.deepEqual(w.opened,[target]);
+});
+
 test('bench and promotion pushes only open the correct local review page, with or without native actions', async () => {
   for (const actions of [0, 2]) {
     const w = worker([], actions);

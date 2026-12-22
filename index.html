@@ -897,14 +897,14 @@ const [eventId,setEventId] = useState(()=>initial?.view==='home'?initial.data?.e
 const eventDetail=view==='home' && eventId && registrations.find(r=>r.id===eventId && r.status!=='archived');
 const [notifyDialog, setNotifyDialog] = useState(null);
 const [rejectDialog, setRejectDialog] = useState(null);
-const gameAlerts=['opening','opening_test','promotion'];
+const gameAlerts=['opening','opening_test','promotion','promotion_test'];
 const [focusAlert,setFocusAlert]=useState(()=>initial?.owner && initial.game && gameAlerts.includes(initial.opening)
  ? {kind:initial.opening,target:initial.game,view:'players'} : null);
 function openAlert(item) {
  if (!user) return;
  setApprovalDialog(null);setNotifyDialog(null);setRejectDialog(null);setEventDetail(null);
  if(gameAlerts.includes(item.kind)){
-   setFocusAlert({kind:item.test?'opening_test':item.kind,target:item.target_id,view:'players',nonce:Date.now()});
+   setFocusAlert({kind:item.test?item.kind+'_test':item.kind,target:item.target_id,view:'players',nonce:Date.now()});
    openGame(item.target_id,true);
    window.scrollTo(0,0);
    return;
@@ -2857,6 +2857,7 @@ return __h('div',{className:'max-w-2xl mx-auto px-4 py-8'},
  !managing && (!selectedGame || selected) && __h(PlayerIdentity,{me,phone,meLoading,onIdentify:identify,onRegister:registerPlayer,onSignOut:signOut,onRefresh:()=>identify(phone)}),
  !managing&&!profileOnly&&me?.status==='approved'&&onProfile&&__h('button',{onClick:onProfile,className:'league-muted'},'הפרופיל שלי ←'),
  loading?blank('טוען…'):loadFailed?__h('div',{role:'alert',className:'league-offer'},'טעינת הנתונים נכשלה.',__h('button',{className:'league-button',onClick:loadPublic},'נסה שוב')):
+ managing&&selectedGame&&selected&&alertKind==='promotion_test'?__h(window.LeagueBenchTest,{game:selected.game}):
  managing&&selectedGame?(selected?__h(React.Fragment,null,
   (alertKind==='opening'||alertKind==='opening_test')&&__h(OpeningInvite,{game:selected.game,roster:selected.roster,now,test:alertKind==='opening_test'}),
   gameCard(selected)):blank('המשחק אינו זמין')):managing?management():

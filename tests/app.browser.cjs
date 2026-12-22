@@ -117,6 +117,43 @@ async function routeFixture(p){
  });
 }
 const mainId='11111111-1111-4111-8111-111111111111';
+test('private promotion test opens a safe WhatsApp draft and never changes the roster',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});
+ t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:360,height:760}});
+ p.setDefaultTimeout(5000);
+ const external=[],errors=[];
+ p.on('request',r=>{if(r.url().includes('whatsapp.com'))external.push(r.url())});
+ p.on('pageerror',e=>errors.push(e.message));
+ const row={id:'fe121766-1601-4f41-9461-d783189a6b15',kind:'promotion_test',target_id:mainId,
+   game_date:'2099-01-23',start_time:'20:00',created_at:new Date().toISOString()};
+ await routeFixture(p);
+ const target=base+'?alert='+row.id;
+ await p.goto(target);
+ await p.locator('input[type=password]').waitFor();
+ assert.equal(await p.locator('.yfb-test').count(),0);
+ await p.addInitScript(row=>{
+   window.startAsManager=[row];
+   window.benchFixture=(_,db)=>{window.beforeRoster=JSON.stringify(db.game_signups)};
+ },row);
+ await p.goto(target);
+ await p.waitForFunction(()=>scenario.alerts[0].read_at);
+ for(const reload of [false,true]){
+   if(reload)await p.reload();
+   const draft=p.locator('.yfb-test a[href*="whatsapp.com"]');
+   await draft.waitFor();
+   const wa=new URL(await draft.getAttribute('href'));
+   assert.equal(wa.hostname,'api.whatsapp.com');
+   assert.equal(wa.searchParams.has('phone'),false);
+   const text=wa.searchParams.get('text');
+   assert.match(text,/בדיקה/);
+   assert.match(text,/ספסל/);
+   assert.doesNotMatch(text,/[?&](game|alert)=/);
+   assert.equal(await p.evaluate(()=>JSON.stringify(testdb.game_signups)===beforeRoster &&
+     !scenario.answer && !scenario.updates.length && !scenario.writes.length),true);
+ }
+ assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
+});
 test('a manager push opens the private WhatsApp action, its link lets only the substitute confirm',async t=>{
  const b=await chromium.launch({executablePath:process.env.CHROME_PATH});
  t.after(()=>b.close());

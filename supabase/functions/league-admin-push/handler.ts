@@ -11,7 +11,7 @@ type GenerateRequest = (
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const timeSensitive = new Set(["opening", "reminder", "promotion", "bench"]);
-const kinds = new Set(["member", "player", "booking", "signup", "opening_test", ...timeSensitive]);
+const kinds = new Set(["member", "player", "booking", "signup", "opening_test", "promotion_test", ...timeSensitive]);
 const subject = "https://yarka-football-league.vercel.app/";
 
 async function readToken(req: Request): Promise<string | null> {
@@ -87,8 +87,8 @@ export function createPushHandler(
         return false;
       }
       const { endpoint } = subscription;
-      // Older installed workers also recognize the opening action.
-      const payload = kind === "opening_test" ? { id, kind: "opening", test: true } : { id, kind };
+      // Use the same notification actions as a live event on installed workers.
+      const payload = kind.endsWith("_test") ? { id, kind: kind.slice(0, -5), test: true } : { id, kind };
       const details = generate(subscription, JSON.stringify(payload), {
         TTL: timeSensitive.has(payload.kind) ? 600 : 3600, vapidDetails,
       });

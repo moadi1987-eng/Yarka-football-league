@@ -4,6 +4,10 @@
   const titles = { member: 'משתמש חדש באתר', player: 'שחקן חדש בליגה', booking: 'בקשה חדשה לשריון המגרש', signup: 'הרשמה חדשה למשחק', opening: '⚽ ההרשמה נפתחה' };
 
   function describe(row) {
+    if (row.kind === 'promotion_test') {
+      return { ...describe({ ...row, kind: 'promotion', status: 'pending', name: 'דני ביטל ואורי עלה מהספסל' }),
+        test: true, title: '⚽ בדיקת החלפה מהספסל' };
+    }
     if (row.kind === 'opening_test') {
       return { ...describe({ ...row, kind: 'opening' }), test: true, title: '⚽ בדיקת התראה לפתיחת ההרשמה' };
     }

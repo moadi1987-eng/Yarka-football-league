@@ -209,6 +209,13 @@ Deno.test("private opening test uses the opening action without sending a game o
   check(calls[1].headers.get("TTL") === "600", "test push lifetime");
 });
 
+Deno.test("manager promotion drill keeps the usual action with no player details", async () => {
+  const { handler, calls, payloads } = fixture([row(endpoint, "promotion_test")]);
+  check((await handler(post())).status === 204 && calls.length === 2, "missing manager test");
+  check(payloads[0] === JSON.stringify({ id, kind: "promotion", test: true }), "unexpected drill payload");
+  check(calls[1].headers.get("TTL") === "600", "test push lifetime");
+});
+
 Deno.test("promotion notifications send only the game ID to the player and the inbox ID to the manager", async () => {
   const gameId = "cc345678-3000-4000-8000-123456789abc";
   const deliveries = [

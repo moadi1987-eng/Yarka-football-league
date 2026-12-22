@@ -154,10 +154,10 @@
       h(PlayerPromotion, { ...props, key });
   };
 
-  function whatsapp(game, row) {
+  function whatsapp(game, row, test = false) {
     const digits = (row.phone || '').replace(/[\s()-]/g, '');
     const mobile = /^(?:0|\+?972)?(5\d{8})$/.exec(digits);
-    if (!mobile) return null;
+    if (!test && !mobile) return null;
     const day = window.LeagueTime.day(game.game_date);
     const date = game.game_date.split('-').slice(1).reverse().join('/');
     const details = [
@@ -166,12 +166,23 @@
         : 'בשעה ' + game.start_time.slice(0, 5)) + ' (שעון ישראל)',
       game.field?.trim() && '🏟️ ' + game.field.trim()
     ].filter(Boolean);
-    const text = ['⚽ *ירכא ליג*', '', 'היי ' + row.full_name.trim() + ' 👋',
-      'התפנה מקום ונכנסת לסגל המשחק!', '', ...details, '',
-      '👇 נא לאשר הגעה או לוותר על המקום בקישור',
-      window.location.origin + '/?game=' + encodeURIComponent(game.id)].join('\n');
-    return 'https://api.whatsapp.com/send/?phone=972' + mobile[1] + '&text=' + encodeURIComponent(text);
+    const text = [test ? '⚽ *ירכא ליג · בדיקה בלבד*' : '⚽ *ירכא ליג*', '', 'היי ' + row.full_name.trim() + ' 👋',
+      test ? 'בדיקה של כניסה מהספסל לסגל. אין שינוי בהרכב המשחק.' : 'התפנה מקום ונכנסת לסגל המשחק!',
+      '', ...details, '', ...(test ? ['אין צורך לאשר הגעה.'] : [
+        '👇 נא לאשר הגעה או לוותר על המקום בקישור',
+        window.location.origin + '/?game=' + encodeURIComponent(game.id)])].join('\n');
+    const recipient = test ? '' : 'phone=972' + mobile[1] + '&';
+    return 'https://api.whatsapp.com/send/?' + recipient + 'text=' + encodeURIComponent(text);
   }
+
+  window.LeagueBenchTest = function LeagueBenchTest({ game }) {
+    return h('section', { className: 'yfm-card yfb-panel yfb-test', dir: 'rtl' },
+      h('h3', null, '⚽ בדיקת החלפה מהספסל'),
+      h('p', null, 'בדוגמה הזו דני ביטל ואורי עלה מהספסל. הסגל האמיתי נשאר כפי שהיה.'),
+      h('p', { className: 'yfm-note' }, 'הכפתור יפתח טיוטה בלי נמען. אפשר לבחור את הצ׳אט שלך כדי לנסות את השליחה.'),
+      h('a', { className: 'yfm-btn yfm-whatsapp', target: '_blank', rel: 'noopener noreferrer',
+        href: whatsapp(game, { full_name: 'אורי' }, true) }, 'הודעת בדיקה בוואטסאפ'));
+  };
 
   function ManagerPromotions({ db, game, fromAlert }) {
     const read = useCallback(async () => {
