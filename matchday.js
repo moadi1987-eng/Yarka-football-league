@@ -36,7 +36,7 @@
     const now=clock+game.offset;
     const scheduled=game.status==='open'&&opens>now;
     const closed=game.status!=='open'||start<=now;
-    const capacity=Math.max(1,Math.min(18,game.max_players||18));
+    const capacity=T.capacity(game);
     const count=Math.min(capacity,game.signup_count);
     const bench=Math.max(0,game.signup_count-capacity);
     const full=count===capacity;

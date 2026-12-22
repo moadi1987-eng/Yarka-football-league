@@ -2089,7 +2089,7 @@ if (game.field)
 lines.push(E_PIN + ' ' + game.field);
 teams.forEach((t, i) => {
 lines.push('');
-lines.push((['🟢 ', '🟡 ', '🔵 '][i] || '') + '*' + (t.name || TEAM_STYLES[i % TEAM_STYLES.length].name) + '*');
+lines.push((['🟢 ', '🟡 ', '🔵 ', '🔴 '][i] || '') + '*' + (t.name || TEAM_STYLES[i % TEAM_STYLES.length].name) + '*');
 if (averages) lines.push('⭐ ממוצע הקבוצה · ' + averages[i] + (/^[1-5]\.\d{2}$/.test(averages[i]) ? ' מתוך 5' : ''));
 (t.players || []).forEach((p, n) => lines.push((n + 1) + '. ' + p.name));
 });
@@ -2247,7 +2247,7 @@ const {GameCard, TeamSplitDialog, invitation, Share} = window.LeagueMatchUI({for
 function OpeningInvite({game,roster,now,test}) {
  const closed=game.status!=='open'||T.starts(game)<=now;
  const rescheduled=game.opens_at&&Date.parse(game.opens_at)>now;
- const full=roster.length>=Math.min(18,game.max_players||18);
+ const full=roster.length>=T.capacity(game);
  const message=!closed&&(test||!rescheduled)&&invitation(game,!!rescheduled,full);
  return __h('section',{className:'yfa-opening yfm-card','aria-labelledby':'opening-title'},
   __h('h2',{id:'opening-title'},test?'⚽ בדיקת התראה לפתיחת ההרשמה':closed?'ההרשמה סגורה':rescheduled?'מועד הפתיחה השתנה':'⚽ ההרשמה נפתחה'),
@@ -2769,7 +2769,7 @@ const gameLists = games
 .filter(g=>!g.cancelled && !g.series_paused && (selectedGame ? g.id===selectedGame : managing))
 .map(g => {
 const all = signups.filter(s => s.game_id === g.id).map(s => playersById[s.player_id]).filter(Boolean);
-const max=Math.min(g.max_players || 18,18);
+const max=T.capacity(g);
 const signedIds = {};
 all.forEach(p => { signedIds[p.id] = true; });
 return {
@@ -2805,6 +2805,25 @@ const gameCard=x=>__h(GameCard,{
    setSplitGame(g.id);
  },
  onClearTeams:g=>confirm('לבטל את ההרכב שפורסם ולחלק מחדש?') && updateGame(g,{teams:null},'החלוקה הוסרה'),
+ onTeamCount:async(g,count)=>{
+   if(busyGame || g.teams?.length || ![3,4].includes(count))return;
+   const change=count===4, capacity=count*6;
+   const affected=change ? Math.min(capacity-x.roster.length,x.waitlist.length) : Math.max(0,x.roster.length-capacity);
+   const effect=!affected?'':change
+     ? '\nלפי התור ייכנסו לסגל עד '+affected+' מהספסל ויתבקשו לאשר הגעה. מי שהפעיל התראות יקבל עדכון.'
+     : '\nמספר השחקנים שיחזרו לספסל לפי סדר ההרשמה הוא '+affected+'. יש לעדכן אותם על השינוי.';
+   if(!confirm('לעבור ל־'+count+' קבוצות ועד '+capacity+' שחקנים במשחק הזה בלבד?'+effect))return;
+   setBusyGame(g.id);
+   try{
+     let write=supabase.from('games').update({max_players:capacity}).eq('id',g.id).is('teams',null);
+     write=g.max_players==null ? write.is('max_players',null) : write.eq('max_players',g.max_players);
+     const {error}=await write.select('id').single();
+     if(error)showToast('השינוי לא נשמר. בדוק את מצב המשחק ונסה שוב.','error');
+     else showToast('המשחק עודכן ל־'+count+' קבוצות, עד '+capacity+' שחקנים');
+     await loadPublic();
+   } catch {showToast('לא ניתן לאמת את השינוי. רענן את הדף לפני ניסיון נוסף.','error');}
+   finally {setBusyGame(null);}
+ },
  onToggleStatus:g=>updateGame(g,{status:g.status==='open'?'closed':'open'},g.status==='open'?'הרישום נסגר':'שער ההרשמה חזר לתזמון הרגיל'),
  onEdit:setEditGame,onSchedule:(g,patch)=>updateGame(g,{...patch,opening_custom:true},'מועד פתיחת ההרשמה נשמר'),
  onDelete:deleteGame,onAdminAdd:adminAdd,onAdminRemove:adminRemove
@@ -2813,7 +2832,7 @@ const ranking=()=>__h(RankingList,{key:managing?'manager-'+user.id:me?.id,player
  me,phone:managing?null:phone,onSaved:loadPlayersOnly,showToast,onOpenPlayer:managing?openPlayer:null});
 const ratingOffer=()=>me?.status==='approved' && __h('section',{className:'league-offer'},
  __h('strong',null,'רוצה לדרג את שאר השחקנים?'),
- __h('p',null,'הדירוג והגיל עוזרים לאזן את שלוש הקבוצות. אפשר לדלג ולחזור בהמשך.'),
+ __h('p',null,'הדירוג והגיל עוזרים לאזן את הקבוצות. אפשר לדלג ולחזור בהמשך.'),
  __h('button',{className:'league-button',onClick:showRating},'★ דירוג שחקנים'),
  __h('button',{className:'league-muted',onClick:onBack},'אולי אחר כך'));
 const selected=gameLists.find(x=>x.game.id===selectedGame);
@@ -2851,7 +2870,7 @@ return __h('div',{className:'max-w-2xl mx-auto px-4 py-8'},
  !managing && selectedGame && selected && (me?.status!=='approved'||missingProfile(me)) && !ratingTab &&
  __h('div',{className:'league-match-date','data-game-id':selected.game.id},
  __h('strong',null,formatGameDate(selected.game.game_date),' · ',__h('bdi',{dir:'ltr'},selected.game.start_time,'–',selected.game.end_time||'')),
- __h('p',{className:'text-stone-300 text-sm'},selected.game.field,selected.game.field?' · ':'',selected.roster.length,' מתוך ',Math.min(selected.game.max_players||18,18),' שחקנים'),
+ __h('p',{className:'text-stone-300 text-sm'},selected.game.field,selected.game.field?' · ':'',selected.roster.length,' מתוך ',T.capacity(selected.game),' שחקנים'),
  __h('p',{className:'text-lime-400 text-sm'},selected.game.status!=='open'||T.starts(selected.game)<=now?'ההרשמה סגורה':
  selected.game.opens_at && Date.parse(selected.game.opens_at)>now ?
  'פתיחת ההרשמה '+formatGameDate(T.today(Date.parse(selected.game.opens_at)))+' בשעה '+T.hm(selected.game.opens_at):'ההרשמה פתוחה')),

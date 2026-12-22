@@ -57,9 +57,9 @@
     return best < initial;
   }
 
-  function split(players) {
-    if (players.length < 3) return [];
-    const pool = players.slice(0, 18).map(p => {
+  function split(players, teamCount = 3) {
+    if ((teamCount !== 3 && teamCount !== 4) || players.length < teamCount) return [];
+    const pool = players.slice(0, 6 * teamCount).map(p => {
       const r = Number(p.rating);
       const rated = p.ratings_count > 0 && r >= 1 && r <= 5;
       const age = Number.isFinite(p.age) && p.age > 0 ? p.age : null;
@@ -78,7 +78,7 @@
         if (p.age !== null) ageDifference += p.age - meanAge;
       }
       // Aim for ~0.18 extra stars per player on a team short one player.
-      const target = mean + 0.18 * (pool.length / 3 - team.length);
+      const target = mean + 0.18 * (pool.length / teamCount - team.length);
       // A five-year difference in average age carries the weight of 0.2 stars.
       return (sum / team.length - target) ** 2 + (0.04 * ageDifference / team.length) ** 2;
     }
@@ -86,23 +86,25 @@
     const candidates = [];
     const older = over35Count(pool);
     for (let draw = 0; draw < 32; draw++) {
-      const teams = [[], [], []];
+      const teams = Array.from({ length: teamCount }, () => []);
       // Use consecutive round-robin slots for the two age groups, so both
       // total sizes and over-35 counts differ by at most one from the start.
-      let nextOlder = pool.length % 3 === 0 ? draw % 3 : 0;
+      let nextOlder = pool.length % teamCount === 0 ? draw % teamCount : 0;
       let nextOther = nextOlder + older;
       for (const p of shuffle(pool)) {
         const slot = isOver35(p.age) ? nextOlder++ : nextOther++;
-        teams[slot % 3].push(p);
+        teams[slot % teamCount].push(p);
       }
       for (let pass = 0; pass < 12; pass++) {
         let improved = false;
-        for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
-          if (improvePair(teams[i], teams[j], cost)) improved = true;
+        for (let i = 0; i < teamCount - 1; i++) {
+          for (let j = i + 1; j < teamCount; j++) {
+            if (improvePair(teams[i], teams[j], cost)) improved = true;
+          }
         }
         if (!improved) break;
       }
-      candidates.push({ teams, score: cost(teams[0]) + cost(teams[1]) + cost(teams[2]) });
+      candidates.push({ teams, score: teams.reduce((total, team) => total + cost(team), 0) });
     }
 
     const best = Math.min(...candidates.map(c => c.score));

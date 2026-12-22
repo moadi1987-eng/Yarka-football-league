@@ -336,6 +336,15 @@
 .yfm-admin-content, .yfm-timing, .yfm-share { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
 .yfm-admin-content { padding-block: 4px 14px; }
 .yfm-admin-content[hidden] { display: none; }
+.yfm-team-count {
+  display:flex; align-items:center; gap:12px; padding:11px 13px;
+  border:1px solid #485340; border-radius:10px; background:#151a12; cursor:pointer;
+}
+.yfm-team-count input { flex:none; width:22px; height:22px; accent-color:#a3e635; cursor:inherit; }
+.yfm-team-count span { display:grid; gap:3px; text-align:start; }
+.yfm-team-count small { font-size:.86rem; color:#d6d3d1; }
+.yfm-team-count:has(:checked) { border-color:#9cd052; background:#223212; color:#cdf986; }
+.yfm-team-count:has(:disabled) { opacity:.75; cursor:default; }
 .yfm-invite-tools { grid-template-columns: minmax(0,1fr) auto; align-items: start; }
 .yfm-invite-tools .yfm-note, .yfm-invite-tools .yfm-invite[open] { grid-column: 1 / -1; }
 .yfm-admin-content .yfm-invite > summary {

@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const h = window.React.createElement;
-  const teamLetters = ['א׳', 'ב׳', 'ג׳'];
+  const teamLetters = ['א׳', 'ב׳', 'ג׳', 'ד׳'];
   const teamNames = teamLetters.map(letter=>'קבוצה '+letter);
   const average = values => values.length ? values.reduce((a,b) => a+b,0)/values.length : null;
   const display = (value, digits) => Number.isFinite(value) ? value.toFixed(digits) : '—';
@@ -119,7 +119,7 @@
   window.LeagueTeamPitch = function LeagueTeamPitch({ teams, roster = [], isAdmin, selectedId, onSelect, disabled }) {
     const preview = isAdmin === true && typeof onSelect === 'function';
     const stats = isAdmin === true && managerStats(teams,roster,preview);
-    return h('div', { className:'yfpitch', dir:'rtl' },
+    return h('div', { className:'yfpitch', dir:'rtl', 'data-teams':teams.length },
       stats && h(Balance, { stats }),
       h('div', { className:'yfpitch-grid' }, teams.map((team,index) => h(Team, {
         key:index, team, index, stats:stats?.results?.[index],

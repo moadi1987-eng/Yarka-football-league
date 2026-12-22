@@ -198,7 +198,7 @@ window.LeagueMatchUI = function (helpers) {
   const { createElement: h, useState, useRef, useEffect } = window.React;
   const time = window.LeagueTime;
   const balance = window.LeagueBalance;
-  const limit = game => Math.min(18, game.max_players || 18);
+  const limit = time.capacity;
   const hours = game => [game.start_time, game.end_time].filter(Boolean).map(t => t.slice(0, 5)).join('–');
   const names = players => players.map(p => p.id).sort().join(',');
   const opening = game => formatGameDate(time.today(Date.parse(game.opens_at))) + ' בשעה ' + time.hm(game.opens_at);
@@ -243,7 +243,7 @@ window.LeagueMatchUI = function (helpers) {
   // Construct a separate, shareable model. Never capture the manager's screen
   // or pass the roster, individual ages, scores, phone numbers or IDs to the image.
   function lineupPoster(game, teams, roster, waitlist, summaries, draft) {
-    if (!summaries || teams.length !== 3 || !teams.every(t => t.players?.length)) return null;
+    if (!summaries || teams.length !== time.teamCount(game) || !teams.every(t => t.players?.length)) return null;
     const ages = new Map(roster.map(p => [p.id, p.age]));
     const means = teams.map(t => {
       const values = t.players.map(p => ages.get(p.id));
@@ -540,7 +540,7 @@ window.LeagueMatchUI = function (helpers) {
   }
 
   function AdminPanel({ game, roster, waitlist, freePlayers = [], busy, started, locked, scheduled, declinedCount,
-    teamText, suppressPoll,
+    teamText, suppressPoll, onTeamCount, isPast,
     onSplit, onClearTeams, onSchedule, onToggleStatus, onEdit, onDelete, onAdminAdd, onAdminRemove }) {
     const [addId, setAddId] = useState('');
     const [removeId, setRemoveId] = useState('');
@@ -548,6 +548,7 @@ window.LeagueMatchUI = function (helpers) {
     const toRemove = all.find(p => String(p.id) === removeId);
     const toAdd = freePlayers.find(p => String(p.id) === addId);
     const open = game.status === 'open';
+    const count = time.teamCount(game);
     const poll = !suppressPoll && !started && open && invitation(game, scheduled, roster.length >= limit(game));
 
     function playerPicker(players, value, setValue, selected, label, button, callback) {
@@ -577,10 +578,16 @@ window.LeagueMatchUI = function (helpers) {
       h('div', { id:controls, className: 'yfm-admin-content', hidden:!expanded },
         poll && h(Share, { key:poll, label:'שלח סקר בוואטסאפ', text:poll, preview:true, copyOnly:!teamText }),
         declinedCount != null && h('p', { className: 'yfm-note' }, 'סימנו שלא מגיעים · ' + declinedCount),
+        !isPast && onTeamCount && h('label', { className:'yfm-team-count' },
+          h('input',{type:'checkbox', checked:count===4, disabled:busy||locked,
+            'aria-label':'חלוקה ל־4 קבוצות', onChange:e=>onTeamCount(game,e.target.checked?4:3)}),
+          h('span',null,h('strong',null,'קבוצה רביעית'),
+            h('small',null,locked?'כדי לשנות את מספר הקבוצות יש לבטל את החלוקה.':
+              count+' קבוצות · עד '+limit(game)+' שחקנים במשחק הזה'))),
         locked
           ? action('בטל חלוקה והסר נעילה', () => onClearTeams(game), busy)
-          : action('חלוקה ל־3 קבוצות', () => onSplit(game), busy || roster.length < 3, 'yfm-primary'),
-        !locked && roster.length < 3 && h('p', { className: 'yfm-note' }, 'אפשר לחלק לקבוצות החל מ־3 שחקנים.'),
+          : action('חלוקה ל־'+count+' קבוצות', () => onSplit(game), busy || roster.length < count, 'yfm-primary'),
+        !locked && roster.length < count && h('p', { className: 'yfm-note' }, 'אפשר לחלק לקבוצות החל מ־'+count+' שחקנים.'),
         !started && h('div', { className: 'yfm-row' },
           action(open ? 'סגור רישום' : 'פתח רישום', () => onToggleStatus(game), busy),
           onEdit && action('עריכת מועד המשחק', () => onEdit(game), busy)),
@@ -673,8 +680,9 @@ window.LeagueMatchUI = function (helpers) {
 
   function TeamSplitDialog({ game, roster, waitlist = [], peerAverages, onClose, onSave }) {
     const active = roster.slice(0, limit(game));
-    const version = JSON.stringify([game.id, active.map(p => [p.id, p.full_name, p.rating, p.ratings_count, p.age])]);
-    const createPreview = () => ({ version, teams: balance.split(active) });
+    const count = time.teamCount(game);
+    const version = JSON.stringify([game.id,count, active.map(p => [p.id, p.full_name, p.rating, p.ratings_count, p.age])]);
+    const createPreview = () => ({ version, teams: balance.split(active,count) });
     const [preview, setPreview] = useState(createPreview);
     const [selected, setSelected] = useState(null);
     const [saving, setSaving] = useState(false);
@@ -689,7 +697,7 @@ window.LeagueMatchUI = function (helpers) {
     const { teams } = preview;
     const locked = Array.isArray(game.teams) && game.teams.length > 0;
     const stale = preview.version !== version;
-    const disabled = locked || saving || stale || teams.length !== 3;
+    const disabled = locked || saving || stale || teams.length !== count;
     const averages = teams.map(t => t.avg);
     const gap = Math.max(...averages) - Math.min(...averages);
     const unrated = teams.flatMap(t => t.players).filter(p => !p.rated).length;
@@ -727,7 +735,7 @@ window.LeagueMatchUI = function (helpers) {
       onCancel: e => { e.preventDefault(); if (!saving) onClose(); } },
       h('header', { className: 'yfm-header' },
         h('div', null,
-          h('h3', { id: 'yfm-split-title', className: 'font-display' }, 'חלוקה ל־3 קבוצות'),
+          h('h3', { id: 'yfm-split-title', className: 'font-display' }, 'חלוקה ל־'+count+' קבוצות'),
           h('p', { className: 'yfm-note' }, formatGameDate(game.game_date), ' · ', active.length, ' שחקנים')),
         h('button', { className: 'yfm-close', type: 'button', 'aria-label': 'סגירה', onClick: onClose, disabled: saving }, '×')),
       h('div', { className: 'yfm-preview' },
@@ -752,13 +760,13 @@ window.LeagueMatchUI = function (helpers) {
         !window.LeagueTeamPitch && teams.length > 0 && h('p', { className: 'yfm-note' }, 'הפרש בין ממוצעי הקבוצות · ' + balance.formatRating(gap) + ' ★'),
         !window.LeagueTeamPitch && unrated > 0 && h('p', { className: 'yfm-note' }, '* לשחקנים ללא דירוג ניתן ממוצע המדורגים, או 3 אם אין דירוגים.')),
       h('footer', null,
-        (locked || stale || active.length < 3 || error) && h('p', { role: 'alert', className: 'yfm-warning' },
+        (locked || stale || active.length < count || error) && h('p', { role: 'alert', className: 'yfm-warning' },
           locked ? 'הקבוצות כבר פורסמו. יש לבטל את החלוקה לפני פרסום חוזר.'
-            : active.length < 3 ? 'צריך לפחות שלושה שחקנים.'
+            : active.length < count ? 'צריך לפחות '+count+' שחקנים.'
             : stale ? 'הרשמה או פרטי שחקנים השתנו. ערבבו מחדש לפני השמירה.'
             : 'לא הצלחנו לשמור את החלוקה. נסו שוב.'),
         h('div', { className: 'yfm-row' },
-          action('ערבב מחדש', shuffle, locked || saving || active.length < 3),
+          action('ערבב מחדש', shuffle, locked || saving || active.length < count),
           action(saving ? 'שומר…' : 'שמור ונעל קבוצות', save, disabled, 'yfm-primary'))));
   }
 

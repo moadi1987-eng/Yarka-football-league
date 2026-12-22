@@ -252,3 +252,65 @@ test('over-35 distribution wins when identical mean ratings would group two olde
   assert.deepEqual(over35Counts(teams),[1,1,0]);
   assert.deepEqual(teams.map(t=>t.avg).sort(),[2.5,3,3.5]);
 });
+
+test('four teams use up to 24 active players while default draws still stop at 18', () => {
+  const { split } = require(script);
+  const list = Object.freeze(roster(26).map((p, i) => Object.freeze({
+    ...p, age: i < 5 ? 38 : 25, rating: i >= 24 ? 5 : 3, ratings_count: i === 23 ? 0 : 1
+  })));
+  assert.deepEqual(structuredClone(browser(42).split(list)), structuredClone(browser(42).split(list, 3)));
+  assert.equal(split(list).flatMap(t => t.players).length, 18);
+  for (let n = 0; n < 4; n++) assert.deepEqual(split(list.slice(0, n), 4), []);
+  for (const size of [18, 20, 22, 24, 26]) {
+    const teams = split(list.slice(0, size), 4);
+    const count = Math.min(size, 24);
+    assert.deepEqual(teams.map(t => t.players.length),
+      [0, 1, 2, 3].map(i => Math.ceil((count - i) / 4)));
+    assert.deepEqual(over35Counts(teams), [2, 1, 1, 1]);
+    assert.deepEqual(teams.flatMap(t => t.players.map(p => p.id)).sort(), list.slice(0, count).map(p => p.id).sort());
+    assert.ok(teams.every(t => t.avg === 3), 'reserve ratings must not affect the fallback');
+  }
+});
+
+test('every four-team draw keeps both team sizes and over-35 counts within one', () => {
+  const { split } = require(script);
+  for (let size = 4; size <= 24; size++) {
+    for (let older = 0; older <= size; older++) {
+      const list = roster(size).map((p, i) => ({
+        ...p, age: i < older ? 36 + i : [35, 19, null][i % 3], rating: i < older ? 5 : 1
+      }));
+      const teams = split(list, 4);
+      const counts = over35Counts(teams);
+      assert.equal(teams.length, 4);
+      assert.equal(counts.reduce((a, b) => a + b, 0), older);
+      assert.ok(range(counts) <= 1, JSON.stringify({ size, older, counts }));
+      assert.ok(range(teams.map(t => t.players.length)) <= 1);
+    }
+  }
+});
+
+test('four-team rerolls balance both skill and age and retain the fourth team on a manual swap', () => {
+  const { split, swap } = browser(241);
+  const list = roster(24).map((p, i) => ({
+    ...p, age: i < 12 ? 20 : 40, rating: [1, 3, 5][i % 3]
+  }));
+  const draws = new Set();
+  for (let i = 0; i < 8; i++) {
+    const teams = structuredClone(split(list, 4));
+    assert.deepEqual(teams.map(t => [t.avg, t.avgAge]), Array(4).fill([3, 30]));
+    draws.add(teams.map(t => t.players.map(p => p.id).sort().join(',')).sort().join('|'));
+  }
+  assert.ok(draws.size > 1);
+  const names = ['קבוצה א׳', 'קבוצה ב׳', 'קבוצה ג׳', 'קבוצה ד׳'];
+  const teams = structuredClone(split(list, 4)).map((t, i) => ({ ...t, name: names[i] }));
+  const first = teams[0].players[0], fourth = teams[3].players.at(-1);
+  const swapped = swap(teams, first.id, fourth.id);
+  assert.deepEqual(swapped.map(t => t.name), names);
+  assert.equal(swapped[1], teams[1]);
+  assert.equal(swapped[2], teams[2]);
+  assert.ok(swapped[3].players.includes(first) && swapped[0].players.includes(fourth));
+  for (const t of [swapped[0], swapped[3]]) {
+    assert.equal(t.avg, t.players.reduce((sum, p) => sum + p.r, 0) / 6);
+    assert.equal(t.avgAge, t.players.reduce((sum, p) => sum + p.age, 0) / 6);
+  }
+});

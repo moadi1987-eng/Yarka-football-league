@@ -3,7 +3,7 @@
 window.LeagueLineupPoster = (() => {
   'use strict';
   const W=1080, margin=32, width=W-margin*2, top=308, heading=76;
-  const kits=['#b9f548','#ffcb4c','#70ceff'];
+  const kits=['#b9f548','#ffcb4c','#70ceff','#ff8090'];
   const ink='#071712', paper='#f6fbf9', lime=kits[0], muted='#bbcec5';
   const family='"Heebo",Arial,sans-serif';
   const clean=value=>String(value??'').replace(/[\u0000-\u001f\u2028-\u202e\u2066-\u2069]/g,' ').replace(/\s+/g,' ').trim();

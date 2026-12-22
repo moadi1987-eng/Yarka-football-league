@@ -173,6 +173,50 @@ test('long names and every team size fit without overlap or truncation on narrow
   }
 });
 
+test('four squads fit in one, two or four columns and the coral kit is selectable and included in manager stats',async()=>{
+  await page.evaluate(()=>{
+    window.four=Array.from({length:4},(_,team)=>({
+      players:Array.from({length:6},(_,i)=>({
+        id:'s'+team+i, name:['שם ארוך מאוד לדוגמה','أحمد محمود عبدالرحمن','W'.repeat(39),'יוסי לוי','אמיר סלים','רון גל'][i],
+        r:3+team*.1,rated:true,age:i===0?40:28
+      }))
+    }));
+    render({teams:four,isAdmin:true,onSelect:(p,index)=>{window.pick=[p.id,index]}});
+  });
+  const coral=page.getByRole('group',{name:'קבוצה ד׳'});
+  assert.equal(await coral.getByRole('button').count(),6);
+  assert.match(await coral.innerText(),/3\.30/);
+  assert.match(await page.locator('.yfpitch-balance').innerText(),/0\.30/);
+  assert.deepEqual(await page.locator('.yfpitch-over35 strong').allTextContents(),['1','1','1','1']);
+  assert.equal(await page.locator('.yfpitch-over35 bdi').last().textContent(),'קבוצה ד׳');
+  const colors=await page.locator('.yfpitch-title svg').evaluateAll(nodes=>nodes.map(s=>getComputedStyle(s).color));
+  assert.equal(new Set(colors).size,4);
+  assert.equal(colors[3],'rgb(255, 128, 144)');
+  assert.equal(await page.locator('.yfpitch-over35 > span').last().evaluate(n=>getComputedStyle(n).color),colors[3]);
+  for (const [width,columns] of [[320,1],[390,1],[680,2],[850,2],[900,4],[1100,4]]) {
+    await page.setViewportSize({width,height:780});
+    const measured=await page.evaluate(()=>{
+      const cards=Array.from(document.querySelectorAll('.yfpitch-team'),n=>n.getBoundingClientRect());
+      const controls=Array.from(document.querySelectorAll('.yfpitch-player'),n=>n.getBoundingClientRect());
+      return {
+        across:cards.filter(c=>c.top===cards[0].top).length,
+        fits:document.documentElement.scrollWidth<=innerWidth,
+        names:[...document.querySelectorAll('.yfpitch-name,.yfpitch-over35 > span,.yfpitch-head')].every(e=>
+          e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1),
+        touch:controls.length===24&&controls.every(b=>b.width>=44&&b.height>=44),
+        separate:controls.every((a,i)=>controls.slice(i+1).every(b=>
+          a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top))
+      };
+    });
+    assert.deepEqual(measured,{across:columns,fits:true,names:true,touch:true,separate:true},'width='+width);
+  }
+  await coral.getByRole('button').first().click();
+  assert.deepEqual(await page.evaluate(()=>[pick[0].startsWith('s3'),pick[1]]),[true,3]);
+  await page.evaluate(()=>render({teams:four,isAdmin:false}));
+  assert.equal(await coral.locator('.yfpitch-name').count(),6);
+  assert.equal(await page.locator('.yfpitch-balance,.yfpitch-stats,.yfpitch-score,.yfpitch-player[aria-pressed]').count(),0);
+});
+
 test('the real draw dialog swaps the selected shirts, saves and renders the same squads publicly',async()=>{
   await page.setViewportSize({width:360,height:720});
   await page.evaluate(()=>{

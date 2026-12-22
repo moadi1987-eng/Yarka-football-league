@@ -355,4 +355,152 @@ test('bench promotions, private notifications and arrival confirmation', async t
     assert.equal(await rpc('league_answer_promotion', fixture, phone(4), offer.id, true), true);
     assert.deepEqual(await deliveries(), []);
   });
+
+  await t.test('four teams are opt-in per match and share the existing signup and notification queues', async t => {
+    const first = game(13), second = game(14);
+    const next = async () => (await rows('select id,max_players,signup_count from league_next_match()'))[0];
+    const limit = n => rows('update games set max_players=$2 where id=$1', [first, n]);
+    const attendance = () => rows('select * from admin_game_attendance($1)', [first]);
+    const lineup = sizes => {
+      let i = 0;
+      return sizes.map(size => ({ name: 'Team ' + i, players: Array.from({length:size}, () => ({ id: id(++i) })) }));
+    };
+    const save = (teams, fixture = first) =>
+      rows('update games set teams=$2 where id=$1', [fixture, teams && JSON.stringify(teams)]);
+    const saved = async () => (await rows('select teams from games where id=$1', [first]))[0].teams;
+    const devices = [browser(19),browser(25)];
+
+    await db.exec(`
+      grant select, update(max_players,teams) on games to authenticated;
+      update games set series_paused=true where series_id is not null;
+      insert into games(id,game_date,start_time,end_time,max_players) values
+        ('${first}',(now() at time zone 'Asia/Jerusalem')::date+1,'11:00','12:00',18),
+        ('${second}',(now() at time zone 'Asia/Jerusalem')::date+2,'11:00','12:00',18);
+      insert into players(id,full_name,phone,status)
+        select ('00000000-0000-4000-8000-' || lpad(i::text,12,'0'))::uuid,
+        'Player '||i,'050'||lpad(i::text,7,'0'),case when i=27 then 'blocked' else 'approved' end
+        from generate_series(22,27) i;
+      insert into game_signups(game_id,player_id)
+        select '${first}',id from players where id<='${id(22)}' or id='${id(27)}'
+        order by (id='${id(27)}') desc,id;
+      insert into game_signups(game_id,player_id)
+        select '${second}',id from players where id<='${id(18)}' order by id;
+      delete from net.calls;
+    `);
+    await subscribe(13, 19, devices[0]);
+    await save(lineup([6,6,6]));
+    const signups = () => rows('select * from game_signups order by queue_no');
+    const before = await signups();
+    for (const name of ['20261222150000_private_promotion_test.sql','20261222160000_push_device_test.sql',
+      '20261222170000_four_teams.sql']) await db.exec(migration(name));
+    assert.deepEqual(await signups(), before);
+    assert.deepEqual(await saved(), lineup([6,6,6]));
+    assert.deepEqual(await deliveries(), []);
+
+    await t.test('a locked lineup blocks changes and 24 is the only value that raises the cap', async () => {
+      await as('authenticated');
+      assert.deepEqual(await next(), { id:first, max_players:18, signup_count:22 });
+      await mustRefuse(limit(24));
+      await save(null);
+      await limit(21);
+      assert.deepEqual(await next(), { id:first, max_players:18, signup_count:22 });
+      assert.equal((await attendance()).filter(p => !p.bench).length, 18);
+      assert.deepEqual(await list(13), []);
+      await assert.rejects(save(lineup([5,5,4,4])), /סגל/);
+      await save(lineup([6,6,6]));
+      await save(null);
+      assert.equal((await rows('select * from admin_game_attendance($1) where not bench', [game(2)])).length, 3);
+    });
+
+    await t.test('raising the cap promotes the first four waiting players and accepts 6/6/5/5', async () => {
+      await as('authenticated');
+      await limit(24);
+      await limit(24);
+      assert.deepEqual((await list(13)).map(p => p.player_id), [19,20,21,22].map(id));
+      assert.equal((await alerts(13)).length, 4);
+      const delivered = await deliveries();
+      assert.deepEqual(delivered.map(d => d.kind), ['bench', ...Array(4).fill('promotion')]);
+      assert.deepEqual(delivered[0].subscription, devices[0]);
+      await as('anon');
+      assert.deepEqual(await next(), { id:first, max_players:24, signup_count:22 });
+      assert.equal(await answer(13, 19, (await mine(13, 19)).id, true), true);
+      await as('authenticated');
+      await assert.rejects(save(lineup([6,6,6,4])), /סגל/);
+      await assert.rejects(save(lineup([5,5,5,5])), /סגל/);
+      const duplicate = lineup([6,6,5,5]);
+      duplicate[3].players[0] = duplicate[0].players[0];
+      await assert.rejects(save(duplicate), /סגל/);
+      await save(lineup([6,6,5,5]));
+      await mustRefuse(limit(18));
+      await rows('update games set max_players=24 where id=$1', [second]);
+      await assert.rejects(save(lineup([6,6,6]), second), /סגל/);
+      await save(lineup([5,5,4,4]), second);
+    });
+
+    await t.test('signups, attendance and public counts all distinguish player 24 from 25', async () => {
+      await as('anon');
+      for (const n of [23,24]) {
+        assert.deepEqual(await rpc('game_join', phone(n), first), {ok:true,position:n,bench:0});
+      }
+      await as('authenticated');
+      assert.equal(await saved(), null);
+      await save(lineup([6,6,6,6]));
+      await as('anon');
+      for (const n of [25,26]) {
+        assert.deepEqual(await rpc('game_join', phone(n), first), {ok:true,position:n,bench:n-24});
+      }
+      assert.deepEqual(await next(), { id:first, max_players:24, signup_count:26 });
+      assert.equal(await subscribe(13, 25, devices[1]), true);
+      await as('authenticated');
+      assert.deepEqual(await saved(), lineup([6,6,6,6]));
+      assert.deepEqual((await attendance()).filter(p => p.bench).map(p => p.id), [id(25),id(26)]);
+      await as();
+      const history = await rpc('league_player_history', id(25));
+      assert.equal(history.find(g => g.game_id === first).place, 1);
+    });
+
+    await t.test('declining offers advances the queue and downsizing retires offers for demoted players', async () => {
+      await as('anon');
+      await rpc('league_decline', phone(4), first);
+      const offer = await mine(13,25);
+      assert.equal(offer.confirmed, false);
+      assert.deepEqual((await deliveries()).map(d => d.kind), ['bench','promotion']);
+      await as('anon');
+      assert.equal(await answer(13,25,offer.id,false), true);
+      const nextOffer = await mine(13,26);
+      assert.equal(nextOffer.confirmed, false);
+      await as('authenticated');
+      assert.equal(await saved(), null);
+      await limit(18);
+      assert.deepEqual((await attendance()).filter(p => p.bench).map(p => p.id), [20,21,22,23,24,26].map(id));
+      assert.deepEqual((await list(13)).map(p => p.player_id), [id(19)]);
+      assert.equal((await alerts(13)).length, 1);
+      await as('anon');
+      assert.deepEqual(await next(), { id:first, max_players:18, signup_count:24 });
+      assert.equal(await mine(13,26), null);
+      await mustRefuse(answer(13,26,nextOffer.id,true));
+      assert.deepEqual(await deliveries(), []);
+    });
+
+    await t.test('a new 24-slot match allows smaller fours and post-kickoff attendance through slot 24', async () => {
+      const started = game(15);
+      await rows(`insert into games(id,game_date,start_time,max_players)
+        values ($1,(now() at time zone 'Asia/Jerusalem')::date,'00:00',24)`, [started]);
+      const add = (from,to) => rows(`insert into game_signups(game_id,player_id)
+        select $1,id from players where id between $2 and $3 order by id`, [started,id(from),id(to)]);
+      await add(1,13);
+      await assert.rejects(save(lineup([5,4,4]), started), /סגל/);
+      await assert.rejects(save([...lineup([5,4,4]), {}], started), /סגל/);
+      await save(lineup([4,3,3,3]), started);
+      await add(14,25);
+      await as('authenticated');
+      assert.deepEqual(await rpc('admin_set_attendance', started, id(24), 'absent'), { ok:true });
+      await mustRefuse(rpc('admin_set_attendance', started, id(25), 'absent'));
+      const bench = await rows('select id from admin_game_attendance($1) where bench', [started]);
+      assert.deepEqual(bench, [{ id:id(25) }]);
+      await as('anon');
+      await assert.rejects(rpc('league_roster', started, 24), denied);
+      await assert.rejects(rpc('league_attendance_roster', started), denied);
+    });
+  });
 });

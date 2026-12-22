@@ -58,7 +58,10 @@
 
   const starts = game => israelTime(game.game_date, game.start_time);
   const openingISO = (date, time) => new Date(israelTime(add(date, -1), time)).toISOString();
-  const LeagueTime = { today, add, week, day, nextDay, starts, hm, openingISO };
+  // Only the explicit 24-player setting enables a fourth team on this date.
+  const capacity = game => game.max_players === 24 ? 24 : Math.max(1,Math.min(game.max_players || 18,18));
+  const teamCount = game => capacity(game) === 24 ? 4 : 3;
+  const LeagueTime = { today, add, week, day, nextDay, starts, hm, openingISO, capacity, teamCount };
   if (typeof module !== 'undefined' && module.exports) module.exports = LeagueTime;
   if (typeof window !== 'undefined') window.LeagueTime = LeagueTime;
 

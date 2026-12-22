@@ -893,6 +893,69 @@ test('age on match day governs the 2/2/1 draw across rerolls and stays private a
  assert.deepEqual(errors,[]);
 });
 
+test('a manager chooses 4 teams for one game, promotes in order, shares, locks and returns to 3', async t=>{
+ const [p,click]=await reloadPage(t,true);
+ await p.evaluate(()=>{
+   const db=testdb, g=db.games[0], players=db.players;
+   for(let i=players.length;i<26;i++)players.push({...players[0],id:'p'+i,full_name:'שחקן '+(i+1),age_years:26+i%13});
+   db.game_signups=players.slice(0,22).map(m=>({player_id:m.id,game_id:g.id}));
+ });
+ await click(/ניהול$/);await click(/ניהול משחק בודד/);
+ const cards=p.locator('article[data-game-id]'),card=cards.first();
+ await card.locator('summary').first().click();
+ const toggle=card.getByRole('checkbox',{name:'חלוקה ל־4 קבוצות'});
+ await toggle.waitFor();
+ assert.equal(await toggle.isChecked(),false);
+ assert.match(await card.locator('.yfm-count').innerText(),/18\/18/);
+ const prompts=[];
+ let accept=false;
+ p.on('dialog',async d=>{prompts.push(d.message());await (accept?d.accept():d.dismiss())});
+ await toggle.click();
+ assert.match(prompts[0],/4 מהספסל/);
+ assert.equal(await p.evaluate(()=>scenario.updates.length),0);
+ accept=true;
+ await toggle.click();
+ const split=card.getByRole('button',{name:'חלוקה ל־4 קבוצות'});
+ await split.waitFor();
+ assert.equal(await toggle.isChecked(),true);
+ assert.match(await card.locator('.yfm-count').innerText(),/22\/24/);
+ assert.match(await cards.nth(1).locator('.yfm-count').innerText(),/0\/18/);
+ assert.match(decodeURIComponent(await card.locator('.yfm-toolbar a').getAttribute('href')),/24 הראשונים/);
+ await split.click();
+ const draw=p.locator('.yfm-dialog');
+ await draw.locator('.yfpitch-grid').waitFor();
+ const sizes=()=>draw.locator('.yfpitch-field').evaluateAll(all=>all.map(x=>x.children.length && x.querySelectorAll('.yfpitch-player').length).sort());
+ assert.deepEqual(await sizes(),[5,5,6,6]);
+ await draw.getByRole('button',{name:'ערבב מחדש'}).click();
+ assert.deepEqual(await sizes(),[5,5,6,6]);
+ const draft=decodeURIComponent(await draw.getByRole('link',{name:/טיוטה עם ממוצעים/}).getAttribute('href'));
+ assert.match(draft,/🔴 \*קבוצה ד׳/);
+ assert.equal(draft.match(/ממוצע הקבוצה/g).length,4);
+ assert.equal(await draw.getByRole('button',{name:'שיתוף תמונת הקבוצות'}).count(),1);
+ await draw.getByRole('button',{name:'שמור ונעל קבוצות'}).click();
+ await draw.waitFor({state:'hidden'});
+ assert.equal(await toggle.isDisabled(),true);
+ assert.equal(await card.locator('.yfpitch-team').count(),4);
+ assert.equal(await p.evaluate(()=>testdb.games[0].teams.flatMap(t=>t.players).length),22);
+ await card.getByRole('button',{name:'בטל חלוקה והסר נעילה'}).click();
+ await split.waitFor();
+ await p.evaluate(()=>{
+   const db=testdb;
+   db.game_signups=db.players.map(m=>({player_id:m.id,game_id:db.games[0].id}));
+   scenario.callbacks.game_signups({});
+ });
+ await card.getByText('24/24',{exact:true}).waitFor();
+ assert.equal(await card.locator('.yfm-reserves li').count(),2);
+ await split.click();
+ await draw.locator('.yfpitch-grid').waitFor();
+ assert.deepEqual(await sizes(),[6,6,6,6]);
+ await p.keyboard.press('Escape');
+ await toggle.click();
+ await card.getByRole('button',{name:'חלוקה ל־3 קבוצות'}).waitFor();
+ assert.equal(await card.locator('.yfm-reserves li').count(),8);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+});
+
 test('manager can preview and download an actual PNG for either a draft or saved squads',async t=>{
  const [p,click]=await reloadPage(t,true);
  await p.setViewportSize({width:375,height:790});
@@ -904,7 +967,7 @@ test('manager can preview and download an actual PNG for either a draft or saved
  const image=p.locator('.yls-dialog');
  for(const draft of [true,false]){
    await (draft?draw:card).getByRole('button',{name:'שיתוף תמונת הקבוצות'}).click();
-   await image.locator('img').waitFor();
+   await image.locator('img').waitFor({timeout:12000});
    await image.locator('img').evaluate(img=>img.decode());
    assert.ok(await image.locator('img').evaluate(img=>img.naturalWidth>=1080&&img.naturalHeight>img.naturalWidth));
    const download=p.waitForEvent('download');

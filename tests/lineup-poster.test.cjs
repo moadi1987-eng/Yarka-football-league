@@ -23,7 +23,7 @@ before(async()=>{
    const span=Math.min(this.measureText(text).width,width??Infinity)*this.getTransform().a;
    const alignment=this.textAlign==='center'?.5:this.textAlign==='right'?1:0;
    const left=pos.x-span*alignment;
-   window.entries.push({text:String(text),x:left,end:left+span,y:pos.y});
+   window.entries.push({text:String(text),x:left,end:left+span,y:pos.y,color:this.fillStyle});
    return original.apply(this,arguments);
   };
  });
@@ -54,6 +54,26 @@ test('portable Hebrew PNG includes all names, three team ratings and both gaps, 
    for(const p of team.players)assert.ok(labels.split('|').includes(p.name),p.name);
  }
  assert.doesNotMatch(labels,/private|4\.92|54|secret/);
+});
+test('four-team PNG has a distinct coral fourth squad, including uneven and full rosters',async()=>{
+ for(const sizes of [[5,5,4,4],[6,6,6,6]]){
+   const data=structuredClone(fixture);
+   data.teams.push({name:'קבוצה ד׳',rating:'3.88',players:[]});
+   let next=0;
+   data.teams.forEach((team,i)=>{
+     team.players=Array.from({length:sizes[i]},()=>({name:'שחקן '+(++next),rating:4.92,id:'private'}));
+   });
+   const labels=(await draw(data)).split('|');
+   for(const team of data.teams) {
+     assert.ok(labels.includes(team.name)&&labels.includes(team.rating));
+     for(const p of team.players) assert.equal(labels.filter(t=>t===p.name).length,1);
+   }
+   const colors=await page.evaluate(titles=>titles.map(name=>entries.find(e=>e.text===name).color),data.teams.map(t=>t.name));
+   assert.equal(new Set(colors).size,4);
+   assert.equal(colors[3],'#ff8090');
+   assert.ok(labels.indexOf('ספסל מחליפים')>labels.indexOf('שחקן '+next));
+   assert.doesNotMatch(labels.join('|'),/private|4\.92|undefined/);
+ }
 });
 test('uneven teams and missing data show no fabricated scores or draft tag',async()=>{
  const data=structuredClone(fixture);data.bench=[];data.draft=false;

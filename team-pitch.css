@@ -27,6 +27,8 @@
 }
 .yfpitch-team:nth-child(2), .yfpitch-over35 > span:nth-child(2) { --kit: #ffcc4e; --tint: #39301c; }
 .yfpitch-team:nth-child(3), .yfpitch-over35 > span:nth-child(3) { --kit: #7dd9ff; --tint: #183141; }
+.yfpitch-team:nth-child(4), .yfpitch-over35 > span:nth-child(4) { --kit: #ff8090; --tint: #46242d; }
+.yfpitch[data-teams="4"] { --pitch-count: 4; }
 .yfpitch .yfpitch-team h4 {
   margin: 0;
   padding: 10px 12px;
@@ -159,7 +161,7 @@
   .yfpitch-markings g { transform: rotate(90deg); transform-origin: center; }
 }
 @container yfpitch (min-width: 575px) {
-  .yfpitch-grid { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; }
+  .yfpitch-grid { grid-template-columns: repeat(var(--pitch-count, 3), minmax(0,1fr)); gap: 8px; }
   .yfpitch .yfpitch-team h4 { padding: 9px; }
   .yfpitch-title { gap: 4px; }
   .yfpitch .yfpitch-player { font-size: .82rem; padding-inline: 0; }
@@ -180,7 +182,7 @@
   grid-column: 1 / -1;
   margin-top: 10px;
   display: grid;
-  grid-template-columns: auto repeat(3, minmax(0,1fr));
+  grid-template-columns: auto repeat(var(--pitch-count, 3), minmax(0,1fr));
   align-items: center;
   gap: 6px;
   font-size: .85rem;
@@ -199,6 +201,25 @@
 .yfpitch-over35 strong { color: #fff; font-size: .95rem; }
 @container yfpitch (max-width: 370px) {
   .yfpitch-over35 bdi span { position: absolute; clip-path: inset(50%); }
+}
+@container yfpitch (max-width: 455px) {
+  .yfpitch[data-teams="4"] .yfpitch-over35 bdi span { position: absolute; clip-path: inset(50%); }
+}
+/* A fourth pitch wraps in pairs on tablets, never as a lone card below three. */
+@container yfpitch (min-width: 575px) and (max-width: 779px) {
+  .yfpitch[data-teams="4"] .yfpitch-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .yfpitch[data-teams="4"] .yfpitch-markings g { transform: rotate(90deg); transform-origin: center; }
+  .yfpitch[data-teams="4"] .yfpitch-field:is([data-size="5"], [data-size="6"]) .yfpitch-player {
+    flex-basis: calc((100% - 8px) / 3);
+  }
+}
+@container yfpitch (min-width: 780px) and (max-width: 899px) {
+  .yfpitch[data-teams="4"] .yfpitch-grid { gap: 8px; }
+  .yfpitch[data-teams="4"] .yfpitch-field { padding-inline: 10px; }
+  .yfpitch[data-teams="4"] .yfpitch-player { font-size: .85rem; }
+}
+@container yfpitch (max-width: 289px) or ((min-width: 780px) and (max-width: 1099px)) {
+  .yfpitch[data-teams="4"] .yfpitch-team .yfpitch-stats > span { flex-direction: column; align-items: center; }
 }
 .yfpitch-level { grid-column: 1 / -1; margin-top: 8px; }
 .yfpitch-level summary { color: #d8ddd7; cursor: pointer; font-size: .86rem; padding-block: 4px; }
