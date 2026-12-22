@@ -14,7 +14,11 @@ Players provide their full name, WhatsApp number, age in years and preferred foo
 
 After at least three players sign up, the manager can preview and share a draft before saving and locking a lineup. The draft is explicitly marked as subject to change. Neither sharing nor saving closes registration. When the active roster changes, the database clears the saved lineup. Both draft and published views offer optional WhatsApp team averages from `admin_team_peer_averages()`. Each rated teammate contributes one equally weighted peer mean. Omit unrated players, manager votes and performance bonuses. At least two rated teammates are required to display a numeric average for a team. The ordinary link continues to share names only.
 
-Only the manager sees weighted team averages and the spread between the highest and lowest average in each measure. The display calls gaps of up to 0.20 stars and 5 years high balance, then up to 0.40 stars and 10 years moderate balance. Larger gaps are flagged. Missing input is marked as partial. These labels do not affect the draw or manual swaps.
+The manager can choose שיתוף תמונת הקבוצות before or after saving. The client draws a new PNG using names in alphabetical order, colored shirts, the match details, peer-only team averages and the bench in queue order. Draft images are marked טיוטה. The shared score gap is the largest minus the smallest displayed peer average. The age gap uses the oldest and youngest team mean ages on match day, rounded to one decimal year after subtraction. Only the gap is shared. An age gap requires known ages for all active players and at least two players per team. Missing or insufficient ratings suppress the associated team score and score gap.
+
+The preview is generated locally without profile photos, phone numbers, individual ages, individual ratings or database identifiers. Replacing the lineup or changing the visible data closes the old preview. On devices supporting file sharing, choose שיתוף התמונה and select WhatsApp in the system menu. Otherwise choose הורדת התמונה and attach the PNG manually. The site sends no message automatically.
+
+Only the manager sees weighted team averages and their spread. The display calls gaps of up to 0.20 stars and 5 years high balance, then up to 0.40 stars and 10 years moderate balance. Larger gaps are flagged. Missing input is marked as partial. These labels do not affect the draw or manual swaps.
 
 A new player without a rating receives the roster average for the calculation, or 3 if no one has been rated.
 

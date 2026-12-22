@@ -759,3 +759,36 @@ test('age on match day governs the 2/2/1 draw across rerolls and stays private a
  assert.ok(teams.flatMap(t=>t.players).every(p=>p.id!=='p18'&&Object.keys(p).sort().join()==='id,name'));
  assert.deepEqual(errors,[]);
 });
+
+test('manager can preview and download an actual PNG for either a draft or saved squads',async t=>{
+ const [p,click]=await reloadPage(t,true);
+ await p.setViewportSize({width:375,height:790});
+ await click(/ניהול$/);await click(/ניהול משחק בודד/);
+ const card=p.locator('article[data-game-id]').first();
+ await card.locator('summary').first().click();
+ await card.getByRole('button',{name:/חלוקה ל/}).click();
+ const draw=p.locator('.yfm-dialog');
+ const image=p.locator('.yls-dialog');
+ for(const draft of [true,false]){
+   await (draft?draw:card).getByRole('button',{name:'שיתוף תמונת הקבוצות'}).click();
+   await image.locator('img').waitFor();
+   await image.locator('img').evaluate(img=>img.decode());
+   assert.ok(await image.locator('img').evaluate(img=>img.naturalWidth>=1080&&img.naturalHeight>img.naturalWidth));
+   const download=p.waitForEvent('download');
+   await image.getByRole('link',{name:'הורדת התמונה'}).click();
+   const file=await download;
+   assert.equal(file.suggestedFilename(),'yarka-league-'+(draft?'draft-':'')+'2099-01-23.png');
+   const bytes=fs.readFileSync(await file.path());
+   assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+   await file.delete();
+   await p.keyboard.press('Escape');
+   await image.waitFor({state:'hidden'});
+   if(draft){
+     assert.equal(await p.evaluate(()=>scenario.updates.length),0);
+     await draw.getByRole('button',{name:/שמור ונעל/}).click();
+     await draw.waitFor({state:'hidden'});
+   }
+ }
+ assert.equal(await p.evaluate(()=>scenario.updates.length),1);
+ assert.doesNotMatch(await p.evaluate(()=>JSON.stringify(testdb.games[0].teams)),/blob:|rating|age|phone|avatar/);
+});

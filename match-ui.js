@@ -240,9 +240,36 @@ window.LeagueMatchUI = function (helpers) {
     return values;
   }
 
-  function ManagerTeamShare({ game, teams, waitlist, peerAverages, draft = false }) {
+  // Construct a separate, shareable model. Never capture the manager's screen
+  // or pass the roster, individual ages, scores, phone numbers or IDs to the image.
+  function lineupPoster(game, teams, roster, waitlist, summaries, draft) {
+    if (!summaries || teams.length !== 3 || !teams.every(t => t.players?.length)) return null;
+    const ages = new Map(roster.map(p => [p.id, p.age]));
+    const means = teams.map(t => {
+      const values = t.players.map(p => ages.get(p.id));
+      if (values.length < 2 || !values.every(age => Number.isFinite(age) && age > 0)) return null;
+      return values.reduce((sum,n) => sum + n, 0) / values.length;
+    });
+    const shared = teams.map((t,i) => ({
+      name: t.name,
+      rating: summaries[i].count >= 2 ? summaries[i].label : null,
+      players: t.players.map(p => ({ name:p.name }))
+    }));
+    const spread = (values,digits) => values.every(Number.isFinite)
+      ? (Math.max(...values) - Math.min(...values)).toFixed(digits) : null;
+    // Match the rounded numbers a reader can actually compare on the poster.
+    return {
+      draft, date:game.game_date, dateLabel:formatGameDate(game.game_date), time:hours(game),
+      field:game.field || '', teams:shared, bench:waitlist.map(p=>p.full_name),
+      ratingGap:spread(shared.map(t=>t.rating === null ? null : Number(t.rating)), 2),
+      ageGap:spread(means, 1)
+    };
+  }
+
+  function ManagerTeamShare({ game, teams, roster, waitlist, peerAverages, draft = false }) {
     const summaries = teamAverages(teams, peerAverages);
     const averages = summaries?.some(team => team.count >= 2) && summaries.map(team => team.label);
+    const poster = window.LeagueLineupShare && lineupPoster(game, teams, roster, waitlist, summaries, draft);
     const note = peerAverages === null ? 'טוען ממוצעי שחקנים…'
       : !summaries ? 'ממוצעי השחקנים אינם זמינים כרגע.'
       : !averages ? 'ממוצע יוצג כשיהיו בקבוצה לפחות שני שחקנים מדורגים.'
@@ -252,6 +279,7 @@ window.LeagueMatchUI = function (helpers) {
       averages && h('div', { className:'yfm-shared-scores', 'aria-live':'polite' },
         teams.map((team,i) => h('div', { key:i },
           h('span', null, team.name), h('strong', null, h('bdi', null, averages[i]))))),
+      poster && h(window.LeagueLineupShare, { poster }),
       (draft || averages) && h('div', { className:'yfm-row' },
         draft && h(WhatsAppLink, { label:'שתף טיוטה בוואטסאפ',
           text:lineupMessage(game, teams, waitlist, null, true) }),
@@ -623,7 +651,7 @@ window.LeagueMatchUI = function (helpers) {
         : h('section', { className: 'yfm-published' },
           h('h4', null, 'הקבוצות למשחק'),
           isAdmin && props.peerAverages !== undefined &&
-            h(ManagerTeamShare, { game, teams, waitlist, peerAverages:props.peerAverages }),
+            h(ManagerTeamShare, { game, teams, roster, waitlist, peerAverages:props.peerAverages }),
           window.LeagueTeamPitch
             ? h(window.LeagueTeamPitch, { teams, roster:isAdmin ? roster : undefined, isAdmin:!!isAdmin })
             : h(TeamsView, { teams, showRatings: false }),
@@ -694,7 +722,7 @@ window.LeagueMatchUI = function (helpers) {
           h('p', { className: 'yfm-note' }, formatGameDate(game.game_date), ' · ', active.length, ' שחקנים')),
         h('button', { className: 'yfm-close', type: 'button', 'aria-label': 'סגירה', onClick: onClose, disabled: saving }, '×')),
       h('div', { className: 'yfm-preview' },
-        !disabled && h(ManagerTeamShare, { game, teams:teams.map(publicTeam), draft:true,
+        !disabled && h(ManagerTeamShare, { game, teams:teams.map(publicTeam), roster:active, draft:true,
           peerAverages, waitlist:roster.slice(active.length).concat(waitlist) }),
         h('p', { role: 'status', className: 'yfm-help' },
           selected ? 'בחרו שחקן מקבוצה אחרת להחלפה עם ' + selected.player.name : 'להחלפה ידנית בחרו שני שחקנים מקבוצות שונות.'),

@@ -1,0 +1,45 @@
+.yls-launch,.yls-actions > *,.yls-failed button {
+  display:flex;align-items:center;justify-content:center;gap:7px;
+  min-height:46px;padding:9px 12px;border-radius:10px;
+  font-size:15px;font-weight:800;line-height:1.3;text-align:center;
+}
+.yls-launch,.yls-actions .yls-share,.yls-failed button {
+  background:#baf554;color:#132509;border:1px solid #baf554;
+}
+.yls-launch {width:100%}
+.yls-launch svg,.yls-dialog svg {flex:none}
+.yls-launch:hover,.yls-actions .yls-share:hover,.yls-failed button:hover {background:#d3ff82}
+.yls-dialog {
+  background:#151b17;color:#f5fbf6;border:1px solid #3d4c40;
+  border-radius:17px;overflow:auto;overscroll-behavior:contain;
+  width:min(96vw,610px);max-width:none;max-height:95vh;max-height:95dvh;
+  margin:auto;padding:0;line-height:1.4;
+}
+.yls-dialog[open] {display:flex;flex-direction:column}
+.yls-dialog::backdrop {background:#020703dc;backdrop-filter:blur(3px)}
+body:has(.yls-dialog[open]) {overflow:hidden}
+.yls-top {flex:none;display:flex;align-items:center;justify-content:space-between;padding:5px 12px 5px 16px}
+.yls-top strong {font-size:18px;line-height:1.3}
+.yls-top button {display:grid;place-items:center;padding:0;width:44px;height:44px;border-radius:50%;flex:none}
+.yls-top button:hover {background:#2e3b31}
+.yls-preview {display:flex;justify-content:center;min-height:0;background:#090e0b}
+.yls-dialog .yls-preview img {
+  display:block;width:100%;height:auto;max-height:66vh;max-height:66dvh;object-fit:contain;
+}
+.yls-dialog p {color:#c9d6cc;font-size:14px;margin:0;text-align:center}
+.yls-dialog p[role=status] {padding:24px 16px}
+.yls-dialog p[role=alert] {color:#ffbe9e}
+.yls-bottom,.yls-failed {flex:none;display:grid;gap:10px;padding:12px}
+.yls-actions {display:flex;flex-wrap:wrap;gap:8px}
+.yls-actions > * {flex:1 1 130px}
+.yls-actions .yls-download {background:#253128;color:#e6f5e9;border:1px solid #4f6755;text-decoration:none}
+.yls-actions .yls-download:only-child {background:#baf554;color:#132509;border-color:#baf554}
+.yls-actions button:disabled {opacity:.65}
+.yls-dialog :focus-visible,.yls-launch:focus-visible {outline:2px solid #e0ff92;outline-offset:2px}
+@media(max-width:390px){
+  .yls-actions > * {font-size:14px;gap:5px;padding-inline:6px}
+  .yls-top strong {font-size:16px}
+}
+@media(max-height:530px){
+  .yls-preview {min-height:96px}
+}
