@@ -197,6 +197,53 @@ window.LeagueMatchUI = function (helpers) {
     };
   }
 
+  function lineupMessage(game, teams, waitlist, averages = null, draft = false) {
+    const bench = waitlist.length ? '\n\n*ספסל · רשימת המתנה*\n' +
+      waitlist.map((p, i) => (i + 1) + '. ' + p.full_name).join('\n') : '';
+    return (draft ? '*טיוטה לחלוקה – ההרכב עשוי להשתנות*\n\n' : '') +
+      buildTeamsShareText({ ...game, teams }, teams, averages) + bench;
+  }
+
+  // Only use the explicit manager-only peer map. A missing player is different
+  // from a known player with no votes. Never substitute a weighted draw score.
+  function teamAverages(teams, peers) {
+    if (!(peers instanceof Map)) return null;
+    const values = [];
+    for (const team of teams) {
+      let count = 0, sum = 0;
+      for (const { id } of team.players) {
+        const value = peers.get(id);
+        if (value === null) continue;
+        if (!Number.isFinite(value) || value < 1 || value > 5) return null;
+        count++;
+        sum += value;
+      }
+      // One rated player would reveal an individual score.
+      values.push({ count, label: !count ? 'טרם דורג' : count === 1 ? 'אין מספיק דירוגים' : balance.formatRating(sum / count) });
+    }
+    return values;
+  }
+
+  function ManagerTeamShare({ game, teams, waitlist, peerAverages, draft = false }) {
+    const summaries = teamAverages(teams, peerAverages);
+    const averages = summaries?.some(team => team.count >= 2) && summaries.map(team => team.label);
+    const note = peerAverages === null ? 'טוען ממוצעי שחקנים…'
+      : !summaries ? 'ממוצעי השחקנים אינם זמינים כרגע.'
+      : !averages ? 'ממוצע יוצג כשיהיו בקבוצה לפחות שני שחקנים מדורגים.'
+      : 'הממוצעים לשיתוף מבוססים על דירוגי השחקנים בלבד. נדרשים לפחות שני שחקנים מדורגים בקבוצה.';
+    return h('div', { className:'yfm-team-share' },
+      peerAverages !== undefined && h('p', { className:'yfm-note' }, note),
+      averages && h('div', { className:'yfm-shared-scores', 'aria-live':'polite' },
+        teams.map((team,i) => h('div', { key:i },
+          h('span', null, team.name), h('strong', null, h('bdi', null, averages[i]))))),
+      (draft || averages) && h('div', { className:'yfm-row' },
+        draft && h(WhatsAppLink, { label:'שתף טיוטה בוואטסאפ',
+          text:lineupMessage(game, teams, waitlist, null, true) }),
+        averages && h(WhatsAppLink, {
+          label:draft ? 'שתף טיוטה עם ממוצעים בוואטסאפ' : 'שתף קבוצות עם ממוצעים בוואטסאפ',
+          text:lineupMessage(game, teams, waitlist, averages, draft) })));
+  }
+
   function kickoff(start, end) {
     if (!start) return '';
     const [hour, minute] = start.split(':').map(Number);
@@ -518,8 +565,7 @@ window.LeagueMatchUI = function (helpers) {
     const joined = !isAdmin && (!!place || roster.some(p => p.id === me?.id));
     const teams = Array.isArray(game.teams) && game.teams.length ? game.teams.map(publicTeam) : null;
     const stale = teams && names(teams.flatMap(team => team.players || [])) !== names(roster);
-    const teamText = teams && !stale && (buildTeamsShareText({ ...game, teams }, teams) +
-      (waitlist.length ? '\n\n*ספסל · רשימת המתנה*\n' + waitlist.map((p, i) => (i + 1) + '. ' + p.full_name).join('\n') : ''));
+    const teamText = teams && !stale && lineupMessage(game, teams, waitlist);
     const status = started ? (isPast ? 'המשחק הסתיים' : 'המשחק התחיל')
       : game.status !== 'open' ? 'הרישום סגור'
       : scheduled ? 'ההרשמה תיפתח ב' + opening(game)
@@ -559,6 +605,8 @@ window.LeagueMatchUI = function (helpers) {
         ? h('p', { className: 'yfm-warning' }, 'רשימת השחקנים השתנתה. הקבוצות יופיעו לאחר חלוקה מחדש.')
         : h('section', { className: 'yfm-published' },
           h('h4', null, 'הקבוצות למשחק'),
+          isAdmin && props.peerAverages !== undefined &&
+            h(ManagerTeamShare, { game, teams, waitlist, peerAverages:props.peerAverages }),
           window.LeagueTeamPitch
             ? h(window.LeagueTeamPitch, { teams, roster:isAdmin ? roster : undefined, isAdmin:!!isAdmin })
             : h(TeamsView, { teams, showRatings: false }),
@@ -569,7 +617,7 @@ window.LeagueMatchUI = function (helpers) {
           waitlist.length > 0 && h(PlayerList, { players: waitlist, me, waiting: true })));
   }
 
-  function TeamSplitDialog({ game, roster, onClose, onSave }) {
+  function TeamSplitDialog({ game, roster, waitlist = [], peerAverages, onClose, onSave }) {
     const active = roster.slice(0, limit(game));
     const version = JSON.stringify([game.id, active.map(p => [p.id, p.full_name, p.rating, p.ratings_count, p.age])]);
     const createPreview = () => ({ version, teams: balance.split(active) });
@@ -629,6 +677,8 @@ window.LeagueMatchUI = function (helpers) {
           h('p', { className: 'yfm-note' }, formatGameDate(game.game_date), ' · ', active.length, ' שחקנים')),
         h('button', { className: 'yfm-close', type: 'button', 'aria-label': 'סגירה', onClick: onClose, disabled: saving }, '×')),
       h('div', { className: 'yfm-preview' },
+        !disabled && h(ManagerTeamShare, { game, teams:teams.map(publicTeam), draft:true,
+          peerAverages, waitlist:roster.slice(active.length).concat(waitlist) }),
         h('p', { role: 'status', className: 'yfm-help' },
           selected ? 'בחרו שחקן מקבוצה אחרת להחלפה עם ' + selected.player.name : 'להחלפה ידנית בחרו שני שחקנים מקבוצות שונות.'),
         window.LeagueTeamPitch ? h(window.LeagueTeamPitch, { teams, roster:active, isAdmin:true,

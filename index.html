@@ -381,6 +381,7 @@ img,video{max-width:100%;height:auto}
 <link rel="stylesheet" href="/matchday.css">
 <link rel="stylesheet" href="/team-pitch.css">
 <link rel="stylesheet" href="/peer-rating-share.css">
+<link rel="stylesheet" href="/match-reviews.css">
 <link rel="preload" as="image" href="/futsal-share.jpg" media="(min-width: 320px)">
 <link rel="stylesheet" href="/admin-alerts.css">
 <link rel="stylesheet" href="/rating-progress.css">
@@ -402,6 +403,7 @@ img,video{max-width:100%;height:auto}
 <script defer src="/resume.js"></script>
 <script defer src="/player-profile.js"></script>
 <script defer src="/profile-access.js"></script>
+<script defer src="/match-reviews.js"></script>
 </head>
 <body class="pitch-bg">
 <div id="root"><div class="min-h-screen relative"><header class="border-b border-lime-500/10"><div class="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between"><div class="cursor-pointer flex items-center gap-2"><div class="w-9 h-9 rounded-full bg-lime-400 flex items-center justify-center text-stone-950 text-xl">⚽</div><div><h1 class="text-2xl font-black leading-none font-display text-stone-100">ירכא ליג</h1><p class="text-[10px] text-lime-400 uppercase tracking-widest">YARKA LEAGUE</p></div></div><button class="text-stone-500 hover:text-lime-400 text-sm">🛡️ מנהלים</button></div></header><main class="max-w-5xl mx-auto">
@@ -2073,15 +2075,17 @@ return code === 'PGRST202' || code === 'PGRST205' || code === '42P01' || code ==
 function hasRating(p) {
 return p.ratings_count > 0 && p.rating !== null && p.rating !== undefined;
 }
-function buildTeamsShareText(game, teams) {
+function buildTeamsShareText(game, teams, averages = null) {
 const lines = [E_BALL + ' ירכא ליג · חלוקה לקבוצות – ' + formatGameDate(game.game_date) + (game.start_time ? ' ' + game.start_time : '')];
 if (game.field)
 lines.push(E_PIN + ' ' + game.field);
 teams.forEach((t, i) => {
 lines.push('');
 lines.push((['🟢 ', '🟡 ', '🔵 '][i] || '') + '*' + (t.name || TEAM_STYLES[i % TEAM_STYLES.length].name) + '*');
+if (averages) lines.push('⭐ ממוצע הקבוצה · ' + averages[i] + (/^[1-5]\.\d{2}$/.test(averages[i]) ? ' מתוך 5' : ''));
 (t.players || []).forEach((p, n) => lines.push((n + 1) + '. ' + p.name));
 });
+if (averages) lines.push('', '⭐ הממוצעים מבוססים על דירוגי השחקנים בלבד. שחקנים שטרם דורגו לא נכללים בממוצע.');
 lines.push('', '⚖️ החלוקה מתחשבת בגיל, בדירוג ובמספר השחקנים בכל קבוצה. השמות בכל קבוצה מופיעים לפי סדר האלף־בית.');
 return lines.join('\n');
 }
@@ -2361,7 +2365,7 @@ function RankingList({isAdmin,players,me,phone,onSaved,showToast,onOpenPlayer}) 
  return __h('section',{className:'league-ratings'},
    __h('div',{className:'league-rating-info'},
      __h('strong',null,isAdmin?'דירוג מנהל · משקל כפול':completed===targets.length?'דירגת את כולם! אפשר לערוך כל ציון':'הדירוגים שלי'),
-     __h('p',null,isAdmin?'לציון שלך יש משקל של שני ציוני שחקנים. כל שינוי מחליף את הציון הקודם.':'רק המנהל רואה את הממוצעים. אפשר לחזור ולשנות את הדירוג שלך.'),
+     __h('p',null,isAdmin?'לציון שלך יש משקל של שני ציוני שחקנים. דיווחי משחק שאישרת יכולים להוסיף עד 0.10 כוכב לדירוג המשוקלל.':'רק המנהל רואה את הממוצעים. אפשר לחזור ולשנות את הדירוג שלך.'),
      __h('p',null,'לחצו על כוכב או על חצי כוכב כדי לבחור ציון מ־1 עד 5.'),
      __h('div',{className:'league-rating-summary'},
        __h('details',null,__h('summary',null,'מה אומר כל ציון?'),
@@ -2465,6 +2469,8 @@ useEffect(()=>{
 const managing = isAdmin && manage;
 // All visible game cards share one manager-only progress request, even on a busy match day.
 const needProgress=managing && !standalone && !playerCard && !historyGame && (!!selectedGame || tab==='games');
+const needPeers=needProgress && (!!splitGame || games.some(g=>g.teams?.length));
+const peerAverages=window.useLeagueTeamPeers(supabase,needPeers?user?.id:null);
 useEffect(()=>{
  if(!needProgress){setRatingProgress(null);return;}
  let live=true, pending=false;
@@ -2775,7 +2781,7 @@ const showRating=()=>{ setTab('ranking');window.scrollTo(0,0); };
 const tabBtn=(id,label)=>__h('button',{onClick:()=>setTab(id),className:'league-tab'+(tab===id?' current':'')},label);
 const gameCard=x=>__h(GameCard,{
  key:x.game.id,...x,me,isAdmin:managing,attendanceDb:managing?supabase:null,onOpenPlayer:managing&&!selectedGame?openPlayer:null,reminderDb:managing?null:supabase,busy:busyGame===x.game.id,now,
- ratingProgress:managing?ratingProgress:null,onProgress:managing?onProgress:null,
+ ratingProgress:managing?ratingProgress:null,onProgress:managing?onProgress:null,peerAverages:managing?peerAverages:undefined,
  suppressPoll:managing && !!selectedGame && (alertKind==='opening'||alertKind==='opening_test'),
  onJoin:joinGame,onLeave:leaveGame,onDecline:declineGame,meDeclined:declines.includes(x.game.id),
  declinedCount:adminDeclines.filter(d=>d.game_id===x.game.id).length,
@@ -2810,6 +2816,7 @@ const management=()=>__h(React.Fragment,null,
  __h('button',{className:'league-progress-link',onClick:onProgress},'📊 מעקב דירוגים ושיתוף הקישור',' ←'),
  __h(window.LeaguePeerRatingShare,{db:supabase}),ranking()):__h(React.Fragment,null,
  __h('p',{className:'text-sm text-stone-300 mb-4'},'לשינוי שעת ההרשמה ולחלוקה לקבוצות, פתחו את ״ניהול המשחק״ בתאריך הרצוי.'),
+ __h(window.LeagueMatchReviews,{db:supabase,onApprove:loadPlayersOnly,onPlayer:openPlayer,showToast}),
  newGame(),upcoming.length===0 && blank('אין משחקים קרובים'),
  __h('div',{className:'space-y-4'},(more?upcoming:upcoming.slice(0,2)).map(gameCard)),
  upcoming.length>2 && __h('button',{className:'league-muted',onClick:()=>setMore(!more)},more?'הצג פחות':'הצג עוד '+(upcoming.length-2)+' משחקים'),
@@ -2849,7 +2856,7 @@ return __h('div',{className:'max-w-2xl mx-auto px-4 py-8'},
  managing && editGame && __h(EditGameDialog,{game:editGame,onClose:()=>setEditGame(null),
  onSave:(g,patch)=>updateGame(g,{...patch,opening_custom:!!g.opening_custom ||
    (g.opens_at?T.hm(g.opens_at):null)!==(patch.opens_at?T.hm(patch.opens_at):null)},'מועד המשחק עודכן')}),
- managing && splitEntry && __h(TeamSplitDialog,{game:splitEntry.game,roster:splitEntry.roster,onClose:()=>setSplitGame(null),onSave:saveTeams}));
+ managing && splitEntry && __h(TeamSplitDialog,{game:splitEntry.game,roster:splitEntry.roster,waitlist:splitEntry.waitlist,peerAverages,onClose:()=>setSplitGame(null),onSave:saveTeams}));
 
 }
 class ErrorBoundary extends React.Component {

@@ -10,19 +10,29 @@ Use the admin panel to edit a weekly series. Each series has a default local ope
 
 A daily database job extends a six-week schedule. The first 18 approved players to confirm form the active roster. Further confirmations go to the bench in order. Removing a player promotes the next substitute and invalidates a changed lineup. Three teams are balanced by ratings, age and team size. The draw minimizes gaps in average age and skill independently. A five-year age gap has the same weight as 0.2 rating stars. Missing ages are neutral for the draw and excluded from displayed averages. Foot preference does not affect the draw.
 
-Players provide their full name, WhatsApp number, age in years and preferred foot. Returning players complete any missing fields once. A reported age increments on the anniversary of the report. For older records with only a birth year, the organizer sees an estimate based on the calendar year. Public lineups and team announcements omit ages, foot preferences and ratings. The roster on each pitch is sorted by name. The manager toolbar keeps the poll or saved teams available for sharing and shows rating completion across the active roster and bench.
+Players provide their full name, WhatsApp number, age in years and preferred foot. Returning players complete any missing fields once. A reported age increments on the anniversary of the report. For older records with only a birth year, the organizer sees an estimate based on the calendar year. Public lineups and team announcements omit ages, foot preferences and individual ratings. The roster on each pitch is sorted by name. The manager toolbar keeps the poll or saved teams available for sharing and shows rating completion across the active roster and bench.
 
-Only the manager sees team averages and the spread between the highest and lowest average in each measure. The display calls gaps of up to 0.20 stars and 5 years high balance, then up to 0.40 stars and 10 years moderate balance. Larger gaps are flagged. Missing input is marked as partial. These labels do not affect the draw or manual swaps.
+After at least three players sign up, the manager can preview and share a draft before saving and locking a lineup. The draft is explicitly marked as subject to change. Neither sharing nor saving closes registration. When the active roster changes, the database clears the saved lineup. Both draft and published views offer optional WhatsApp team averages from `admin_team_peer_averages()`. Each rated teammate contributes one equally weighted peer mean. Omit unrated players, manager votes and performance bonuses. At least two rated teammates are required to display a numeric average for a team. The ordinary link continues to share names only.
+
+Only the manager sees weighted team averages and the spread between the highest and lowest average in each measure. The display calls gaps of up to 0.20 stars and 5 years high balance, then up to 0.40 stars and 10 years moderate balance. Larger gaps are flagged. Missing input is marked as partial. These labels do not affect the draw or manual swaps.
 
 A new player without a rating receives the roster average for the calculation, or 3 if no one has been rated.
 
 ## Player cards and attendance
 
-Open `/?profile=1` or הפרופיל שלי. An approved player uses the registered phone number for game signup, profile access and voting. The remember option keeps the phone number on that device. Phone lookup does not verify possession of the number. Anyone who knows it can access the player's card and edit their outgoing votes.
+Open `/?profile=1` or הפרופיל שלי. An approved player uses the registered phone number for game signup, profile access and voting. The remember option keeps the phone number on that device. Phone lookup does not verify possession of the number. Anyone who knows it can access the player's card, edit outgoing votes and submit a match report. Approving a report requires a separate manager session.
 
 A player can change their profile photo and optional position. Position has no weight in the draw. The database restricts changes to the registered phone number and access to received averages to the allowlisted manager. In כרטיסי שחקנים, the manager can open a private WhatsApp draft addressed to the selected player's registered mobile number. The draft contains the weighted average and requires manual sending.
 
 Use סימון נוכחות at kickoff or later to mark a registered player present or absent or clear the mark. Bench players can be marked present. Attendance is the fraction present among marked games. The cancellation rate divides withdrawals by marked games plus withdrawals. Declines, unmarked games and unused bench places do not count as absences. Rejoining supersedes a withdrawal. Withdrawals are tracked from the migration onward.
+
+## Match reports
+
+After kickoff and a present attendance mark, open הפרופיל שלי → משחקים קודמים → דיווח נתוני משחק. Each player can enter goals, assists, saves and wins for the session, each from 0 through 99. Players rotate roles, so all can enter saves. There is one editable report per participant per match, including substitutes who played. The history shows pending and approved reports. Career totals count eligible approved reports.
+
+Under משחקים → דיווחי משחק לאישור, managers can approve a specific revision or review and correct the data in the player profile. An edit by the player requires fresh approval. Stale approvals fail. Removing a present attendance mark invalidates approval. Raw data stays behind the existing phone or manager checks, with direct database access revoked for application users.
+
+For each eligible approved report the bonus is the lesser of 0.10 and `0.02 × (goals + assists) + 0.005 × saves + 0.01 × wins`. The mean of those bonuses is added once to a rated player's weighted vote average, with the result capped at 5. The vote count stays unchanged. Unrated players retain the draw's neutral fallback. Manager-only profile scores and future draws use this adjusted value. Neither peer-only WhatsApp option uses it.
 
 ## Registration reminders
 
@@ -40,7 +50,7 @@ Under דירוג, open טבלת דירוגים לשיתוף בוואטסאפ to 
 
 Players and managers choose 1 to 5 stars in half-star steps. An approved player's vote has weight 1. A vote saved from the manager's דירוג tab has weight 2. Each voter can update one score per target in that role. Votes from an unverified phone cannot acquire manager privileges. The original player votes remain ordinary votes.
 
-The database uses the full weighted mean for the draw. Only display values are rounded to two decimal places. The number of votes counts submissions independently of their weight. Supabase authorizes manager votes against the initial confirmed manager account in `league_rating_admins`. Newly created login accounts have no automatic voting privileges as a manager.
+The database uses the full weighted mean plus the approved performance bonus for the draw. Only display values are rounded to two decimal places. The number of votes counts submissions independently of their weight. Supabase authorizes manager votes against the initial confirmed manager account in `league_rating_admins`. Newly created login accounts have no automatic voting privileges as a manager.
 
 ## Manager notifications
 

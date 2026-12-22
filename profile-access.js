@@ -6,6 +6,27 @@
   if(location.hash.startsWith('#code='))history.replaceState(history.state,'',location.pathname+location.search);
   const action=(text,click)=>h('button',{type:'button',onClick:click,className:'league-muted'},text);
 
+  // Both the profile editor and the review queue submit the revision the person saw.
+  window.LeagueSaveReport=async function(db,params,game,stats) {
+    const fail=(code,message)=>Object.assign(new Error(message),{code});
+    let timer;
+    try {
+      const response=await Promise.race([
+        db.rpc('league_save_report',{...params,p_game:game.game_id,p_revision:game.report?.revision??0,p_stats:stats}),
+        new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error()),15000);})
+      ]);
+      const {error,data}=response;
+      if(error?.code==='42501')throw fail('42501','אין הרשאה לעדכן את הדיווח הזה.');
+      if(error?.code==='40001')throw fail('40001','הדיווח השתנה. יש לבדוק את הנתונים החדשים לפני האישור או השמירה.');
+      if(error?.code==='22023')throw fail('22023','לא ניתן לשמור. בדקו את הנוכחות ואת נתוני המשחק.');
+      if(error||data?.id!==params.p_player)throw new Error();
+      return data;
+    } catch(error) {
+      if(['40001','22023','42501'].includes(error?.code))throw error;
+      throw fail('network','לא התקבל אישור שמירה. רעננו את הדיווחים ובדקו את הנתונים.');
+    } finally { clearTimeout(timer); }
+  };
+
   window.LeagueProfilePanel=function LeagueProfilePanel({db,id,isAdmin,phone,onChange,onBack,onGame,onRate,onSignOut,showToast}){
     const [profile,setProfile]=useState(null);
     const [mode,setMode]=useState('loading');
@@ -35,7 +56,26 @@
       const timer=isAdmin?setInterval(refresh,60000):null;
       return ()=>{active=false;clearInterval(timer);window.removeEventListener('focus',refresh)};
     },[id,isAdmin,phone,rev,db]);
+    async function saveReport(game,stats) {
+      if(saving.current)throw Error('שמירה נוספת מתבצעת כרגע.');
+      generation.current++;
+      saving.current=true;
+      try {
+        const next=await window.LeagueSaveReport(db,params,game,stats);
+        setProfile(next);onChange?.(next);
+        showToast?.(isAdmin?'הדיווח אושר':'הדיווח נשמר ונשלח לאישור המנהל');
+        return true;
+      } catch(error) {
+        if(error.code==='42501')setMode('denied');
+        if(error.code==='40001'||error.code==='22023'){
+          showToast?.(error.message,'error');
+          retry(n=>n+1);
+        }
+        throw error;
+      } finally {saving.current=false;}
+    }
     async function save(patch) {
+      if(saving.current)throw Error('שמירה נוספת מתבצעת כרגע.');
       generation.current++;
       saving.current=true;
       try{
@@ -51,7 +91,7 @@
       mode==='loading'?h('p',{role:'status'},'טוען פרופיל…'):
       mode==='denied'?h('p',{role:'alert'},isAdmin?'אין הרשאה לפרופיל הזה.':'יש להיכנס עם מספר הטלפון של שחקן מאושר.'):
       mode==='failed'?h('div',{role:'alert'},'לא הצלחנו לטעון את הפרופיל.',action('נסו שוב',()=>retry(n=>n+1))):
-        h(window.LeaguePlayerProfile,{profile,isAdmin,onBack,onRate,onGame,showToast,onSave:save}),
+        h(window.LeaguePlayerProfile,{profile,isAdmin,onBack,onRate,onGame,showToast,onSave:save,onSaveReport:saveReport}),
       !isAdmin&&action('החלפת שחקן',onSignOut));
   };
 })();

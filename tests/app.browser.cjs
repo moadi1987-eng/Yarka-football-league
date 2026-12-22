@@ -35,10 +35,26 @@ async rpc(name,args){
    return {data:state.member};
  }
  if(['league_redeem_code','league_request_code','league_forget_device','admin_profile_code'].includes(name))throw Error('Obsolete player code RPC');
- if(name==='league_profile'||name==='league_save_profile'){
+ if(name==='admin_team_peer_averages'){
+   if(!state.admin)return {error:{code:'42501'}};
+   return {data:players.map(({id})=>({player_id:id,peer_average:3.25}))};
+ }
+ if(name==='admin_pending_match_reports'){
+   if(!state.admin)return {error:{code:'42501'}};
+   const g=state.history?.[0];
+   return {data:g?.report&&!g.report.approved?[{player_id:state.member.id,full_name:state.member.full_name,...g,...g.report}]:[]};
+ }
+ if(['league_profile','league_save_profile','league_save_report'].includes(name)){
    if(args.p_admin?!state.admin:args.p_access!=='0501234567')return {error:{code:'42501'}};
    if(name==='league_save_profile')state.patch=args.p_patch;
-   const profile={...players.find(t=>t.id===args.p_player),created_at:'2026-05-03',age:29,phone:'0501234567',history:[],peer_count:14,rated_count:2,...state.patch};
+   if(name==='league_save_report'){
+     state.lastSave=args;
+     const g=state.history?.find(t=>t.game_id===args.p_game);
+     if(!g||!g.can_report)return {error:{code:'22023'}};
+     if(args.p_revision!==(g.report?.revision||0))return {error:{code:'40001'}};
+     g.report={...args.p_stats,approved:args.p_admin,revision:args.p_revision+1};
+   }
+   const profile={...players.find(t=>t.id===args.p_player),created_at:'2026-05-03',age:29,phone:'0501234567',history:structuredClone(state.history||[]),peer_count:14,rated_count:2,...state.patch};
    if(!args.p_admin){delete profile.rating;delete profile.ratings_count;}
    return {data:profile};
  }
@@ -157,12 +173,22 @@ test('a game link, returning player, rating, cancellation and dashboard work tog
  await preview.getByText('למנהל בלבד').waitFor();
  assert.equal(await preview.locator('.yfpitch-team').count(),3);
  assert.equal(await preview.locator('.yfpitch-team .yfpitch-stats').filter({hasText:/גיל ממוצע\s*29\.0/}).count(),3);
+ const draft=new URL(await preview.getByRole('link',{name:/טיוטה עם ממוצעים/}).getAttribute('href')).searchParams.get('text');
+ assert.match(draft,/טיוטה/);
+ assert.equal(draft.match(/3\.25/g).length,3);
+ assert.match(draft,/דירוגי השחקנים בלבד/);
+ assert.equal(await p.evaluate(()=>scenario.updates.length),0);
  await p.getByRole('button',{name:/שמור ונעל/}).click();
  await p.getByRole('dialog').waitFor({state:'hidden'});
  assert.deepEqual(await p.evaluate(()=>scenario.updates.at(-1).num),[4,4,4]);
  const lineup=new URL(await card.getByRole('link',{name:'שתף קבוצות בוואטסאפ'}).first().getAttribute('href')).searchParams.get('text');
  assert.match(lineup,/גיל.*דירוג/);
  assert.match(lineup,/לפי סדר האלף־בית/);
+ const withMeans=new URL(await card.getByRole('link',{name:/קבוצות עם ממוצעים/}).getAttribute('href')).searchParams.get('text');
+ assert.equal(withMeans.match(/3\.25/g).length,3);
+ assert.doesNotMatch(withMeans,/טיוטה|29\.0|3\.50/);
+ assert.doesNotMatch(lineup,/3\.25/);
+ assert.equal(await p.evaluate(()=>testdb.games[0].status),'open');
  assert.doesNotMatch(lineup,/3\.50|29\.0|★/);
  assert.deepEqual(errors,[]);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -626,4 +652,39 @@ test('home fixture recovers on reconnect, does not invent availability and keeps
  }
  await p.locator('[data-nav=players]').click();await p.locator('#player-phone-input').waitFor();
  assert.equal(new URL(p.url()).searchParams.has('game'),false);
+});
+
+test('match report goes from a private player profile to manager review, with stale approval blocked',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});
+ t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:340,height:810},timezoneId:'Asia/Jerusalem'});
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(3800);
+ const click=name=>p.getByRole('button',{name}).first().click();
+ await routeFixture(p);await p.goto(base);
+ await p.evaluate(()=>{scenario.history=[{game_id:'past',game_date:'2026-02-02',start_time:'20:00',end_time:'22:00',started:true,state:'present',can_report:true,report:null}]});
+ await click(/הפרופיל שלי/);
+ await p.locator('#player-phone-input').fill('0501234567');await click(/המשך/);
+ await click(/דיווח נתוני משחק/);
+ await click(/^הוספת שער$/);await click(/^הוספת בישול$/);
+ await p.getByLabel('הצלות',{exact:true}).fill('4');
+ await click(/^הוספת ניצחון$/);
+ await click(/^שמירת דיווח$/);
+ await p.getByText('ממתין לאישור',{exact:true}).first().waitFor();
+ assert.deepEqual(await p.evaluate(()=>scenario.lastSave),{p_player:'p12',p_access:'0501234567',p_admin:false,p_game:'past',p_stats:{goals:1,assists:1,saves:4,wins:1},p_revision:0});
+ assert.equal(await p.locator('.yfp-average,.yl-reviews').count(),0);
+ await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
+ await click(/ניהול$/);await click(/ניהול משחק בודד/);
+ const panel=p.locator('.yl-reviews');
+ await panel.getByRole('button',{name:/דיווחי משחק לאישור/}).click();
+ const approve=panel.getByRole('button',{name:/אישור הדיווח/});
+ await approve.waitFor();
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await p.evaluate(()=>Object.assign(scenario.history[0].report,{goals:2,revision:2}));
+ await approve.click();await panel.getByText(/הדיווח השתנה/).waitFor();
+ assert.equal(await p.evaluate(()=>scenario.history[0].report.approved),false);
+ await panel.locator('[data-revision="2"]').waitFor();await approve.click();
+ await approve.waitFor({state:'hidden'});
+ assert.deepEqual(await p.evaluate(()=>scenario.lastSave),{p_player:'p12',p_access:null,p_admin:true,p_game:'past',p_stats:{goals:2,assists:1,saves:4,wins:1},p_revision:2});
+ assert.equal(await p.evaluate(()=>scenario.history[0].report.approved),true);
+ assert.deepEqual(errors,[]);
 });

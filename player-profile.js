@@ -15,7 +15,11 @@
     edit: 'm15 5 4 4M4 20l4-1 13-13-4-4L4 15Z',
     camera: 'M3 7h4l2-3h6l2 3h4v13H3ZM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
     calendar: 'M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 15h3',
-    message: 'M4 17a9 9 0 1 1 3 3l-5 1ZM8 8q1 6 8 8l1-2-3-1-1 1m-5-6 2-1 1 3-1 1'
+    message: 'M4 17a9 9 0 1 1 3 3l-5 1ZM8 8q1 6 8 8l1-2-3-1-1 1m-5-6 2-1 1 3-1 1',
+    goals: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 8l4 3-1.5 4.5h-5L8 11zM12 8V4l3-1M8 11 4 9 2 12m7.5 3.5-2.5 3 .5 2m7-5.5 2.5 3-.5 2M16 11l4-2 2 3',
+    assists: 'M8 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM11 17h2a4 4 0 0 0 4-4V4m-5 5 5-5 5 5',
+    saves: 'M6 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v7l2-2a1.5 1.5 0 0 1 2 2l-6 7H8l-2-5z',
+    wins: 'M6 3h12v5a6 6 0 0 1-12 0zM6 5H2q0 7 5 7m11-7h4q0 7-5 7m-5 2v6m-4 1h8'
   };
   const icon = name => h('svg', { viewBox: '0 0 24 24', width: 19, height: 19, fill: 'none',
     stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
@@ -193,11 +197,11 @@
     // Never fall back to an unaddressed share sheet for a private score.
     const mobile = /^0(5\d{8})$/.exec(localPhone(phone));
     const draft = average && mobile && 'https://api.whatsapp.com/send/?phone=972' + mobile[1] +
-      '&text=' + encodeURIComponent('היי! הדירוג הממוצע שלך בירכא ליג הוא ' + average + ' מתוך 5 ⭐');
+      '&text=' + encodeURIComponent('היי! הדירוג המשוקלל שלך בירכא ליג הוא ' + average + ' מתוך 5 ⭐');
     const label = 'שליחת הדירוג בוואטסאפ אישי';
     return h('section', { className: 'yfp-card yfp-manager' },
       h('div', { className: 'yfp-row' },
-        h('div', null, h('h3', null, 'דירוג ממוצע'), h('p', { className: 'yfp-info' },
+        h('div', null, h('h3', null, 'דירוג משוקלל'), h('p', { className: 'yfp-info' },
           rated ? ratings_count === 1 ? 'דירוג אחד' : ratings_count + ' דירוגים' : 'עדיין אין דירוגים')),
         h('strong', { className: 'yfp-average', dir: 'ltr' }, rated ? average + ' ★' : '—')),
       draft ? h('a', { className: 'yfp-action yfp-share', href: draft, target: '_blank', rel: 'noopener noreferrer' },
@@ -233,6 +237,132 @@
         count === total ? 'עדכון דירוגים' : 'לדירוג שחקנים', icon('open')));
   }
 
+  const metrics = [
+    ['goals', 'שערים', 'שער'], ['assists', 'בישולים', 'בישול'],
+    ['saves', 'הצלות', 'הצלה'], ['wins', 'ניצחונות', 'ניצחון']
+  ];
+
+  function Metrics({ stats, totals }) {
+    return h('dl', { className: 'yfp-metrics' }, metrics.map(([key, label]) =>
+      h('div', { key }, h('dt', null, totals && icon(key), label),
+        h('dd', null, stats?.[key] ?? '—'))));
+  }
+
+  function Totals({ games, isAdmin, historyId }) {
+    const eligible = games.filter(game => game.can_report === true);
+    const reports = eligible.filter(game => game.report?.approved === true);
+    const stats = reports.length ? Object.fromEntries(metrics.map(([key]) =>
+      [key, reports.reduce((sum, game) => sum + game.report[key], 0)])) : null;
+    const count = reports.length === 1 ? 'דיווח מאושר אחד' : reports.length + ' דיווחים מאושרים';
+    return h('section', { className: 'yfp-card yfp-totals' },
+      h('div', { className: 'yfp-row' },
+        h('div', null, h('h3', null, 'נתוני משחק מצטברים'),
+          h('p', { className: 'yfp-info' }, reports.length ? count : 'אין עדיין דיווחים מאושרים')),
+        eligible.length > 0 && h('button', { type: 'button', className: 'yfp-action yfp-accent',
+          onClick: () => document.getElementById(historyId)?.focus() },
+        isAdmin ? 'לדיווחים' : 'לדיווח', icon('open'))),
+      h(Metrics, { stats, totals: true }),
+      !eligible.length && h('p', { className: 'yfp-note' }, 'הדיווח נפתח אחרי תחילת המשחק וסימון נוכחות על ידי המנהל.'),
+      h('details', { className: 'yfp-bonus' },
+        h('summary', null, 'תוספת לדירוג · עד 0.10 כוכב'),
+        h('p', { className: 'yfp-info' }, 'שחקן שכבר קיבל דירוג זכאי לתוספת. כל שער או בישול שווים 0.02, כל הצלה 0.005 וכל ניצחון 0.01.'),
+        h('p', { className: 'yfp-info' }, 'בכל משחק התוספת מוגבלת ל־0.10. לדירוג המשוקלל מצטרף ממוצע התוספות מהדיווחים המאושרים, עד לציון 5. טבלת הדירוגים לקבוצה כוללת רק את ציוני השחקנים.')));
+  }
+
+  function ReportForm({ game, onSaveReport, isAdmin, close }) {
+    // Keep the revision that was opened even if a background refresh replaces the profile.
+    const initial = useRef(game).current;
+    const stale = initial.report?.revision !== game.report?.revision;
+    const id = useId();
+    const heading = useRef(null);
+    window.React.useLayoutEffect(() => {
+      // Move focus into the new controls without summoning a phone keyboard.
+      heading.current?.focus({ preventScroll: true });
+      heading.current?.closest('form')?.scrollIntoView({ block: 'nearest' });
+    }, []);
+    const [values, setValues] = useState(() => Object.fromEntries(metrics.map(([key]) =>
+      [key, String(initial.report?.[key] ?? 0)])));
+    const unchanged = initial.report && (!isAdmin || initial.report.approved) &&
+      metrics.every(([key]) => values[key] === String(initial.report[key]));
+    const [error, setError] = useState(null);
+    const [saving, setSaving] = useState(false);
+    function change(key, value) {
+      setValues(current => ({ ...current, [key]: value }));
+      setError(null);
+    }
+    async function submit(event) {
+      event.preventDefault();
+      if (saving || stale || unchanged) return;
+      const invalid = metrics.find(([key]) => !/^\d{1,2}$/.test(values[key]));
+      if (invalid) {
+        setError({ key: invalid[0], message: 'הזינו מספר שלם בין 0 ל־99 בשדה ' + invalid[1] });
+        document.getElementById(id + invalid[0])?.focus();
+        return;
+      }
+      setSaving(true);
+      setError(null);
+      try {
+        const stats = Object.fromEntries(metrics.map(([key]) => [key, Number(values[key])]));
+        if (await onSaveReport(initial, stats)) close();
+        else setError({ message: 'שמירת הדיווח נכשלה. נסו שוב.' });
+      } catch (err) {
+        setError({ message: err.message || 'שמירת הדיווח נכשלה. נסו שוב.' });
+      } finally {
+        setSaving(false);
+      }
+    }
+    const alert = !saving && stale ? 'הדיווח עודכן בינתיים. סגרו את הטופס ופתחו אותו שוב.' : error?.message;
+    return h('form', { className: 'yfp-report-form', onSubmit: submit, noValidate: true,
+      'aria-label': 'נתוני המשחק', onKeyDown: e => { if (e.key === 'Escape' && !saving) close(); } },
+      h('fieldset', { disabled: saving || stale },
+        h('legend', { ref: heading, tabIndex: -1 }, 'נתוני המשחק'),
+        metrics.map(([key, label, unit]) => {
+          const value = Number(values[key]);
+          const invalid = error?.key === key;
+          const step = by => h('button', { type: 'button', className: 'yfp-action',
+            'aria-label': (by < 0 ? 'הפחתת ' : 'הוספת ') + unit,
+            disabled: !Number.isInteger(value) || value + by < 0 || value + by > 99,
+            onClick: () => change(key, String(value + by)) }, by < 0 ? '−' : '+');
+          return h('div', { className: 'yfp-counter', key },
+            h('label', { htmlFor: id + key }, icon(key), label),
+            h('div', { className: 'yfp-stepper', dir: 'ltr' },
+              step(-1),
+              h('input', { id: id + key, inputMode: 'numeric', autoComplete: 'off', required: true,
+                value: values[key], onFocus: e => e.target.select(), onChange: e => change(key, e.target.value),
+                'aria-invalid': invalid, 'aria-describedby': invalid ? id + 'error' : undefined }),
+              step(1)));
+        })),
+      h('p', { className: 'yfp-info' }, isAdmin ? 'השמירה מאשרת את נתוני המשחק.'
+        : 'הנתונים ייכללו בסיכום אחרי אישור המנהל. כל עריכה דורשת אישור מחדש.'),
+      alert && h('p', { id: id + 'error', className: 'yfp-error', role: 'alert' }, alert),
+      h('div', { className: 'yfp-row' },
+        h('button', { type: 'submit', disabled: saving || stale || unchanged, className: 'yfp-action yfp-report-save' },
+          saving ? 'שומר…' : isAdmin ? 'אישור הדיווח' : 'שמירת דיווח'),
+        h('button', { type: 'button', onClick: close, disabled: saving, className: 'yfp-action' }, 'ביטול')));
+  }
+
+  function GameReport({ game, isAdmin, onSaveReport }) {
+    const [open, setOpen] = useState(false);
+    const trigger = useRef(null);
+    const focus = useRef(false);
+    window.React.useLayoutEffect(() => {
+      if (!open && focus.current) trigger.current?.focus();
+      focus.current = false;
+    }, [open]);
+    const { report } = game;
+    const review = isAdmin && report && !report.approved;
+    return h('div', { className: 'yfp-report' },
+      open ? h(ReportForm, { game, isAdmin, onSaveReport, close: () => { focus.current = true; setOpen(false); } })
+        : h(window.React.Fragment, null,
+          report && h(Metrics, { stats: report }),
+          h('div', { className: 'yfp-row' },
+            report && h('span', { className: 'yfp-status', 'data-state': report.approved ? 'present' : 'waiting' },
+              report.approved ? 'דיווח מאושר' : 'ממתין לאישור'),
+            onSaveReport && h('button', { ref: trigger, type: 'button', className: 'yfp-action yfp-accent yfp-report-edit',
+              onClick: () => setOpen(true) }, icon('edit'),
+              review ? 'בדיקת דיווח' : report ? 'עריכת דיווח' : 'דיווח נתוני משחק'))));
+  }
+
   function Game({ game, onGame, next }) {
     const { game_date, start_time, end_time, state, place, team, field, started } = game;
     const bench = state === 'waiting' || (state === 'registered' && place > 0);
@@ -253,12 +383,13 @@
       onGame && icon('open'));
   }
 
-  function Games({ title, games, onGame }) {
+  function Games({ title, games, onGame, isAdmin, onSaveReport, historyId }) {
     const [expanded,setExpanded] = window.LeagueResume ? window.LeagueResume.useState('profile.'+title,false) : useState(false);
     return h('section', { className: 'yfp-card yfp-games' },
-      h('h3', null, title, ' ', h('span', { className: 'yfp-info' }, '(' + games.length + ')')),
+      h('h3', historyId ? { id: historyId, tabIndex: -1 } : null, title, ' ', h('span', { className: 'yfp-info' }, '(' + games.length + ')')),
       games.length ? h('ul', null, (expanded ? games : games.slice(0, 5)).map(game =>
-        h('li', { key: game.game_id }, h(Game, { game, onGame }))))
+        h('li', { key: game.game_id }, h(Game, { game, onGame }),
+          game.started && game.can_report === true && h(GameReport, { game, isAdmin, onSaveReport }))))
         : h('p', { className: 'yfp-info' }, 'אין עדיין משחקים קודמים'),
       games.length > 5 && h('button', { type: 'button', className: 'yfp-action yfp-more',
         'aria-expanded': expanded, onClick: () => setExpanded(!expanded) },
@@ -266,7 +397,8 @@
   }
 
   function Profile(props) {
-    const { profile, isAdmin, onBack, onGame } = props;
+    const { profile, isAdmin, onBack, onGame, onSaveReport } = props;
+    const historyId = useId();
     const [editing, setEditing] = useState(false);
     const edit = useRef(null);
     const wasEditing = useRef(false);
@@ -290,10 +422,11 @@
         isAdmin && h(ManagerRating, { profile }),
         next ? h(Game, { game: next, next: true, onGame })
           : h('p', { className: 'yfp-card yfp-empty' }, icon('calendar'), 'אין הרשמה למשחק קרוב'),
+        (onSaveReport || past.some(game => game.can_report)) && h(Totals, { games: past, isAdmin, historyId }),
         h(Attendance, { history }),
         h(Progress, { profile, isAdmin, onRate: props.onRate }),
         others.length > 0 && h(Games, { title: next ? 'משחקים קרובים נוספים' : 'משחקים קרובים', games: others, onGame }),
-        h(Games, { title: 'משחקים קודמים', games: past, onGame })));
+        h(Games, { title: 'משחקים קודמים', games: past, onGame, isAdmin, onSaveReport, historyId })));
   }
 
   // A different player or permission level must start with a fresh editor.

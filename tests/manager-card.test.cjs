@@ -26,7 +26,8 @@ before(async () => {
     const h = React.createElement;
     const { GameCard,TeamSplitDialog } = LeagueMatchUI({
       formatGameDate: () => 'יום רביעי · 23/12',
-      buildTeamsShareText: (game, teams) => teams.map(t => t.players.map(p=>p.name).join(', ')).join('\n'),
+      buildTeamsShareText: (game, teams, averages) => teams.map((t,i) =>
+        t.players.map(p=>p.name).join(', ') + (averages ? ' · '+averages[i] : '')).join('\n'),
       TEAM_STYLES: ['א׳','ב׳','ג׳'].map(name => ({name})), TeamsView: () => null
     });
     const root = ReactDOM.createRoot(document.querySelector('main'));
@@ -40,8 +41,8 @@ before(async () => {
       ratingProgress:report,onProgress:()=>window.progress=true,onOpenPlayer:id=>window.player=id,
       onSchedule:()=>{}, game
     };
-    window.draw = () => ReactDOM.flushSync(()=>root.render(h(TeamSplitDialog, {
-      game, roster:players.slice(0,18), onSave:async (_,teams)=>{window.lineups=teams;return true;}, onClose:()=>{}
+    window.draw = (extra={}) => ReactDOM.flushSync(()=>root.render(h(TeamSplitDialog, {
+      game, roster:players.slice(0,18), onSave:async (_,teams)=>{window.lineups=teams;return true;}, onClose:()=>{}, ...extra
     })));
     window.clearCard = () => ReactDOM.flushSync(()=>root.render(null));
     window.renderCard = (extra={}, second=false) => ReactDOM.flushSync(()=>root.render(h(React.Fragment,null,
@@ -178,4 +179,85 @@ test('preview pitch permits manual swaps and saves players in neutral order', as
   assert.ok(await page.evaluate(()=>lineups.every(t=>
     JSON.stringify(t.players)===JSON.stringify(LeagueBalance.publicOrder(t.players)) &&
     t.players.every(p=>Object.keys(p).length===2))));
+});
+
+const message = async link => new URL(await link.getAttribute('href')).searchParams.get('text');
+
+test('an open draw shares a labeled draft before locking, following edits and withholding stale drafts',async()=>{
+  await page.setViewportSize({width:320,height:620});
+  await page.evaluate(()=>{
+    window.lineups=null;
+    window.drawOpts={waitlist:players.slice(18,20),
+      peerAverages:new Map(players.map((p,i)=>[p.id,i===0?4.75:i>=18?1.11:3.25]))};
+    draw(drawOpts);
+  });
+  const draft=page.getByRole('link',{name:'שתף טיוטה בוואטסאפ',exact:true});
+  const withMeans=page.getByRole('link',{name:/טיוטה עם ממוצעים/});
+  const verify=async()=>{
+    const plain=await message(draft);
+    const rated=await message(withMeans);
+    assert.match(plain,/טיוטה/);
+    assert.doesNotMatch(plain,/3\.25|3\.50|4\.75/);
+    assert.match(rated,/טיוטה/);
+    assert.match(rated,/ספסל[\s\S]*שחקן 19[\s\S]*שחקן 20/);
+    assert.doesNotMatch(rated,/4\.75|1\.11/);
+    for (const line of rated.split('\n').filter(l=>/ · [0-9]/.test(l))) {
+      assert.ok(line.endsWith(line.match(/שחקן 1(?!\d)/) ? '3.50' : '3.25'));
+    }
+    assert.equal((rated.match(/3\.25/g)||[]).length,2);
+    assert.equal((rated.match(/3\.50/g)||[]).length,1);
+    return rated;
+  };
+  const before=await verify();
+  const teams=page.locator('.yfpitch-team');
+  await teams.nth(0).getByRole('button').first().click();
+  await teams.nth(1).getByRole('button').first().click();
+  assert.notEqual(await verify(),before);
+  assert.equal(await page.evaluate(()=>lineups),null);
+  assert.ok(await page.evaluate(()=>document.querySelector('.yfm-preview').scrollWidth<=document.querySelector('.yfm-preview').clientWidth));
+  await page.evaluate(()=>draw({...drawOpts,roster:players.slice(1,19)}));
+  assert.equal(await draft.count(),0);
+  assert.equal(await withMeans.count(),0);
+  await page.getByRole('button',{name:/ערבב/}).click();
+  assert.equal(await draft.count(),1);
+  await page.evaluate(()=>draw({...drawOpts,game:{...game,teams:LeagueBalance.split(players.slice(0,18))}}));
+  assert.equal(await page.getByRole('dialog').getByRole('link').count(),0);
+});
+
+test('published averages use peers only and never expose a single score or substitute',async()=>{
+  await page.evaluate(()=>{
+    const teams=Array.from({length:3},(_,i)=>({name:'קבוצה '+(i+1),avg:4.88,
+      players:players.slice(6*i,6*i+6).map(p=>({id:p.id,name:p.full_name,r:4.88}))}));
+    window.opts={game:{...game,teams,status:'closed'},peerAverages:
+      new Map(players.map(({id},i)=>[id,i===0?3.25:i===1?4.25:i===6?4.99:i>=18?2.99:null]))};
+    renderCard(opts);
+  });
+  const plain=page.getByRole('link',{name:'שתף קבוצות בוואטסאפ',exact:true});
+  const rated=page.getByRole('link',{name:/קבוצות עם ממוצעים/});
+  const text=await message(rated);
+  assert.match(text,/3\.75/);
+  assert.match(text,/אין מספיק דירוגים/);
+  assert.match(text,/טרם דורג/);
+  assert.doesNotMatch(text,/4\.88|3\.25|4\.25|4\.99|2\.99|טיוטה/);
+  assert.doesNotMatch(await message(plain),/3\.75|דירוג|טיוטה/);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.evaluate(()=>renderCard({...opts,peerAverages:new Map(opts.peerAverages).set('p0',4.75)}));
+  assert.match(await message(rated),/4\.50/);
+  assert.doesNotMatch(await message(rated),/3\.75/);
+  await page.evaluate(()=>renderCard({...opts,isAdmin:false}));
+  assert.equal(await rated.count(),0);
+  assert.doesNotMatch(await message(plain),/3\.75|4\.99/);
+  await page.evaluate(()=>renderCard({...opts,roster:players.slice(1,19)}));
+  assert.equal(await rated.count(),0);
+  await page.evaluate(()=>renderCard({...opts,peerAverages:false}));
+  assert.equal(await rated.count(),0);
+  assert.equal(await plain.count(),1);
+  await page.evaluate(()=>renderCard({...opts,peerAverages:new Map()}));
+  assert.equal(await rated.count(),0);
+  await page.evaluate(()=>renderCard({...opts,peerAverages:null}));
+  assert.match(await page.locator('.yfm-team-share').innerText(), /טוען/);
+  assert.equal(await rated.count(),0);
+  await page.evaluate(()=>renderCard({...opts,peerAverages:new Map(opts.peerAverages).set('p0',null)}));
+  assert.equal(await rated.count(),0);
+  assert.match(await page.locator('.yfm-team-share').innerText(), /שני שחקנים/);
 });
