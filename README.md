@@ -68,7 +68,11 @@ The database uses the full weighted mean plus the approved performance bonus for
 
 ## Manager notifications
 
-The bell is available on every screen while signed in as the manager. New player and member accounts, pending court requests and new game attendance generate inbox items. Automatically scheduled bookings and status updates do not. The inbox loads the last 60 entries, refreshes via Realtime and resynchronizes every 30 seconds while the page is visible. Opening a notification marks it as read and focuses the relevant card.
+The bell is available on every screen while signed in as the manager. New player and member accounts, pending court requests, game signups and withdrawals generate inbox items. The inbox loads the last 60 entries, refreshes via Realtime and resynchronizes every 30 seconds while the page is visible. Opening a notification marks it as read and focuses the relevant card.
+
+For each live game, managers receive a separate event for every entry and exit, including on the bench and when a manager changes the signup list. A repeated response leaves the list unchanged and generates no new event. A cancellation that brings a substitute into the roster produces one combined alert. It shows both names inside the manager screen and links to the WhatsApp draft while the substitute's answer is pending. If they decline, the original cancellation remains in the inbox and the next change is reported separately.
+
+Deploy the updated `league-admin-push` handler and website before applying `20261222190000_signup_activity.sql`. No past activity is replayed. The `yarka-admin-signup-activity` job retries unclaimed tickets for up to ten minutes. Opening the manager screen once updates the notification wording on already enrolled browsers.
 
 The database job `yarka-admin-openings` checks scheduled registration openings once per minute. Each eligible manager gets one inbox item per opening. When a game moves to a new future opening time, it is scheduled again. Previously open games are skipped at deployment. The alert opens the exact game, checks its current availability, and offers שליחה לקבוצה בוואטסאפ. The organizer selects the group and sends manually using regular WhatsApp. There is no automated WhatsApp delivery.
 

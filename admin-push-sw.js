@@ -17,6 +17,18 @@ const actions = new Map([
   ['bench', { action: 'review-place', title: 'לאישור הגעה' }]
 ]);
 
+// The original kind still controls the destination and buttons on every worker.
+const activityMessages = new Map([
+  ['signup', new Map([
+    ['bench_signup', '⚽ הרשמה חדשה לספסל המחליפים'],
+    ['withdrawal', 'שחקן מהסגל ביטל את ההרשמה למשחק.'],
+    ['bench_withdrawal', 'שחקן ביטל את ההרשמה לספסל המחליפים.']
+  ])],
+  ['promotion', new Map([
+    ['replacement', '⚽ שחקן ביטל את ההרשמה ומחליף עלה מהספסל לסגל. לחצו להכנת הודעה אישית בוואטסאפ.']
+  ])]
+]);
+
 function validId(id) {
   return typeof id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
 }
@@ -88,7 +100,7 @@ self.addEventListener('push', event => {
       ? '⚽ בדיקת התראה לפתיחת ההרשמה. לחצו להכנת הודעה לקבוצה בוואטסאפ.'
       : kind === 'promotion' && alert.test === true
       ? '⚽ בדיקה בלבד · דני ביטל ואורי עלה מהספסל. לחצו להכנת הודעה בוואטסאפ.'
-      : messages.get(kind),
+      : activityMessages.get(kind)?.get(alert.activity) ?? messages.get(kind),
     ...(action && self.Notification?.maxActions > 0 ? { actions: [action] } : {}),
     dir: 'rtl', lang: 'he',
     icon: '/league-icon.png',

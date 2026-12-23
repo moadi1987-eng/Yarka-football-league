@@ -342,6 +342,49 @@ test('worker handles real push and click events and never includes personal payl
   }
 });
 
+test('each roster and bench change opens its own private alert, with one WhatsApp action for a replacement', async () => {
+  const changes = [
+    ['signup', undefined, /הרשמה חדשה למשחק/],
+    ['signup', 'bench_signup', /הרשמה חדשה לספסל/],
+    ['signup', 'withdrawal', /ביטל.*למשחק/],
+    ['signup', 'bench_withdrawal', /ביטל.*לספסל/],
+    ['promotion', 'replacement', /ביטל.*מהספסל.*וואטסאפ/]
+  ];
+  for (const maxActions of [0, 2]) {
+    const w = worker([], maxActions);
+    for (const [index, [kind, activity, message]] of changes.entries()) {
+      const alertId = id.slice(0, -1) + index;
+      await w.push(JSON.stringify({ id: alertId, kind, activity, name: 'private', phone: 'private', url: 'https://evil.test' }));
+      assert.equal(w.notices.length, index + 1);
+      const { options } = w.notices[index];
+      assert.match(options.body, message);
+      assert.doesNotMatch(JSON.stringify(options), /private|evil/);
+      assert.equal(options.tag, 'league-alert-' + alertId);
+      if (maxActions && activity === 'replacement') {
+        assert.equal(options.actions.length, 1);
+        assert.equal(options.actions[0].action, 'share-promotion');
+        assert.match(options.actions[0].title, /וואטסאפ/);
+      } else assert.equal(options.actions, undefined);
+      await w.click(options.data);
+      assert.equal(w.opened[index], origin + '/?alert=' + alertId);
+    }
+    assert.deepEqual(w.requests, []);
+  }
+});
+
+test('activity markers cannot change player alerts or supply arbitrary notification text', async () => {
+  const w = worker([], 2);
+  await w.push(JSON.stringify({ id, kind: 'bench', activity: 'bench_withdrawal' }));
+  await w.push(JSON.stringify({ id, kind: 'signup', activity: 'replacement' }));
+  await w.push(JSON.stringify({ id, kind: 'signup', activity: 'private' }));
+  assert.match(w.notices[0].options.body, /נכנסת לסגל/);
+  assert.equal(w.notices[0].options.actions[0].action, 'review-place');
+  for (const { options } of w.notices.slice(1)) {
+    assert.equal(options.body, 'הרשמה חדשה למשחק');
+    assert.equal(options.actions, undefined);
+  }
+});
+
 test('a reminder uses only a validated same-origin game link and its fixed Hebrew message', async () => {
   const w = worker();
   await w.push(JSON.stringify({ kind: 'reminder', id, url: 'https://evil.test', body: 'private' }));

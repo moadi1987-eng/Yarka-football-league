@@ -23,9 +23,13 @@
     h('path', { d: 'M18.5 10a6.5 6.5 0 0 0-13 0c0 3.2-.7 4.5-2.1 6.2A1.1 1.1 0 0 0 4.3 18h15.4a1.1 1.1 0 0 0 .9-1.8c-1.4-1.7-2.1-3-2.1-6.2ZM10 20.5a2.5 2.5 0 0 0 4 0M12 2v1.4' }));
   }
 
+  function hasDraft(item) {
+    return item.kind === 'opening' || (['promotion', 'replacement'].includes(item.kind) && item.status !== 'confirmed');
+  }
+
   function Toast({ item, onOpen, onDismiss }) {
     const { createElement: h, useEffect, useRef, useState } = window.React;
-    const opening = item.kind === 'opening' || (item.kind === 'promotion' && item.status !== 'confirmed');
+    const draft = hasDraft(item);
     const [focused, setFocused] = useState(false);
     const [hovered, setHovered] = useState(false);
     const dismiss = useRef(onDismiss);
@@ -47,8 +51,8 @@
     h('div', { role: 'status', 'aria-atomic': true, className: 'yfa-message' },
       h('strong', null, item.title),
       item.body && h('p', null, item.body)),
-    h('button', { type: 'button', className: 'yfa-open', 'aria-label': opening ? 'הכנת הודעה לוואטסאפ' : 'פתיחת ההתראה',
-      onClick: () => onOpen(item) }, opening ? 'לוואטסאפ' : 'פתיחה'),
+    h('button', { type: 'button', className: 'yfa-open', 'aria-label': draft ? 'הכנת הודעה לוואטסאפ' : 'פתיחת ההתראה',
+      onClick: () => onOpen(item) }, draft ? 'לוואטסאפ' : 'פתיחה'),
     h('button', { type: 'button', className: 'yfa-close', 'aria-label': 'סגירת ההתראה',
       onClick: () => onDismiss() }, '×'));
   }
@@ -141,8 +145,7 @@
               !item.read && h('span', { className: 'yfa-dot', role: 'img', 'aria-label': 'לא נקראה' }),
               h('strong', null, item.title),
               item.body && h('span', null, item.body),
-              (item.kind === 'opening' || (item.kind === 'promotion' && item.status !== 'confirmed')) &&
-                h('span', { className: 'yfa-draft' }, 'הכנת הודעה לוואטסאפ ←'),
+              hasDraft(item) && h('span', { className: 'yfa-draft' }, 'הכנת הודעה לוואטסאפ ←'),
               Number.isFinite(date) && h('time', { dateTime: item.created_at, dir: 'ltr' }, timestamp.format(date))));
         }))));
 

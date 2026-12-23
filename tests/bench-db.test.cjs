@@ -503,4 +503,186 @@ test('bench promotions, private notifications and arrival confirmation', async t
       await assert.rejects(rpc('league_attendance_roster', started), denied);
     });
   });
+
+  await t.test('manager activity for every roster and bench change', async t => {
+    // Install over real queues, with an ineligible player at the front of each.
+    // Existing signups must not cause a burst of alerts on deployment.
+    await db.exec(`
+      grant insert on game_signups to authenticated;
+      insert into games(id,game_date,start_time,end_time,max_players)
+        select ('00000000-0000-4000-8000-' || lpad((100+i)::text,12,'0'))::uuid,
+          (now() at time zone 'Asia/Jerusalem')::date+i,'11:00','12:00',
+          case when i=17 then 24 else 18 end
+        from generate_series(16,28) i;
+      insert into game_signups(game_id,player_id)
+        select g.id,p.id from games g cross join players p
+        where g.id between '${game(16)}' and '${game(28)}'
+          and (p.status='blocked' or p.id<=case
+            when g.id in ('${game(16)}','${game(21)}') then '${id(17)}'::uuid
+            when g.id='${game(17)}' then '${id(23)}'::uuid else '${id(20)}'::uuid end)
+        order by g.id,(p.status='blocked') desc,p.id;
+      delete from admin_alerts;
+      delete from net.calls;
+    `);
+    await db.exec(migration('20261222190000_signup_activity.sql'));
+    await as('authenticated');
+    assert.deepEqual(await rows('select * from admin_recent_alerts()'), []);
+    assert.deepEqual(await deliveries(), []);
+
+    const join = (g,p) => rpc('game_join',phone(p),game(g));
+    const leave = (g,p) => rpc('game_leave',phone(p),game(g));
+    const decline = (g,p) => rpc('league_decline',phone(p),game(g));
+    const add = (g,p) => rows('insert into game_signups(game_id,player_id) values ($1,$2)', [game(g),id(p)]);
+    const seen = new Set();
+    async function expectActivity(g, expected, device) {
+      await as('authenticated');
+      const notices = (await rows('select * from admin_recent_alerts() where target_id=$1', [game(g)]))
+        .filter(a => !seen.has(a.id));
+      assert.deepEqual(notices.map(a => [a.kind,a.name]).sort(), expected.sort());
+      const pushes = notices.map(({kind,id}) => ({kind,id,subscription:manager}));
+      if (device) pushes.push({kind:'bench',id:game(g),subscription:device});
+      const byId = (a,b) => a.id.localeCompare(b.id);
+      assert.deepEqual((await deliveries()).sort(byId), pushes.sort(byId));
+      for (const {id} of notices) seen.add(id);
+      return notices;
+    }
+
+    for (const [g, cap] of [[16,18], [17,24]]) {
+      await t.test(`at capacity ${cap}, distinguish the final spot, bench, repeat requests and rejoining`, async () => {
+        await as('anon');
+        await decline(g,cap+1);
+        await leave(g,cap+1);
+        await expectActivity(g, []);
+        await as('anon');
+        for (let i=0; i<2; i++) {
+          await join(g,cap);
+          await join(g,cap+1);
+        }
+        await expectActivity(g, [['signup',`Player ${cap}`], ['bench_signup',`Player ${cap+1}`]]);
+        await as('anon');
+        await decline(g,cap+1);
+        await decline(g,cap+1);
+        await leave(g,cap);
+        await leave(g,cap);
+        await expectActivity(g, [['bench_withdrawal',`Player ${cap+1}`], ['withdrawal',`Player ${cap}`]]);
+        await as('anon');
+        await join(g,cap+1);
+        await join(g,cap);
+        await expectActivity(g, [['signup',`Player ${cap+1}`], ['bench_signup',`Player ${cap}`]]);
+      });
+    }
+
+    await t.test('one combined cancellation and promotion for the manager, plus the substitute’s own push', async () => {
+      const device = browser(19);
+      await as('anon');
+      await subscribe(18,19,device);
+      await decline(18,1);
+      const [notice] = await expectActivity(18, [['replacement','Player 1 ביטל · Player 19 נכנס מהספסל']], device);
+      assert.equal(notice.status,'pending');
+      await rpc('league_dispatch_bench',game(18));
+      await expectActivity(18, []);
+      await as('anon');
+      await assert.rejects(rows('select * from admin_recent_alerts($1)',[notice.id]), denied);
+      await assert.rejects(rpc('league_dispatch_activity'),denied);
+      await as('authenticated',98);
+      assert.deepEqual(await rows('select * from admin_recent_alerts($1)',[notice.id]), []);
+      assert.deepEqual(await rows('select * from admin_alerts where id=$1',[notice.id]), []);
+      await assert.rejects(rpc('admin_push_claim',id(77)),denied);
+      await assert.rejects(rpc('league_dispatch_activity'),denied);
+    });
+
+    await t.test('immediate confirmation keeps the manager’s cancellation but suppresses the player reminder', async () => {
+      await as('anon');
+      await subscribe(19,19,browser(19));
+      await leave(19,2);
+      const offer = await mine(19,19);
+      await answer(19,19,offer.id,true);
+      const [notice] = await expectActivity(19, [['replacement','Player 2 ביטל · Player 19 נכנס מהספסל']]);
+      assert.equal(notice.status,'confirmed');
+    });
+
+    await t.test('a rapid refusal preserves the original cancellation and alerts the next substitute only', async () => {
+      await as('anon');
+      await subscribe(20,19,browser(19));
+      await subscribe(20,20,browser(20));
+      await leave(20,3);
+      const offer = await mine(20,19);
+      await answer(20,19,offer.id,false);
+      await expectActivity(20, [
+        ['withdrawal','Player 3'], ['replacement','Player 19 ביטל · Player 20 נכנס מהספסל']
+      ], browser(20));
+    });
+
+    await t.test('manual additions and removals reach the acting manager too', async () => {
+      await as('authenticated');
+      await add(21,18);
+      await add(21,19);
+      await expectActivity(21, [['signup','Player 18'],['bench_signup','Player 19']]);
+      await as('authenticated');
+      await remove(21,19);
+      await remove(21,18);
+      await expectActivity(21, [['bench_withdrawal','Player 19'],['withdrawal','Player 18']]);
+    });
+
+    await t.test('expanding to four teams promotes players without reporting a cancellation', async () => {
+      await as('authenticated');
+      await rows('update games set max_players=24 where id=$1', [game(22)]);
+      await expectActivity(22, [['promotion','Player 19'],['promotion','Player 20']]);
+    });
+
+    await t.test('a bench cancellation survives an immediate rejoin before push delivery', async () => {
+      await as('anon');
+      await leave(25,20);
+      await join(25,20);
+      await expectActivity(25, [['bench_withdrawal','Player 20'],['bench_signup','Player 20']]);
+    });
+
+    await t.test('offline changes survive a retry and each activity is dispatched only once', async () => {
+      await db.exec("set test.network='offline'");
+      await as('anon');
+      await join(26,21);
+      await leave(26,21);
+      await join(26,21);
+      await leave(26,1);
+      assert.deepEqual(await deliveries(), []);
+      await db.exec("set test.network='online'");
+      await rpc('league_dispatch_activity');
+      await rpc('league_dispatch_activity');
+      const [queued] = await rows('select count(*)::int as total, count(distinct payload)::int as unique from net.calls');
+      assert.deepEqual(queued, { total:4, unique:4 });
+      await expectActivity(26, [
+        ['bench_signup','Player 21'], ['bench_withdrawal','Player 21'], ['bench_signup','Player 21'],
+        ['replacement','Player 1 ביטל · Player 19 נכנס מהספסל']
+      ]);
+      await rpc('league_dispatch_activity');
+      await expectActivity(26, []);
+    });
+
+    await t.test('past, cancelled and paused matches cannot generate new activity', async () => {
+      await rows('update games set cancelled=true where id=$1',[game(23)]);
+      await rows('update games set series_paused=true where id=$1',[game(24)]);
+      for (const g of [-1,23,24]) {
+        await as('authenticated');
+        await add(g,21);
+        await remove(g,1);
+        await expectActivity(g, []);
+      }
+    });
+
+    await t.test('cancelling or pausing a match suppresses activity already in flight', async () => {
+      for (const [g, flag] of [[27,'cancelled'], [28,'series_paused']]) {
+        await as('anon');
+        await subscribe(g,19,browser(19));
+        await join(g,21);
+        await leave(g,20);
+        await leave(g,1);
+        await as();
+        assert.equal((await rows('select * from net.calls')).length, 4);
+        await rows('update games set ' + flag + '=true where id=$1', [game(g)]);
+        assert.deepEqual(await deliveries(), []);
+        await rpc('league_dispatch_activity');
+        assert.deepEqual(await deliveries(), []);
+      }
+    });
+  });
 });

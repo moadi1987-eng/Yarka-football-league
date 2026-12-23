@@ -1,7 +1,12 @@
 // One private inbox for the whole admin session, independent of the current screen.
 (() => {
   'use strict';
-  const titles = { member: 'משתמש חדש באתר', player: 'שחקן חדש בליגה', booking: 'בקשה חדשה לשריון המגרש', signup: 'הרשמה חדשה למשחק', opening: '⚽ ההרשמה נפתחה' };
+  const titles = { member: 'משתמש חדש באתר', player: 'שחקן חדש בליגה', booking: 'בקשה חדשה לשריון המגרש' };
+  const gameTitles = {
+    signup: 'הרשמה חדשה למשחק', bench_signup: 'הרשמה חדשה לספסל',
+    withdrawal: 'ביטול הרשמה למשחק', bench_withdrawal: 'ביטול הרשמה לספסל',
+    opening: '⚽ ההרשמה נפתחה', promotion: '⚽ שחקן עלה מהספסל', replacement: '⚽ ביטול הרשמה וכניסת מחליף'
+  };
 
   function describe(row) {
     if (row.kind === 'promotion_test') {
@@ -12,14 +17,11 @@
       return { ...describe({ ...row, kind: 'opening' }), test: true, title: '⚽ בדיקת התראה לפתיחת ההרשמה' };
     }
     const when = row.game_date && row.game_date.split('-').slice(1).reverse().join('/');
-    if (row.kind === 'promotion') {
-      const confirmed = row.status === 'confirmed';
-      return { ...row, read: !!row.read_at, title: confirmed ? '✓ המחליף אישר הגעה' : '⚽ שחקן עלה מהספסל',
-        body: [row.name,when,row.start_time?.slice(0,5)].filter(Boolean).join(' · ') };
-    }
-    const info = row.kind === 'signup' || row.kind === 'opening' ? [when, row.start_time?.slice(0,5)]
+    const confirmed = (row.kind === 'promotion' || row.kind === 'replacement') && row.status === 'confirmed';
+    const title = confirmed ? '✓ המחליף אישר הגעה' : gameTitles[row.kind] || titles[row.kind];
+    const info = gameTitles[row.kind] ? [when, row.start_time?.slice(0,5)]
       : row.status === 'pending' ? ['ממתין לאישור'] : [];
-    return { ...row, read: !!row.read_at, title: titles[row.kind], body: [row.name,...info].filter(Boolean).join(' · ') };
+    return { ...row, read: !!row.read_at, title, body: [row.name,...info].filter(Boolean).join(' · ') };
   }
 
   window.LeagueAdminAlerts = function LeagueAdminAlerts({db, userId, onOpen, showToast}) {
@@ -77,14 +79,15 @@
             if (extra.error) throw extra.error;
             if (extra.data?.length) selected = describe(extra.data[0]);
           }
-          const unread = new Set(rows.filter(r=>!r.read).map(r=>r.id));
+          const unread = new Map(rows.filter(r=>!r.read).map(r=>[r.id,r]));
           const recent = rows.filter(r=>!r.read && !seen.has(r.id) && r.id!==requested);
           seen = new Set(rows.map(r=>r.id));
           try {localStorage.setItem(key, JSON.stringify([...seen]));} catch {}
           setItems(rows);
           // Catch up with one popup after an absence, keep all others in the bell.
           const incoming = first ? (requested ? [] : recent.slice(0,1)) : recent.reverse();
-          setQueue(old=>old.filter(a=>unread.has(a.id)).concat(incoming));
+          // A substitute may decline while the original popup is still visible.
+          setQueue(old=>old.map(a=>unread.get(a.id)).filter(Boolean).concat(incoming));
           first = false;
           setError(false);
           if (requested) {

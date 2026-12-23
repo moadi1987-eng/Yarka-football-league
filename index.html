@@ -899,7 +899,8 @@ const [eventId,setEventId] = useState(()=>initial?.view==='home'?initial.data?.e
 const eventDetail=view==='home' && eventId && registrations.find(r=>r.id===eventId && r.status!=='archived');
 const [notifyDialog, setNotifyDialog] = useState(null);
 const [rejectDialog, setRejectDialog] = useState(null);
-const gameAlerts=['opening','opening_test','promotion','promotion_test'];
+const gameAlerts=['opening','opening_test','promotion','promotion_test','replacement',
+ 'signup','bench_signup','withdrawal','bench_withdrawal'];
 const [focusAlert,setFocusAlert]=useState(()=>initial?.owner && initial.game && gameAlerts.includes(initial.opening)
  ? {kind:initial.opening,target:initial.game,view:'players'} : null);
 function openAlert(item) {
@@ -911,7 +912,7 @@ function openAlert(item) {
    window.scrollTo(0,0);
    return;
  }
- const hub=item.kind==='player'||item.kind==='signup';
+ const hub=item.kind==='player';
  setFocusAlert({kind:item.kind,target:item.target_id,view:hub?'players':'admin',nonce:Date.now()});
  if(hub) openGame(null,true);
  else {
@@ -923,8 +924,8 @@ function openAlert(item) {
 useEffect(()=>{
  if(!focusAlert||!authReady)return;
  if(!user || view!==focusAlert.view){setFocusAlert(null);return;}
- if(gameAlerts.includes(focusAlert.kind))return; // The manager screen loads just the selected game.
  const signup=focusAlert.kind==='signup';
+ if(!signup && gameAlerts.includes(focusAlert.kind))return;
  const id=(signup?'game-':'league-'+focusAlert.kind+'-')+focusAlert.target;
  let frame;
  const observer=new MutationObserver(find);
@@ -938,15 +939,13 @@ useEffect(()=>{
   observer.disconnect();
   clearTimeout(timeout);
   if(signup){
-   const past=card.closest('.league-past');
    const panel=card.querySelector('details.yfm-admin');
-   if(past)past.open=true;
    if(panel)panel.open=true;
   }
   frame=requestAnimationFrame(()=>{
    card.tabIndex=-1;
    card.focus({preventScroll:true});
-   card.scrollIntoView({block:'center'});
+   card.scrollIntoView({block:signup?'start':'center'});
   });
  }
  observer.observe(document.querySelector('main'),{childList:true,subtree:true});
@@ -2501,7 +2500,7 @@ useEffect(()=>{
 },[needProgress,user?.id]);
 
 
-const [more,setMore]=Resume.useState(scope+'more',alertKind==='signup');
+const [more,setMore]=Resume.useState(scope+'more',false);
 const pastOptions=Resume.useDetails(scope+'past');
 useEffect(()=>{
  if(profileOnly){setLoading(false);return}
@@ -2787,11 +2786,12 @@ const splitEntry = splitGame ? gameLists.find(x => x.game.id === splitGame) : nu
 const ratingTab=ratingsOnly || tab==='ranking';
 const showRating=()=>{ setTab('ranking');window.scrollTo(0,0); };
 const tabBtn=(id,label)=>__h('button',{onClick:()=>setTab(id),className:'league-tab'+(tab===id?' current':'')},label);
+const promotionAlert=managing && ['promotion','replacement'].includes(alertKind);
 const gameCard=x=>__h(GameCard,{
  key:x.game.id,...x,me,isAdmin:managing,attendanceDb:managing?supabase:null,onOpenPlayer:managing&&!selectedGame?openPlayer:null,reminderDb:managing?null:supabase,busy:busyGame===x.game.id,now,
  ratingProgress:managing?ratingProgress:null,onProgress:managing?onProgress:null,peerAverages:managing?peerAverages:undefined,
- suppressPoll:managing && !!selectedGame && ['opening','opening_test','promotion'].includes(alertKind),
- promotionAlert:managing && alertKind==='promotion', playerPhone:managing?null:phone,
+ suppressPoll:managing && !!selectedGame && (promotionAlert || ['opening','opening_test'].includes(alertKind)),
+ promotionAlert, playerPhone:managing?null:phone,
  onPromotionAnswer:accepted=>{
    if(!accepted)setDeclines(list=>[...list.filter(id=>id!==x.game.id),x.game.id]);
    showToast(accepted?'אישרת הגעה למשחק ✓':'ויתרת על המקום במשחק');

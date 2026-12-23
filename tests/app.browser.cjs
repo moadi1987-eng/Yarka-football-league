@@ -417,6 +417,72 @@ test('admin receives and opens registrations once, real-time across screens, and
  await bell.waitFor({state:'detached'});assert.equal(await pop.count(),0);assert.deepEqual(errors,[]);
 });
 
+test('manager alerts distinguish roster and bench activity and open the matching game',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:360,height:760},timezoneId:'Asia/Jerusalem'});
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(5000);
+ await routeFixture(p);await p.addInitScript(()=>{window.startAsManager=[]});await p.goto(base);
+ await p.waitForFunction(()=>!!window.scenario?.callbacks.admin_alerts);
+ const pop=p.locator('.yfa-toast');
+ const receive=(kind,target_id,name,status)=>p.evaluate(({kind,target_id,name,status})=>{
+   const game=testdb.games.find(g=>g.id===target_id);
+   const row={id:kind+scenario.alerts.length,kind,target_id,name,status,game_date:game.game_date,start_time:'20:00:00',created_at:new Date().toISOString()};
+   scenario.alerts.unshift(row);scenario.callbacks.admin_alerts({eventType:'INSERT',new:row});
+ },{kind,target_id,name,status});
+ for(const [kind,title,id] of [
+   ['signup','הרשמה חדשה למשחק',mainId],
+   ['bench_signup','הרשמה חדשה לספסל','second'],
+   ['withdrawal','ביטול הרשמה למשחק',mainId],
+   ['bench_withdrawal','ביטול הרשמה לספסל','second']
+ ]){
+   await receive(kind,id,'דני',null);
+   await pop.waitFor();
+   assert.equal(await pop.locator('strong').innerText(),title);
+   assert.equal(await pop.locator('p').innerText(),'דני · '+(id===mainId?'23':'24')+'/01 · 20:00');
+   await pop.getByRole('button',{name:'פתיחת ההתראה'}).click();
+   await p.locator('#game-'+id).waitFor();
+   await p.waitForFunction(()=>scenario.alerts[0].read_at);
+   assert.equal(await p.locator('[data-game-id]').count(),1);
+ }
+ await p.evaluate(()=>{
+   scenario.promotions=[{id:'next',player_id:'p1',full_name:'אורי מיכאל לוי',phone:'0501234567',confirmed:false}];
+ });
+ const names='דניאל אברהם כהן ביטל · אורי מיכאל לוי נכנס מהספסל';
+ await receive('replacement',mainId,names,'pending');
+ await pop.waitFor();
+ assert.match(await pop.locator('strong').innerText(),/ביטול.*מחליף/);
+ assert.equal(await pop.locator('p').innerText(),names+' · 23/01 · 20:00');
+ assert.ok(await pop.locator('p').evaluate(el=>el.scrollHeight<=el.clientHeight+1),'Both names and the game time should fit the mobile popup');
+ await pop.getByRole('button',{name:/וואטסאפ/}).click();
+ const action=p.getByRole('link',{name:'שליחת הודעה בוואטסאפ אל אורי מיכאל לוי'});
+ await action.waitFor();
+ assert.equal(new URL(await action.getAttribute('href')).searchParams.get('phone'),'972501234567');
+ await p.locator('.yfa-bell').click();
+ const event=p.locator('.yfa-event').filter({hasText:names});
+ assert.equal(await event.count(),1);assert.match(await event.innerText(),/וואטסאפ/);
+ await p.keyboard.press('Escape');
+ await p.evaluate(()=>{scenario.promotions[0].confirmed=true});
+ await receive('replacement',mainId,names,'confirmed');
+ await pop.waitFor();assert.match(await pop.innerText(),/אישר הגעה/);
+ assert.doesNotMatch(await pop.innerText(),/וואטסאפ/);
+ await pop.getByRole('button',{name:'פתיחת ההתראה'}).click();
+ await p.getByText('✓ אישר הגעה',{exact:true}).waitFor();
+ assert.equal(await action.count(),0);
+ // A refusal while the popup is visible changes its action without replaying it.
+ await receive('replacement',mainId,names,'pending');
+ await pop.getByRole('button',{name:/וואטסאפ/}).waitFor();
+ await p.evaluate(()=>{
+   const row=scenario.alerts[0];
+   Object.assign(row,{kind:'withdrawal',status:'approved',name:'דניאל אברהם כהן'});
+   scenario.callbacks.admin_alerts({eventType:'UPDATE',new:row});
+ });
+ await pop.getByRole('button',{name:'פתיחת ההתראה'}).waitFor();
+ assert.match(await pop.innerText(),/ביטול הרשמה למשחק/);
+ assert.doesNotMatch(await pop.innerText(),/וואטסאפ|אורי מיכאל לוי/);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ assert.deepEqual(errors,[]);
+});
+
 test('a device alert link resolves only for an authenticated administrator',async t=>{
  const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
  const p=await b.newPage({viewport:{width:375,height:812},timezoneId:'Asia/Jerusalem'});p.setDefaultTimeout(4500);

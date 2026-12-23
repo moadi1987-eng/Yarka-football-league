@@ -129,6 +129,21 @@ Deno.test("uses real Web Push request generation and includes only the event id 
   }
 });
 
+Deno.test("roster and bench alerts use compatible manager kinds and no player details", async () => {
+  for (const activity of ["signup", "bench_signup", "withdrawal", "bench_withdrawal", "replacement"]) {
+    const { handler, calls, payloads } = fixture([
+      { ...row(endpoint, activity), name: "fixture-private", phone: "fixture-private", activity: "fixture-private" },
+    ]);
+    const result = await handler(post());
+    check(result.status === 204 && calls.length === 2 && calls[1].url === endpoint, "missing or duplicate alert");
+    const kind = activity === "replacement" ? "promotion" : "signup";
+    const expected = activity === "signup" ? { id, kind } : { id, kind, activity };
+    check(payloads[0] === JSON.stringify(expected), "unsafe or incompatible activity payload");
+    check(calls[1].headers.get("TTL") === (kind === "promotion" ? "600" : "3600"), "unexpected lifetime");
+    check(calls[1].headers.get("Urgency") === "high", "missing mobile delivery priority");
+  }
+});
+
 Deno.test("untrusted destinations and invalid event data never receive a request", async () => {
   const rows = [
     "http://fcm.googleapis.com/test",

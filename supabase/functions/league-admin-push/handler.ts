@@ -11,7 +11,17 @@ type GenerateRequest = (
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const timeSensitive = new Set(["opening", "reminder", "promotion", "bench"]);
-const kinds = new Set(["member", "player", "booking", "signup", "opening_test", "promotion_test", ...timeSensitive]);
+// Keep installed workers able to show and open the alert before their next update.
+const managerActivities = new Map([
+  ["bench_signup", "signup"],
+  ["withdrawal", "signup"],
+  ["bench_withdrawal", "signup"],
+  ["replacement", "promotion"],
+]);
+const kinds = new Set([
+  "member", "player", "booking", "signup", "opening_test", "promotion_test",
+  ...timeSensitive, ...managerActivities.keys(),
+]);
 const subject = "https://yarka-football-league.vercel.app/";
 
 type Input = { token: string; probe: boolean } | { receipt: string; shown: boolean };
@@ -99,13 +109,16 @@ export function createPushHandler(
       }
       const { endpoint } = subscription;
       // Use the same notification actions as a live event on installed workers.
-      const payload = kind.endsWith("_test") ? { id, kind: kind.slice(0, -5), test: true, receipt } : { id, kind };
+      const compatibleKind = managerActivities.get(kind);
+      const payload = compatibleKind
+        ? { id, kind: compatibleKind, activity: kind }
+        : kind.endsWith("_test") ? { id, kind: kind.slice(0, -5), test: true, receipt } : { id, kind };
       const details = generate(subscription, JSON.stringify(payload), {
         TTL: receipt ? 90 : timeSensitive.has(payload.kind) ? 600 : 3600, vapidDetails,
       });
       const headers = new Headers();
       for (const [key, value] of Object.entries(details.headers)) headers.set(key, String(value));
-      if (timeSensitive.has(payload.kind)) headers.set("Urgency", "high");
+      if (timeSensitive.has(payload.kind) || payload.kind === "signup") headers.set("Urgency", "high");
       const result = await send(endpoint, {
         method: "POST",
         headers,
