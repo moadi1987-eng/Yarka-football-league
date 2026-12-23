@@ -44,6 +44,10 @@ After the cutoff, pending and approved reports remain visible. The manager can s
 
 Under משחקים → דיווחי משחק לאישור, managers can approve a specific revision or review and correct the data in the player profile. An edit by the player requires fresh approval. Stale approvals fail. Removing a present attendance mark invalidates approval. Raw data stays behind the existing phone or manager checks, with direct database access revoked for application users.
 
+The review groups present players by match and the team they played for. Attendance initially uses the published lineup. Choose a team for each substitute under ללא שיוך, or change a player's team using the selector beside their name. This leaves the published draw intact. A player can report before assignment, but approval requires a team. Changing the team reopens that player's report for review, even after the reporting window closes.
+
+The manager sees the lowest reported win count and any differences immediately. The lowest **approved** count in each team applies to all approved reports for that match in profile history, career totals and rating bonuses. An explicit zero counts. Missing reports are excluded. The editor retains the player's original entry, so corrections, reassignment and changes in attendance recalculate the result for everyone affected. Individual goals, assists and saves stay independent.
+
 For each eligible approved report the bonus is the lesser of 0.10 and `0.02 × (goals + assists) + 0.005 × saves + 0.01 × wins`. The mean of those bonuses is added once to a rated player's weighted vote average, with the result capped at 5. The vote count stays unchanged. Unrated players retain the draw's neutral fallback. Manager-only profile scores, draws and team averages use this adjusted value. The separate player ranking table for WhatsApp continues to show peer votes only.
 
 ## Registration reminders

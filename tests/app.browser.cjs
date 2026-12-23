@@ -58,10 +58,12 @@ async rpc(name,args){
    state.teamPeerCalls=(state.teamPeerCalls||0)+1;
    return {error:{message:'Team sharing must not depend on a second rating source'}};
  }
- if(name==='admin_pending_match_reports'){
+ if(name==='admin_match_win_review'){
    if(!state.admin)return {error:{code:'42501'}};
    const g=state.history?.[0];
-   return {data:g?.report&&!g.report.approved?[{player_id:state.member.id,full_name:state.member.full_name,...g,...g.report}]:[]};
+   return {data:g?.report?[{player_id:state.member.id,full_name:state.member.full_name,...g,...g.report,
+     team_no:1,team_count:3,conflict:false,team_wins:g.report.wins,approved_wins:g.report.approved?g.report.wins:null,
+     snapshot:'test-'+g.report.revision}]:[]};
  }
  if(['league_profile','league_save_profile','league_save_report'].includes(name)){
    if(args.p_admin?!state.admin:args.p_access!=='0501234567')return {error:{code:'42501'}};
@@ -918,6 +920,7 @@ test('a late attendance mark unlocks reporting on the open profile, then the ser
  await p.clock.fastForward(61000);
  await p.locator('.yfp-report-edit').click();
  await p.getByRole('button',{name:'הוספת שער'}).click();
+ await p.getByLabel('ניצחונות',{exact:true}).fill('0');
  await p.evaluate(()=>Object.assign(scenario.history[0],{can_report:false,report_server_now:'2026-12-24T20:00:00Z'}));
  await p.getByRole('button',{name:'שמירת דיווח'}).click();
  await p.waitForFunction(()=>scenario.profileReads>=3);

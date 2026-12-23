@@ -290,10 +290,15 @@
     return windows;
   }
 
+  // Keep the original submission in the editor even when the team total is lower.
+  function displayStats({ report, team_wins }) {
+    return report?.approved && team_wins != null ? { ...report, wins: team_wins } : report;
+  }
+
   function Totals({ games, isAdmin, historyId, windows }) {
-    const reports = games.filter(game => game.state === 'present' && game.report?.approved === true);
+    const reports = games.filter(game => game.state === 'present' && game.report?.approved === true).map(displayStats);
     const stats = reports.length ? Object.fromEntries(metrics.map(([key]) =>
-      [key, reports.reduce((sum, game) => sum + game.report[key], 0)])) : null;
+      [key, reports.reduce((sum, report) => sum + report[key], 0)])) : null;
     const count = reports.length === 1 ? 'דיווח מאושר אחד' : reports.length + ' דיווחים מאושרים';
     return h('section', { className: 'yfp-card yfp-totals' },
       h('div', { className: 'yfp-row' },
@@ -307,6 +312,7 @@
         'לאחר שהמנהל מסמן שהגעת, אפשר לדווח ולערוך נתונים במשך 24 שעות מסיום המשחק. השעות לפי שעון ישראל.'),
       h('details', { className: 'yfp-bonus' },
         h('summary', null, 'תוספת לדירוג · עד 0.10 כוכב'),
+        h('p', { className: 'yfp-info' }, 'לכל שחקני אותה קבוצה נזקף מספר הניצחונות הנמוך ביותר מבין הדיווחים שאושרו באותו משחק.'),
         h('p', { className: 'yfp-info' }, 'שחקן שכבר קיבל דירוג זכאי לתוספת. כל שער או בישול שווים 0.02, כל הצלה 0.005 וכל ניצחון 0.01.'),
         h('p', { className: 'yfp-info' }, 'בכל משחק התוספת מוגבלת ל־0.10. לדירוג המשוקלל מצטרף ממוצע התוספות מהדיווחים המאושרים, עד לציון 5. טבלת הדירוגים לקבוצה כוללת רק את ציוני השחקנים.')));
   }
@@ -314,7 +320,7 @@
   function ReportForm({ game, onSaveReport, isAdmin, close }) {
     // Keep the revision that was opened even if a background refresh replaces the profile.
     const initial = useRef(game).current;
-    const stale = initial.report?.revision !== game.report?.revision;
+    const stale = initial.report?.revision !== game.report?.revision || initial.team_no !== game.team_no;
     const id = useId();
     const heading = useRef(null);
     window.React.useLayoutEffect(() => {
@@ -323,7 +329,7 @@
       heading.current?.closest('form')?.scrollIntoView({ block: 'nearest' });
     }, []);
     const [values, setValues] = useState(() => Object.fromEntries(metrics.map(([key]) =>
-      [key, String(initial.report?.[key] ?? 0)])));
+      [key, String(initial.report?.[key] ?? (key === 'wins' ? '' : 0))])));
     const unchanged = initial.report && (!isAdmin || initial.report.approved) &&
       metrics.every(([key]) => values[key] === String(initial.report[key]));
     const [error, setError] = useState(null);
@@ -370,10 +376,12 @@
             h('div', { className: 'yfp-stepper', dir: 'ltr' },
               step(-1),
               h('input', { id: id + key, inputMode: 'numeric', autoComplete: 'off', required: true,
+                placeholder: key === 'wins' ? '—' : undefined,
                 value: values[key], onFocus: e => e.target.select(), onChange: e => change(key, e.target.value),
                 'aria-invalid': invalid, 'aria-describedby': invalid ? id + 'error' : undefined }),
               step(1)));
         })),
+      h('p', { className: 'yfp-info' }, 'כמה פעמים הקבוצה ניצחה? אם לא ניצחה, הזינו 0. לכולם ייספר המספר הנמוך ביותר מבין הדיווחים שאושרו בקבוצה.'),
       h('p', { className: 'yfp-info' }, isAdmin ? 'השמירה מאשרת את נתוני המשחק.'
         : 'הנתונים ייכללו בסיכום אחרי אישור המנהל. כל עריכה דורשת אישור מחדש.'),
       alert && h('p', { id: id + 'error', className: 'yfp-error', role: 'alert' }, alert),
@@ -393,16 +401,21 @@
     }, [open]);
     const { report } = game;
     const review = isAdmin && report && !report.approved;
+    const needsTeam = isAdmin && game.team_no === null;
+    const stats = displayStats(game);
     return h('div', { className: 'yfp-report' },
       access.at && h('p', { className: 'yfp-report-time', role: 'status', 'data-open': !!access.editable },
         access.label, h('time', { dateTime: access.at, dir: 'ltr' }, reportTime.format(new Date(access.at)))),
-      open && access.editable ? h(ReportForm, { game, isAdmin, onSaveReport, close: () => { focus.current = true; setOpen(false); } })
+      needsTeam && h('p', { className: 'yfp-info' }, 'לפני האישור יש לבחור קבוצה במסך ״דיווחי משחק לאישור״.'),
+      open && access.editable && !needsTeam ? h(ReportForm, { game, isAdmin, onSaveReport, close: () => { focus.current = true; setOpen(false); } })
         : h(window.React.Fragment, null,
-          report && h(Metrics, { stats: report }),
+          report && h(Metrics, { stats }),
+          report && stats.wins !== report.wins && h('p', { className: 'yfp-info' },
+            'בדיווח המקורי נרשמו ', report.wins, ' ניצחונות. לקבוצה נספרו ', stats.wins, ' לפי הדיווח המאושר הנמוך ביותר.'),
           h('div', { className: 'yfp-row' },
             report && h('span', { className: 'yfp-status', 'data-state': report.approved ? 'present' : 'waiting' },
               report.approved ? 'דיווח מאושר' : 'ממתין לאישור'),
-            onSaveReport && access.editable && h('button', { ref: trigger, type: 'button', className: 'yfp-action yfp-accent yfp-report-edit',
+            onSaveReport && access.editable && !needsTeam && h('button', { ref: trigger, type: 'button', className: 'yfp-action yfp-accent yfp-report-edit',
               onClick: () => setOpen(true) }, icon('edit'),
               review ? 'בדיקת דיווח' : report ? 'עריכת דיווח' : 'דיווח נתוני משחק'))));
   }

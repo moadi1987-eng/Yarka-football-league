@@ -285,4 +285,200 @@ test('per-game reports in private player history', async t => {
       assert.deepEqual(persisted.report,corrected.report);
     });
   });
+
+  await t.test('team wins are compared by actual attendance, match and team',async t=>{
+    const game=id(40), four=id(41), undrawn=id(21);
+    const unassigned={code:'P2502'};
+    const contact=n=>n===1?phone:n===2?'0502222222':'052'+String(n).padStart(7,'0');
+    const submit=(n,data,revision=0,match=game)=>rpc('league_save_report',id(n),contact(n),false,match,data,revision);
+    const approve=(n,data,revision,match=game)=>rpc('league_save_report',id(n),null,true,match,data,revision);
+    const list=(match=game)=>rows('select * from admin_match_win_review() where game_id=$1 order by player_id',[match]);
+    const move=(n,team,snapshot,match=game)=>rpc('admin_set_played_team',match,id(n),team,snapshot);
+    const lineup=groups=>groups.map((group,i)=>({name:'Team '+(i+1),players:group.map(n=>({id:id(n)}))}));
+
+    // This reduced fixture lacks the old lineup trigger that four_teams replaces.
+    await db.exec('reset role; alter table games add column status text, add column opens_at timestamptz');
+    await db.exec(migration('20261222170000_four_teams').replace('drop trigger league_validate_teams',
+      'drop trigger if exists league_validate_teams'));
+    await db.exec(`
+      insert into players(id,full_name,phone,status) select
+        ('20000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'Player '||n,'052'||lpad(n::text,7,'0'),'approved'
+        from generate_series(3,8) n;
+      with fixtures(id,cap) as (values ('${game}'::uuid,6),('${four}'::uuid,24)),
+      times as (select (statement_timestamp() at time zone 'Asia/Jerusalem')-interval '4 hours' as kickoff)
+      insert into games(id,game_date,start_time,end_time,max_players)
+        select id,kickoff::date,to_char(kickoff,'HH24:MI'),to_char(kickoff+interval '2 hours','HH24:MI'),cap
+        from fixtures cross join times;
+      insert into game_signups(game_id,player_id)
+        select g.id,p.id from games g cross join players p where g.id in ('${game}','${four}') order by g.id,p.id;
+    `);
+    await rows('update games set teams=$1 where id=$2',[JSON.stringify(lineup([[1,2],[3,4],[5,6]])),game]);
+    await role(manager);
+    // Check backfill, attendance after publication and publication after attendance.
+    for(const n of [1,2,3])await mark(game,id(n),'present');
+    await mark(game,id(4),'absent');
+    await db.exec('reset role');
+    await db.exec(migration('20261223100000_team_wins'));
+    await role(manager);
+    for(const n of [5,6,7])await mark(game,id(n),'present');
+    for(const n of [1,2,3])await mark(four,id(n),'present');
+    await db.exec('reset role');
+    await rows('update games set teams=$1 where id=$2',[JSON.stringify(lineup([[3,4],[5,6],[7,8],[1,2]])),four]);
+    await role(manager);
+
+    await t.test('only managers may inspect or correct the comparison',async()=>{
+      const initial=await list(), snapshot=initial[0].snapshot;
+      assert.ok(typeof snapshot==='string' && snapshot.length);
+      assert.ok(initial.every(r=>r.team_count===3 && r.snapshot===snapshot && r.conflict===false && r.team_wins===null));
+      assert.deepEqual(initial.map(r=>[r.player_id,r.team_no]),[
+        [player,1],[sub,1],[id(3),2],[id(5),3],[id(6),3],[id(7),null]
+      ]);
+      for(const user of ['',id(8)]){
+        await role(user);
+        for(const view of ['league_team_results','league_win_rows'])await assert.rejects(rows('select * from '+view),denied);
+        await assert.rejects(list(),denied);
+        await assert.rejects(move(7,1,snapshot),denied);
+      }
+      await role(manager);
+      for(const team of [null,0,4])await assert.rejects(move(7,team,snapshot),invalid);
+      for(const n of [4,8])await assert.rejects(move(n,1,snapshot),invalid);
+      assert.deepEqual(await list(),initial);
+    });
+
+    await t.test('missing reports are distinct from zero wins and other teams may have different scores',async()=>{
+      await role();
+      await submit(1,stats);
+      await submit(3,{...stats,wins:0});
+      await submit(7,{...stats,wins:5});
+      await assert.rejects(submit(4,stats),invalid);
+      await assert.rejects(submit(8,stats),invalid);
+      await role(manager);
+      const roster=await list(), missing=roster[1];
+      assert.deepEqual(roster.map(r=>r.team_wins),[3,3,0,null,null,null]);
+      for(const key of ['goals','assists','saves','wins','revision','approved'])assert.equal(missing[key],null);
+      assert.ok(roster.every(r=>r.conflict===false && r.approved_wins===null));
+      await approve(1,stats,1);
+      await approve(3,{...stats,wins:0},1);
+      await assert.rejects(approve(7,{...stats,wins:5},1),unassigned);
+    });
+
+    await t.test('lowest submitted wins are compared immediately but only approved wins count in history',async()=>{
+      const before=(await list())[0].snapshot;
+      await role();
+      const other={goals:4,assists:0,saves:1,wins:0};
+      await submit(2,other);
+      assert.equal(entry(await profile(),game).team_wins,3);
+      await role(manager);
+      const roster=await list();
+      assert.deepEqual(roster.filter(r=>r.conflict).map(r=>[r.player_id,r.wins,r.approved,r.team_wins,r.approved_wins]),
+        [[player,3,true,0,3],[sub,0,false,0,3]]);
+      await assert.rejects(move(7,1,before),stale);
+      await move(7,1,roster[0].snapshot);
+      await assert.rejects(move(7,2,roster[0].snapshot),stale);
+      await mark(game,id(7),'present');
+      await approve(2,other,1);
+      const result=await list();
+      assert.deepEqual(result.filter(r=>r.team_no===1).map(r=>[
+        r.player_id,r.team_wins,r.approved_wins,r.goals,r.assists,r.saves,r.wins,r.approved
+      ]),[
+        [player,0,0,0,2,11,3,true],[sub,0,0,4,0,1,0,true],[id(7),0,0,0,2,11,5,false]
+      ]);
+      assert.deepEqual([result[2].team_wins,result[2].approved_wins,result[2].conflict],[0,0,false]);
+      await assert.rejects(approve(2,other,1),stale);
+      await role();
+      const first=entry(await profile(),game);
+      assert.deepEqual([first.team,first.team_no,first.team_wins],['Team 1',1,0]);
+      assert.deepEqual(first.report,{...stats,approved:true,revision:2});
+      const edited=entry(await submit(2,{...other,wins:4},result[1].revision),game);
+      assert.equal(edited.report.approved,false);
+      assert.equal(entry(await profile(),game).team_wins,3);
+      await role(manager);
+      await approve(2,{...other,wins:4},edited.report.revision);
+      assert.ok((await list()).filter(r=>r.team_no===1).every(r=>r.team_wins===3 && r.approved_wins===3));
+    });
+
+    await t.test('the fourth team is independent even when the same players played on the same date',async()=>{
+      await role();
+      await submit(1,{...stats,wins:2},0,four);
+      await submit(2,{...stats,wins:1},0,four);
+      await role(manager);
+      const before=await list(), roster=await list(four);
+      assert.deepEqual(roster.map(r=>[r.team_count,r.team_no,r.conflict]),[[4,4,true],[4,4,true],[4,1,false]]);
+      await approve(1,{...stats,wins:2},1,four);
+      await approve(2,{...stats,wins:1},1,four);
+      assert.deepEqual((await list(four)).map(r=>[r.team_wins,r.wins,r.approved_wins]),
+        [[1,2,1],[1,1,1],[null,null,null]]);
+      assert.deepEqual(await list(),before);
+    });
+
+    await t.test('the rating bonus follows the lowest approved wins and attendance corrections',async()=>{
+      const high={goals:0,assists:0,saves:0,wins:4}, low={...high,wins:1};
+      const rating=async()=>Number((await rpc('league_profile',id(5),null,true)).rating);
+      await role(manager);
+      await rpc('admin_rate_player',id(5),3);
+      await approve(5,high,0);
+      await role();
+      await submit(6,low);
+      await role(manager);
+      assert.equal(await rating(),3.04);
+      await approve(6,low,1);
+      assert.equal(await rating(),3.01);
+      await mark(game,id(6),'absent');
+      assert.equal(await rating(),3.04);
+      assert.equal((await list()).find(r=>r.player_id===id(6)),undefined);
+      await mark(game,id(6),'present');
+      assert.equal(await rating(),3.04);
+    });
+
+    await t.test('correcting the team of an approved player requires a fresh review',async()=>{
+      await role(manager);
+      const before=await list();
+      await move(3,3,before[0].snapshot);
+      const moved=(await list())[2];
+      assert.equal(moved.team_no,3);
+      assert.equal(moved.approved,false);
+      assert.ok(moved.revision>before[2].revision);
+      await assert.rejects(approve(3,{...stats,wins:0},before[2].revision),stale);
+      const corrected=entry(await approve(3,{...stats,wins:0},moved.revision),game);
+      assert.deepEqual([corrected.team,corrected.team_no,corrected.team_wins],['Team 3',3,0]);
+      assert.equal((await list()).find(r=>r.player_id===id(5)).approved_wins,0);
+      await db.exec('reset role');
+      const [saved]=await rows('select teams from games where id=$1',[game]);
+      assert.deepEqual(saved.teams,lineup([[1,2],[3,4],[5,6]]));
+    });
+
+    await t.test('an expired game without a published lineup can still be assigned and reviewed',async()=>{
+      await role(manager);
+      const original=await list(undrawn);
+      assert.deepEqual(original.map(r=>[r.team_no,r.wins,r.approved]),[[null,3,true],[null,3,false]]);
+      await assert.rejects(approve(2,stats,original[1].revision,undrawn),unassigned);
+      await move(2,2,original[0].snapshot,undrawn);
+      const [,assigned]=await list(undrawn);
+      await approve(2,stats,assigned.revision,undrawn);
+      await role();
+      await assert.rejects(submit(2,stats,assigned.revision+1,undrawn),{code:'P2402'});
+    });
+
+    await t.test('late publication refreshes missing assignments without rewriting the teams already played',async()=>{
+      await role(manager);
+      await mark(four,id(5),'present');
+      const before=await list(four);
+      await db.exec('reset role');
+      await rows('update games set teams=null where id=$1',[four]);
+      await role(manager);
+      assert.deepEqual(await list(four),before);
+      await mark(four,id(6),'present');
+      await role();
+      await submit(6,stats,0,four);
+      await db.exec('reset role');
+      await rows('update games set teams=$1 where id=$2',[JSON.stringify(lineup([[1,2],[3,4],[5,6],[7,8]])),four]);
+      await role(manager);
+      const after=await list(four);
+      assert.deepEqual(after.slice(0,-1).map(r=>[r.team_no,r.approved,r.revision]),
+        before.map(r=>[r.team_no,r.approved,r.revision]));
+      const last=after.at(-1);
+      assert.deepEqual([last.player_id,last.team_no,last.approved,last.revision],[id(6),3,false,2]);
+      await assert.rejects(approve(6,stats,1,four),stale);
+    });
+  });
 });

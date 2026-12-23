@@ -1,7 +1,27 @@
-// A single read per manager view, independent of the number of game cards.
+// All game cards share a single paginated review list.
 (() => {
   'use strict';
   const {createElement:h,useState,useCallback,useEffect,useRef}=window.React;
+  const keyOf=row=>row.game_id+'-'+row.player_id;
+
+  async function readReviews(db,rpc,isCurrent){
+    const size=500, rows=[], players=new Set(), snapshots=new Map();
+    while(isCurrent()){
+      const request=db.rpc(rpc);
+      const paged=typeof request.range==='function';
+      const {data,error}=await (paged?request.range(rows.length,rows.length+size-1):request);
+      if(error || !Array.isArray(data) || (paged && data.length>size))throw new Error('unavailable');
+      for(const row of data){
+        // Never combine two versions of a team or loop if the server ignores Range.
+        if(players.has(keyOf(row)) ||
+           (snapshots.has(row.game_id) && snapshots.get(row.game_id)!==row.snapshot))throw new Error('inconsistent');
+        players.add(keyOf(row));
+        snapshots.set(row.game_id,row.snapshot);
+        rows.push(row);
+      }
+      if(!paged || data.length<size)return rows;
+    }
+  }
 
   function useManagerList(db,rpc,scope) {
     const [result,setResult]=useState(null);
@@ -9,16 +29,15 @@
     const refresh=useCallback(async()=>{
       if(!scope || document.hidden)return;
       const seq=++version.current;
-      let timer;
+      let timer,active=true;
       try {
-        const {data,error}=await Promise.race([db.rpc(rpc),new Promise((_,reject)=>{
+        const rows=await Promise.race([readReviews(db,rpc,()=>active && seq===version.current),new Promise((_,reject)=>{
           timer=setTimeout(()=>reject(new Error('timeout')),12000);
         })]);
-        if(error || !Array.isArray(data))throw new Error('unavailable');
-        if(seq===version.current)setResult({scope,rows:data});
+        if(seq===version.current)setResult({scope,rows});
       } catch {
         if(seq===version.current)setResult({scope,rows:false});
-      } finally {clearTimeout(timer);}
+      } finally {active=false;clearTimeout(timer);}
     },[db,rpc,scope]);
     useEffect(()=>{
       if(!scope){setResult(null);return;}
@@ -38,35 +57,118 @@
     return [scope&&result?.scope===scope?result.rows:null,refresh];
   }
 
-  const metrics=[['goals','שערים'],['assists','בישולים'],['saves','הצלות'],['wins','ניצחונות']];
-  const keyOf=row=>row.game_id+'-'+row.player_id;
+  const metrics=[['goals','שערים'],['assists','בישולים'],['saves','הצלות']];
+  const teams=['ללא שיוך','קבוצה א׳','קבוצה ב׳','קבוצה ג׳','קבוצה ד׳'];
+  const pending=row=>row.approved===false;
   const date=row=>row.game_date.split('-').reverse().join('/')+' · '+row.start_time.slice(0,5);
 
+  function byGame(rows) {
+    const games=new Map();
+    for(const row of rows) {
+      if(!games.has(row.game_id))games.set(row.game_id,[]);
+      games.get(row.game_id).push(row);
+    }
+    return [...games.values()].sort((a,b)=>Number(b.some(pending))-Number(a.some(pending))
+      || b[0].game_date.localeCompare(a[0].game_date) || b[0].start_time.localeCompare(a[0].start_time));
+  }
+
+  function TeamReview({rows,actions}) {
+    const {saving,approve,assign,onPlayer}=actions;
+    const {team_no,team_count,team_wins,approved_wins,conflict}=rows[0];
+    const name=teams[team_no??0];
+    const count=rows.filter(row=>row.wins!=null).length;
+    return h('section',{className:'yl-review-team','aria-label':name,'data-team':team_no??0},
+      h('div',{className:'yl-review-header'},h('strong',null,name),
+        h('span',null,'דיווחו ',count,' מתוך ',rows.length)),
+      !team_no ? h('p',{className:'yl-review-warning'},'לפני האישור יש לבחור באיזו קבוצה שיחק כל שחקן.')
+        : count>0 && h('div',{className:'yl-review-summary'},
+          conflict && h('strong',{className:'yl-review-warning'},'דיווחים שונים'),
+          h('span',null,'הדיווח הנמוך ביותר ',h('b',null,team_wins)),
+          h('span',null,'לדירוג ',h('b',null,approved_wins??'אין אישורים עדיין'))),
+      rows.map(row=>h('article',{key:row.player_id,'data-revision':row.revision},
+        h('div',{className:'yl-review-header'},
+          h('div',{className:'yl-review-player'},
+            pending(row)?h('strong',null,h('bdi',null,row.full_name)):
+              h('button',{className:'yl-review-name',type:'button',disabled:!!saving,
+                'aria-label':'בדיקה בפרופיל של '+row.full_name,onClick:()=>onPlayer(row.player_id)},h('bdi',null,row.full_name)),
+            h('span',null,row.wins==null?'טרם דיווח':
+              h(React.Fragment,null,h('b',{className:conflict?'yl-review-warning':undefined},
+                row.wins===1?'ניצחון אחד':row.wins+' ניצחונות'),' · ',h('span',null,row.approved?'מאושר':'ממתין לאישור')))),
+          h('select',{disabled:!!saving,'aria-label':'קבוצה בפועל של '+row.full_name,value:team_no??'',
+            onChange:e=>assign(row,Number(e.target.value))},
+            !team_no&&h('option',{value:'',disabled:true},'בחירת קבוצה'),
+            teams.slice(1,team_count+1).map((label,i)=>h('option',{key:i,value:i+1},label)))),
+        pending(row) && h('dl',null,metrics.map(([key,label])=>h('div',{key},
+          h('dt',null,label),h('dd',null,row[key])))),
+        pending(row) && h('div',{className:'yl-review-actions'},
+          h('button',{type:'button',disabled:!!saving||!team_no,onClick:()=>approve(row)},
+            saving===keyOf(row)?'מאשר…':'אישור הדיווח'),
+          h('button',{type:'button',disabled:!!saving,onClick:()=>onPlayer(row.player_id)},'בדיקה בפרופיל')))));
+  }
+
+  function GameReview({rows,initialOpen,actions}) {
+    const [expanded,setExpanded]=useState(initialOpen);
+    const count=rows.filter(pending).length;
+    const groups=[null,1,2,3,4].map(no=>rows.filter(row=>row.team_no===no)).filter(group=>group.length);
+    return h('div',{className:'yl-review-game'},
+      h('button',{className:'yl-review-toggle',type:'button','aria-expanded':expanded,onClick:()=>setExpanded(!expanded)},
+        h('bdi',{dir:'ltr'},date(rows[0])),h('span',null,count?count+' לאישור':'אין ממתינים'),
+        h('span',{'aria-hidden':true},expanded?'⌃':'⌄')),
+      expanded && groups.map(group=>h(TeamReview,{key:group[0].team_no??0,rows:group,actions})));
+  }
+
   window.LeagueMatchReviews=function LeagueMatchReviews({db,onPlayer,onApprove,showToast}) {
-    const [rows,refresh]=useManagerList(db,'admin_pending_match_reports',true);
+    const [rows,refresh]=useManagerList(db,'admin_match_win_review',true);
     const [open,setOpen]=useState(false);
     const [saving,setSaving]=useState(null);
     const [error,setError]=useState('');
     const working=useRef(false);
     const id=window.React.useId();
     const ready=Array.isArray(rows);
-    async function approve(row){
+    const count=ready?rows.filter(pending).length:0;
+    async function save(key,operation,success){
       if(working.current)return;
       working.current=true;
-      setSaving(keyOf(row));setError('');
+      setSaving(key);setError('');
       try {
-        const stats=Object.fromEntries(metrics.map(([key])=>[key,row[key]]));
-        await window.LeagueSaveReport(db,{p_player:row.player_id,p_access:null,p_admin:true},
-          {game_id:row.game_id,report:row},stats);
-        showToast('הדיווח של '+row.full_name+' אושר');
+        await operation();
+        showToast(success);
         onApprove();
       } catch(e) {
-        setError(e.message);
+        const message=e.code==='40001'?
+          (key==='assign'?'הנוכחות או הדיווחים השתנו. יש לבדוק שוב את שיוך השחקן.':'הדיווח השתנה. יש לבדוק את הנתונים החדשים לפני האישור.'):
+          e.code==='P2502'?'יש לשייך את השחקן לקבוצה לפני האישור.':
+          e.code==='22023'?'בדקו את הנוכחות ואת פרטי המשחק.':
+          e.code==='42501'?'אין הרשאה לעדכון הזה.':'לא התקבל אישור לשמירה. בדקו את הדיווחים ונסו שוב.';
+        setError(message);
+        showToast(message);
       } finally {
         await refresh();
         working.current=false;
         setSaving(null);
       }
+    }
+    function approve(row){
+      // The server derives the team minimum. Keep the player's own report intact.
+      const {goals,assists,saves,wins}=row;
+      return save(keyOf(row),()=>window.LeagueSaveReport(db,{p_player:row.player_id,p_access:null,p_admin:true},
+        {game_id:row.game_id,report:row},{goals,assists,saves,wins}),'הדיווח של '+row.full_name+' אושר');
+    }
+    function assign(row,team){
+      if(!team || team>row.team_count || team===row.team_no || working.current)return;
+      if(!window.confirm('לשייך את '+row.full_name+' ל'+teams[team]+' במשחק בתאריך '+date(row)+'?'+
+        (row.approved?'\nהדיווח של השחקן ידרוש אישור מחדש.':'')))return;
+      return save('assign',async()=>{
+        let timer;
+        try {
+          const {data,error}=await Promise.race([
+            db.rpc('admin_set_played_team',{p_game:row.game_id,p_player:row.player_id,p_team:team,p_snapshot:row.snapshot}),
+            new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error()),15000);})
+          ]);
+          if(error)throw error;
+          if(data!==true)throw new Error();
+        } finally {clearTimeout(timer);}
+      },row.full_name+' שויך ל'+teams[team]);
     }
     return h('section',{className:'yl-reviews',dir:'rtl','aria-label':'בדיקת דיווחים'},
       h('button',{type:'button',className:'yl-review-toggle','aria-expanded':open,'aria-controls':id,
@@ -75,20 +177,15 @@
           strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true},
           h('path',{d:'M8 5H5v16h14V5h-3M9 3h6v4H9zM8.5 14l2.5 2.5 5-6'})),
         'דיווחי משחק לאישור',
-        h('span',{className:'yl-count'},ready?rows.length:rows===false?'!':'…'),
+        h('span',{className:'yl-count'},ready?count:rows===false?'!':'…'),
         h('span',{'aria-hidden':true},open?'⌃':'⌄')),
       h('div',{id,hidden:!open,className:'yl-review-body'},
         h('div',{className:'yl-review-info'},
-          h('span',null,ready?(rows.length?'רק דיווחים שאישרת ישפיעו על הדירוג.':'אין דיווחים שממתינים לאישור.')
+          h('span',null,ready?(rows.length?'לכל קבוצה נבחר אוטומטית מספר הניצחונות הנמוך ביותר. לדירוג נספרים רק דיווחים שאישרת.':'אין דיווחים שממתינים לאישור.')
             :rows===false?'טעינת הדיווחים נכשלה.':'טוען דיווחים…'),
           h('button',{type:'button',disabled:!!saving,onClick:refresh},'רענון')),
         error&&h('p',{role:'alert'},error),
-        ready&&rows.map(row=>h('article',{key:keyOf(row),'data-revision':row.revision},
-          h('div',{className:'yl-review-header'},h('strong',null,row.full_name),h('bdi',{dir:'ltr'},date(row))),
-          h('dl',null,metrics.map(([key,label])=>h('div',{key},h('dt',null,label),h('dd',null,row[key])))),
-          h('div',{className:'yl-review-actions'},
-            h('button',{type:'button',disabled:!!saving,onClick:()=>approve(row)},
-              saving===keyOf(row)?'מאשר…':'אישור הדיווח'),
-            h('button',{type:'button',disabled:!!saving,onClick:()=>onPlayer(row.player_id)},'בדיקה בפרופיל'))))));
+        ready&&open&&byGame(rows).map((game,i)=>h(GameReview,{key:game[0].game_id,rows:game,
+          initialOpen:i===0,actions:{saving,approve,assign,onPlayer}}))));
   };
 })();

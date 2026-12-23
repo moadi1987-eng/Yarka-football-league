@@ -20,11 +20,12 @@
       if(error?.code==='40001')throw fail('40001','הדיווח השתנה. יש לבדוק את הנתונים החדשים לפני האישור או השמירה.');
       if(error?.code==='P2401')throw fail('P2401','אפשר לדווח רק מסיום המשחק.');
       if(error?.code==='P2402')throw fail('P2402','חלפו 24 שעות מסיום המשחק. הדיווח נסגר.');
+      if(error?.code==='P2502')throw fail('P2502','לפני האישור יש לשייך את השחקן לקבוצה במסך דיווחי משחק לאישור.');
       if(error?.code==='22023')throw fail('22023','לא ניתן לשמור. בדקו את הנוכחות ואת נתוני המשחק.');
       if(error||data?.id!==params.p_player)throw new Error();
       return data;
     } catch(error) {
-      if(['40001','22023','42501','P2401','P2402'].includes(error?.code))throw error;
+      if(['40001','22023','42501','P2401','P2402','P2502'].includes(error?.code))throw error;
       throw fail('network','לא התקבל אישור שמירה. רעננו את הדיווחים ובדקו את הנתונים.');
     } finally { clearTimeout(timer); }
   };
@@ -85,7 +86,7 @@
         return true;
       } catch(error) {
         if(error.code==='42501')setMode('denied');
-        if(['40001','22023','P2401','P2402'].includes(error.code)){
+        if(['40001','22023','P2401','P2402','P2502'].includes(error.code)){
           showToast?.(error.message,'error');
           retry(n=>n+1);
         }

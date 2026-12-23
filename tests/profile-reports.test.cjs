@@ -84,6 +84,7 @@ test('only confirmed eligible reports count, past game links still work and a fi
   await button('הוספת שער').click();
   await button('הפחתת שער').click();
   await page.getByLabel('הצלות', { exact: true }).fill('10');
+  await page.getByLabel('ניצחונות', { exact: true }).fill('0');
   await button('שמירת דיווח').click();
   await page.locator('.yfp-report-form').waitFor({state:'hidden'});
   assert.deepEqual(await writes(), [['g5',0,{ goals: 1, assists: 0, saves: 10, wins: 0 }]]);
@@ -233,11 +234,44 @@ test('a confirmed substitute can report until the Israeli deadline and only that
   assert.match(await page.locator('time[datetime="2026-01-03T20:00:00Z"]').innerText(), /22:00/);
   await button('דיווח נתוני משחק').click();
   await button('הוספת שער').click();
+  await page.getByLabel('ניצחונות', { exact: true }).fill('0');
   await button('שמירת דיווח').click();
   await button('עריכת דיווח').waitFor();
   assert.deepEqual(await writes(), [['g2',0,{goals:1,assists:0,saves:0,wins:0}]]);
   assert.deepEqual(await totals(), ['3','2','7','4']);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
+test('approved team minimum replaces wins in history and totals while editing preserves the original', async () => {
+  await render([game(1, { report, team_no: 1, team_wins: 0 }),
+    game(2, { report: { ...report, approved: false }, team_no: 2, team_wins: 1 })]);
+  assert.deepEqual(await totals(), ['3','2','7','0']);
+  const approved = page.locator('.yfp-report').filter({ hasText: 'דיווח מאושר' });
+  assert.deepEqual(await approved.locator('dd').allTextContents(), ['3','2','7','0']);
+  assert.match(await approved.innerText(), /בדיווח המקורי.*4.*לקבוצה.*0/);
+  await approved.getByRole('button', { name:'עריכת דיווח' }).click();
+  assert.equal(await page.getByLabel('ניצחונות', { exact:true }).inputValue(), '4');
+  await goals().fill('5');
+  await button('שמירת דיווח').click();
+  assert.deepEqual(await writes(), [['g1',2,{ ...sample, goals:5 }]]);
+});
+
+test('a missing wins value cannot silently zero the team, and unassigned players must wait for approval', async () => {
+  await render([game(1, { team_no: null, place: 2 })]);
+  await button('דיווח נתוני משחק').click();
+  const wins = page.getByLabel('ניצחונות', { exact:true });
+  assert.equal(await wins.inputValue(), '');
+  await button('שמירת דיווח').click();
+  assert.match(await page.getByRole('alert').innerText(), /ניצחונות/);
+  assert.deepEqual(await writes(), []);
+  await wins.fill('0');
+  await button('שמירת דיווח').click();
+  assert.deepEqual(await writes(), [['g1',0,{ goals:0,assists:0,saves:0,wins:0 }]]);
+  await render([game(1, { team_no: null, report:{ ...report, approved:false } })], true);
+  assert.equal(await page.locator('.yfp-report-edit').count(), 0);
+  assert.match(await page.locator('.yfp-report').innerText(), /לבחור קבוצה/);
+  await render([game(1, { team_no: 2, report:{ ...report, approved:false } })], true);
+  assert.equal(await button('בדיקת דיווח').count(), 1);
 });
 
 test('server time opens the form at the end of play and retires an open editor at exactly 24 hours', async () => {
