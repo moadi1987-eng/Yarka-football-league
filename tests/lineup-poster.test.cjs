@@ -56,6 +56,36 @@ test('portable Hebrew PNG includes all names, three team ratings and both gaps, 
  assert.match(labels,/משוקלל/);
  assert.doesNotMatch(labels,/private|4\.92|54|secret|ציוני השחקנים בלבד/);
 });
+test('opening matchup shows the selected teams in the same colors as the pitches, in drafts and final PNGs',async()=>{
+ for(const draft of [true,false]){
+   const data=structuredClone(fixture);
+   data.draft=draft;
+   if(!draft)data.teams.push({name:'קבוצה ד׳',rating:'3.88',players:[{name:'שחקן נוסף'}]});
+   data.openingPair=draft?[0,2]:[1,3];
+   const labels=await draw(data);
+   assert.equal(labels.includes('טיוטה'),draft);
+   assert.doesNotMatch(labels,/private|secret|4\.92|undefined/);
+   const entries=await page.evaluate(()=>entries);
+   const heading=entries.find(e=>e.text==='משחק הפתיחה');
+   const firstGap=entries.find(e=>e.text==='פער בדירוג הממוצע');
+   assert.ok(heading && heading.y>entries.find(e=>e.text===data.time).y && heading.y<firstGap.y);
+   const matchup=entries.filter(e=>e.y>heading.y && e.y<firstGap.y).sort((a,b)=>b.x-a.x);
+   const [right,left]=data.openingPair.map(i=>data.teams[i].name);
+   assert.deepEqual(matchup.map(e=>e.text),[right,'מול',left]);
+   assert.ok(matchup[2].end<matchup[1].x && matchup[1].end<matchup[0].x);
+   for(const label of [matchup[0],matchup[2]]){
+     const team=entries.find(e=>e.text===label.text && e.y>firstGap.y);
+     assert.equal(label.color,team.color);
+   }
+ }
+});
+test('no matchup is invented for a legacy lineup or a malformed opening pair',async()=>{
+ for(const openingPair of [undefined,[0,0],[1,3],[1],[0,1,2],[-1,1],['0',2]]){
+   const labels=await draw({...fixture,openingPair});
+   assert.doesNotMatch(labels,/משחק הפתיחה|מול|undefined/);
+   assert.match(labels,/שם 18/);
+ }
+});
 test('four-team PNG has a distinct coral fourth squad, including uneven and full rosters',async()=>{
  for(const sizes of [[5,5,4,4],[6,6,6,6]]){
    const data=structuredClone(fixture);

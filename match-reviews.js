@@ -60,6 +60,7 @@
   const metrics=[['goals','שערים'],['assists','בישולים'],['saves','הצלות']];
   const teams=['ללא שיוך','קבוצה א׳','קבוצה ב׳','קבוצה ג׳','קבוצה ד׳'];
   const pending=row=>row.approved===false;
+  const winCount=wins=>wins===1?'ניצחון אחד':wins+' ניצחונות';
   const date=row=>row.game_date.split('-').reverse().join('/')+' · '+row.start_time.slice(0,5);
 
   function byGame(rows) {
@@ -84,16 +85,18 @@
         : count>0 && h('div',{className:'yl-review-summary'},
           conflict && h('strong',{className:'yl-review-warning'},'דיווחים שונים'),
           h('span',null,'הדיווח הנמוך ביותר ',h('b',null,team_wins)),
-          h('span',null,'לדירוג ',h('b',null,approved_wins??'אין אישורים עדיין'))),
+          h('span',null,'לדירוג של כולם ',h('b',null,approved_wins??'אין אישורים עדיין'))),
       rows.map(row=>h('article',{key:row.player_id,'data-revision':row.revision},
         h('div',{className:'yl-review-header'},
           h('div',{className:'yl-review-player'},
             pending(row)?h('strong',null,h('bdi',null,row.full_name)):
               h('button',{className:'yl-review-name',type:'button',disabled:!!saving,
                 'aria-label':'בדיקה בפרופיל של '+row.full_name,onClick:()=>onPlayer(row.player_id)},h('bdi',null,row.full_name)),
-            h('span',null,row.wins==null?'טרם דיווח':
+            h('span',{className:'yl-review-detail'},row.wins==null?'טרם דיווח':
               h(React.Fragment,null,h('b',{className:conflict?'yl-review-warning':undefined},
-                row.wins===1?'ניצחון אחד':row.wins+' ניצחונות'),' · ',h('span',null,row.approved?'מאושר':'ממתין לאישור')))),
+                'דיווח על ',winCount(row.wins)),h('span',null,row.approved?'מאושר':'ממתין לאישור'))),
+            team_no!=null && approved_wins!=null && (!row.approved || row.wins!==approved_wins) &&
+              h('span',{className:'yl-review-credit'},approved_wins===1?'נספר ':'נספרו ',winCount(approved_wins))),
           h('select',{disabled:!!saving,'aria-label':'קבוצה בפועל של '+row.full_name,value:team_no??'',
             onChange:e=>assign(row,Number(e.target.value))},
             !team_no&&h('option',{value:'',disabled:true},'בחירת קבוצה'),
@@ -181,7 +184,7 @@
         h('span',{'aria-hidden':true},open?'⌃':'⌄')),
       h('div',{id,hidden:!open,className:'yl-review-body'},
         h('div',{className:'yl-review-info'},
-          h('span',null,ready?(rows.length?'לכל קבוצה נבחר אוטומטית מספר הניצחונות הנמוך ביותר. לדירוג נספרים רק דיווחים שאישרת.':'אין דיווחים שממתינים לאישור.')
+          h('span',null,ready?(rows.length?'כל מי שסומן שהגיע ושויך לקבוצה מקבל אוטומטית את מספר הניצחונות הנמוך ביותר שאישרת בקבוצה, גם בלי דיווח אישי.':'אין דיווחים שממתינים לאישור.')
             :rows===false?'טעינת הדיווחים נכשלה.':'טוען דיווחים…'),
           h('button',{type:'button',disabled:!!saving,onClick:refresh},'רענון')),
         error&&h('p',{role:'alert'},error),

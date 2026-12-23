@@ -245,7 +245,7 @@ test('a confirmed substitute can report until the Israeli deadline and only that
 test('approved team minimum replaces wins in history and totals while editing preserves the original', async () => {
   await render([game(1, { report, team_no: 1, team_wins: 0 }),
     game(2, { report: { ...report, approved: false }, team_no: 2, team_wins: 1 })]);
-  assert.deepEqual(await totals(), ['3','2','7','0']);
+  assert.deepEqual(await totals(), ['3','2','7','1']);
   const approved = page.locator('.yfp-report').filter({ hasText: 'דיווח מאושר' });
   assert.deepEqual(await approved.locator('dd').allTextContents(), ['3','2','7','0']);
   assert.match(await approved.innerText(), /בדיווח המקורי.*4.*לקבוצה.*0/);
@@ -254,6 +254,32 @@ test('approved team minimum replaces wins in history and totals while editing pr
   await goals().fill('5');
   await button('שמירת דיווח').click();
   assert.deepEqual(await writes(), [['g1',2,{ ...sample, goals:5 }]]);
+});
+
+test('team wins count once with no personal report, with a pending report and after approval', async () => {
+  const match = game(1, { team_no: 3, team_wins: 3, place: 2 });
+  await render([match, game(2, { state:'absent', team_wins: 6 }), game(3, { team_no:null, team_wins:null })]);
+  assert.deepEqual(await totals(), ['—','—','—','3']);
+  assert.equal(await page.locator('.yfp-report .yfp-metrics').count(), 1);
+  assert.deepEqual(await page.locator('.yfp-report dd').allTextContents(), ['—','—','—','3']);
+  assert.match(await page.locator('.yfp-totals').innerText(), /דיווחים אישיים שאושרו · 0/);
+  assert.deepEqual(await writes(), []);
+  await render([match]);
+  await button('דיווח נתוני משחק').click();
+  await goals().fill('2');
+  await page.getByLabel('ניצחונות', { exact:true }).fill('4');
+  await button('שמירת דיווח').click();
+  await button('עריכת דיווח').waitFor();
+  assert.deepEqual(await writes(), [['g1',0,{goals:2,assists:0,saves:0,wins:4}]]);
+  assert.deepEqual(await totals(), ['—','—','—','3']);
+  assert.match(await page.locator('.yfp-report').innerText(), /ממתין לאישור/);
+  await render([{ ...match, report }]);
+  assert.deepEqual(await totals(), ['3','2','7','3']);
+  await render([{ ...match, team_wins:0, can_report:false }]);
+  assert.deepEqual(await totals(), ['—','—','—','0']);
+  assert.equal(await page.locator('.yfp-report-edit').count(), 0);
+  await render([{ ...match, team_wins:null }]);
+  assert.deepEqual(await totals(), ['—','—','—','—']);
 });
 
 test('a missing wins value cannot silently zero the team, and unassigned players must wait for approval', async () => {

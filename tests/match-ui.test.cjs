@@ -219,8 +219,9 @@ test('preview swaps two players, blocks a stale save, and publishes only active 
   assert.equal(action, 'save');
   assert.equal(game.id, 'a1');
   assert.equal(payload.length, 3);
+  assert.equal(payload.filter(team => team.opens_match === true).length, 2);
   for (const team of payload) {
-    assert.deepEqual(Object.keys(team).sort(), ['name', 'players']);
+    assert.deepEqual(Object.keys(team).sort(), team.opens_match ? ['name', 'opens_match', 'players'] : ['name', 'players']);
     assert.equal(team.players.length, 6);
     for (const p of team.players) assert.deepEqual(Object.keys(p).sort(), ['id', 'name']);
   }

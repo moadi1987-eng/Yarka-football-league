@@ -2,7 +2,7 @@
 // so the file contains neither the private admin controls nor individual scores.
 window.LeagueLineupPoster = (() => {
   'use strict';
-  const W=1080, margin=32, width=W-margin*2, top=308, heading=76;
+  const W=1080, margin=32, width=W-margin*2, heading=76;
   const kits=['#b9f548','#ffcb4c','#70ceff','#ff8090'];
   const ink='#071712', paper='#f6fbf9', lime=kits[0], muted='#bbcec5';
   const family='"Heebo",Arial,sans-serif';
@@ -61,7 +61,25 @@ window.LeagueLineupPoster = (() => {
     }
     c.restore();
   }
-  function header(c,p){
+  function openingMatch(c,teams,pair){
+    const y=204;
+    const wash=c.createLinearGradient(margin,0,W-margin,0);
+    wash.addColorStop(0,kits[pair[1]]+'3b');
+    wash.addColorStop(0.5,'#0c211b');
+    wash.addColorStop(1,kits[pair[0]]+'3b');
+    box(c,margin,y,width,134,18,wash,'#50725e');
+    label(c,'משחק הפתיחה',W/2,y+30,34,320,paper,900);
+    label(c,'מול',W/2,y+87,37,100,muted,900);
+    pair.forEach((i,side)=>{
+      const dir=side===0?1:-1;
+      const color=kits[i];
+      label(c,teams[i].name,W/2+dir*234,y+87,55,310,color,900);
+      c.save();c.translate(W/2+dir*434,y+77);c.scale(.77,.77);
+      shirt(c,0,0,color);
+      c.restore();
+    });
+  }
+  function header(c,p,pair,top){
     const glow=c.createLinearGradient(0,0,W,200);
     glow.addColorStop(0,'#23412e');glow.addColorStop(0.7,'#0a1916');glow.addColorStop(1,'#163526');
     c.fillStyle=glow;c.fillRect(0,0,W,top);
@@ -86,16 +104,18 @@ window.LeagueLineupPoster = (() => {
       symbol(c,pitch,263,159,37,lime);
       label(c,p.field,229,160,34,195,paper,700,'right');
     }
+    if(pair)openingMatch(c,p.teams,pair);
     const gap=(x,title,value,age)=>{
-      box(c,x,206,498,80,18,'#20372d','#3e594c');
-      label(c,title,x+477,245,32,295,muted,700,'right');
+      const y=top-63;
+      box(c,x,y-39,498,80,18,'#20372d','#3e594c');
+      label(c,title,x+477,y,32,295,muted,700,'right');
       if(value===null){
-        label(c,'אין מספיק נתונים',x+108,246,26,171,paper);return;
+        label(c,'אין מספיק נתונים',x+108,y+1,26,171,paper);return;
       }
-      if(age)label(c,value+' שנים',x+108,245,40,174,paper,900);
+      if(age)label(c,value+' שנים',x+108,y,40,174,paper,900);
       else {
-        symbol(c,star,x+49,245,39,kits[1],true);
-        label(c,value,x+130,245,46,118,paper,900,'center','ltr');
+        symbol(c,star,x+49,y,39,kits[1],true);
+        label(c,value,x+130,y,46,118,paper,900,'center','ltr');
       }
     };
     gap(550,'פער בדירוג הממוצע',p.ratingGap,false);
@@ -228,6 +248,11 @@ window.LeagueLineupPoster = (() => {
     const canvas=document.createElement('canvas');
     const c=canvas.getContext('2d',{alpha:false});
     if(!c)throw Error('Cannot draw lineup');
+    // Only reproduce the supplied draw. Older lineups have no opening pair.
+    const indices=p.openingPair;
+    const pair=Array.isArray(indices) && indices.length===2 && indices[0]!==indices[1] &&
+      indices.every(i=>Number.isInteger(i) && kits[i] && p.teams[i]?.name) ? indices : null;
+    const top=308+(pair?152:0);
     const rows=p.teams.map(team=>arrange(c,team));
     const bench=benchLines(c,p.bench);
     const benchHeight=bench.length ? 87+bench.length*43 : 0;
@@ -239,7 +264,7 @@ window.LeagueLineupPoster = (() => {
     canvas.height=Math.ceil(total*scale);
     c.scale(scale,scale);
     c.fillStyle=ink;c.fillRect(0,0,W,total+1);
-    header(c,p);
+    header(c,p,pair,top);
     let y=top;
     p.teams.forEach((team,i)=>{y=squad(c,y,team,i,rows[i])+18;});
     if(bench.length){

@@ -85,6 +85,7 @@ test('published image uses weighted ratings by ID and subtracts full-precision m
   await page.evaluate(()=>show(false,{peerAverages:new Map(active.map(p=>[p.id,4.79]))}));
   const result = await poster();
   assert.equal(result.draft,false);
+  assert.equal(result.openingPair,null);
   assert.deepEqual(result.teams.map(t=>t.players.map(p=>p.name)),[['אורי','גדי'],['אורי','דוד'],['חיים','חסן']]);
   assert.deepEqual(result.teams.map(t=>t.rating),['3.00','3.99','4.50']);
   assert.equal(result.ratingGap,'1.49'); // Subtracting rounded labels would incorrectly give 1.50.
@@ -134,9 +135,11 @@ test('manager draft updates on a swap and disappears on a roster change',async()
   });
   const before = await poster();
   assert.equal(before.draft,true);
+  assert.equal(new Set(before.openingPair).size,2);
   const groups = page.locator('.yfpitch-team');
   for(const index of [0,1]) await groups.nth(index).getByRole('button').first().click();
   const afterSwap = await poster();
+  assert.deepEqual(afterSwap.openingPair,before.openingPair);
   assert.notDeepEqual(afterSwap.teams,before.teams);
   for(const [i,team] of afterSwap.teams.entries()){
     const names = await groups.nth(i).locator('.yfpitch-name').allTextContents();
@@ -147,6 +150,31 @@ test('manager draft updates on a swap and disappears on a roster change',async()
   }
   await page.evaluate(()=>show(true,{roster:named.slice(1)}));
   assert.equal(await page.locator('[data-poster]').count(),0);
+});
+
+test('draft, published image and public match retain the drawn opening teams',async()=>{
+  for(const count of [3,4]){
+    await page.evaluate(count=>{
+      show(false);
+      window.fixtureGame={id:'persist',game_date:'2099-12-23',start_time:'20:00',end_time:'22:00',status:'open',max_players:count*6};
+      show(true,{game:fixtureGame,onSave:async (_,teams)=>{window.persisted=structuredClone(teams);return true;}});
+    },count);
+    const before=await poster();
+    const sides=page.locator('.yfm-opener strong');
+    const labels=before.openingPair.map(i=>before.teams[i].name);
+    assert.equal(new Set(labels).size,2);
+    assert.deepEqual(await sides.allTextContents(),labels);
+    await page.getByRole('button',{name:/שמור ונעל/}).click();
+    await page.evaluate(()=>show(false,{game:{...fixtureGame,teams:persisted}}));
+    const published=await poster();
+    assert.deepEqual(published.openingPair,before.openingPair);
+    assert.deepEqual(await sides.allTextContents(),labels);
+    await page.evaluate(()=>show(false,{isAdmin:false,game:{...fixtureGame,teams:persisted}}));
+    assert.deepEqual(await sides.allTextContents(),labels);
+    await page.evaluate(()=>show(false,{game:{...fixtureGame,teams:persisted.map(t=>({...t,opens_match:true}))}}));
+    assert.equal((await poster()).openingPair,null);
+    assert.equal(await sides.count(),0);
+  }
 });
 
 test('an unrated draft cannot expose the only real rating via neutral fallback scores',async()=>{

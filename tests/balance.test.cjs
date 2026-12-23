@@ -40,6 +40,25 @@ test('ratings round to two decimal places only when displayed', () => {
   assert.equal(formatRating(3.5), '3.50');
 });
 
+test('every opening pair is possible and a player swap leaves the selected teams intact', () => {
+  const { split, swap } = browser(831);
+  const opening = teams => Array.from(teams, (team, i) => team.opens_match === true ? i : null)
+    .filter(i => i !== null);
+  for (const count of [3, 4]) {
+    const pairs = new Set();
+    for (let n = 0; n < 100; n++) {
+      const teams = split(roster(2 * count + 1), count);
+      const pair = opening(teams);
+      assert.equal(pair.length, 2);
+      pairs.add(pair.join(','));
+      const other = teams.find(t => !t.opens_match);
+      const moved = swap(teams, teams[pair[0]].players[0].id, other.players[0].id);
+      assert.deepEqual(opening(moved), pair);
+    }
+    assert.equal(pairs.size, count * (count - 1) / 2);
+  }
+});
+
 test('uses each of the first 18 signups exactly once and never edits the roster', () => {
   const { split } = require(script);
   for (const n of [0, 1, 2]) assert.deepEqual(split(roster(n)), []);

@@ -23,7 +23,8 @@
 .yl-review-team>p{margin-bottom:6px}
 .yl-review-body article{border-top:1px solid #394131;padding:9px 0}
 .yl-review-player{flex:1 1 100px;overflow-wrap:anywhere}
-.yl-review-player>span{display:block}
+.yl-review-player .yl-review-detail{display:flex;flex-wrap:wrap;column-gap:10px}
+.yl-review-player .yl-review-credit{display:block;color:var(--team);font-weight:700}
 .yl-review-body select{background:#232820;color:#f4f5ed;padding:4px;min-height:44px;border:1px solid #47533e;border-radius:7px;font-size:.86rem;cursor:pointer}
 .yl-review-body dl{display:flex;flex-wrap:wrap;margin:6px 0;text-align:center;gap:4px}
 .yl-review-body dl>div{display:flex;justify-content:center;align-items:center;flex:1 1 auto;gap:4px;border-radius:7px;background:#242720;padding:3px 2px}

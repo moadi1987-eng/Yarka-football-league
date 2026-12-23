@@ -290,20 +290,29 @@
     return windows;
   }
 
-  // Keep the original submission in the editor even when the team total is lower.
-  function displayStats({ report, team_wins }) {
-    return report?.approved && team_wins != null ? { ...report, wins: team_wins } : report;
+  // An approved team result belongs to everyone present. Personal stats
+  // still come only from an approved report, never from a pending draft.
+  function creditedStats({ state, report, team_wins }) {
+    if (state !== 'present') return null;
+    const personal = report?.approved ? report : null;
+    return team_wins != null ? { ...personal, wins: team_wins } : personal;
   }
 
   function Totals({ games, isAdmin, historyId, windows }) {
-    const reports = games.filter(game => game.state === 'present' && game.report?.approved === true).map(displayStats);
-    const stats = reports.length ? Object.fromEntries(metrics.map(([key]) =>
-      [key, reports.reduce((sum, report) => sum + report[key], 0)])) : null;
-    const count = reports.length === 1 ? 'דיווח מאושר אחד' : reports.length + ' דיווחים מאושרים';
+    const credits = games.map(creditedStats).filter(Boolean);
+    const personalCount = credits.filter(stats => stats.approved).length;
+    const stats = {};
+    for (const match of credits) {
+      for (const [key] of metrics) {
+        if (match[key] != null) stats[key] = (stats[key] ?? 0) + match[key];
+      }
+    }
     return h('section', { className: 'yfp-card yfp-totals' },
       h('div', { className: 'yfp-row' },
         h('div', null, h('h3', null, 'נתוני משחק מצטברים'),
-          h('p', { className: 'yfp-info' }, reports.length ? count : 'אין עדיין דיווחים מאושרים')),
+          h('p', { className: 'yfp-info' }, credits.length
+            ? 'משחקים בסיכום · ' + credits.length + ' | דיווחים אישיים שאושרו · ' + personalCount
+            : 'אין עדיין נתונים מאושרים')),
         games.some(game => windows.get(game)?.editable) && h('button', { type: 'button', className: 'yfp-action yfp-accent',
           onClick: () => document.getElementById(historyId)?.focus() },
         isAdmin ? 'לדיווחים' : 'לדיווח', icon('open'))),
@@ -312,9 +321,9 @@
         'לאחר שהמנהל מסמן שהגעת, אפשר לדווח ולערוך נתונים במשך 24 שעות מסיום המשחק. השעות לפי שעון ישראל.'),
       h('details', { className: 'yfp-bonus' },
         h('summary', null, 'תוספת לדירוג · עד 0.10 כוכב'),
-        h('p', { className: 'yfp-info' }, 'לכל שחקני אותה קבוצה נזקף מספר הניצחונות הנמוך ביותר מבין הדיווחים שאושרו באותו משחק.'),
+        h('p', { className: 'yfp-info' }, 'כל מי שסומן שהגיע ושויך לקבוצה מקבל את מספר הניצחונות הנמוך ביותר מבין הדיווחים המאושרים בקבוצה, גם בלי דיווח אישי.'),
         h('p', { className: 'yfp-info' }, 'שחקן שכבר קיבל דירוג זכאי לתוספת. כל שער או בישול שווים 0.02, כל הצלה 0.005 וכל ניצחון 0.01.'),
-        h('p', { className: 'yfp-info' }, 'בכל משחק התוספת מוגבלת ל־0.10. לדירוג המשוקלל מצטרף ממוצע התוספות מהדיווחים המאושרים, עד לציון 5. טבלת הדירוגים לקבוצה כוללת רק את ציוני השחקנים.')));
+        h('p', { className: 'yfp-info' }, 'בכל משחק התוספת מוגבלת ל־0.10. לדירוג המשוקלל מצטרף ממוצע התוספות מהמשחקים שבסיכום, עד לציון 5. טבלת הדירוגים לקבוצה כוללת רק את ציוני השחקנים.')));
   }
 
   function ReportForm({ game, onSaveReport, isAdmin, close }) {
@@ -402,16 +411,19 @@
     const { report } = game;
     const review = isAdmin && report && !report.approved;
     const needsTeam = isAdmin && game.team_no === null;
-    const stats = displayStats(game);
+    const credited = creditedStats(game);
+    const stats = credited ? { ...report, wins: credited.wins } : report;
     return h('div', { className: 'yfp-report' },
       access.at && h('p', { className: 'yfp-report-time', role: 'status', 'data-open': !!access.editable },
         access.label, h('time', { dateTime: access.at, dir: 'ltr' }, reportTime.format(new Date(access.at)))),
       needsTeam && h('p', { className: 'yfp-info' }, 'לפני האישור יש לבחור קבוצה במסך ״דיווחי משחק לאישור״.'),
       open && access.editable && !needsTeam ? h(ReportForm, { game, isAdmin, onSaveReport, close: () => { focus.current = true; setOpen(false); } })
         : h(window.React.Fragment, null,
-          report && h(Metrics, { stats }),
+          stats && h(Metrics, { stats }),
+          !report?.approved && credited && h('p', { className: 'yfp-info' },
+            'ניצחונות הקבוצה נספרו אוטומטית גם בלי דיווח אישי מאושר.'),
           report && stats.wins !== report.wins && h('p', { className: 'yfp-info' },
-            'בדיווח המקורי נרשמו ', report.wins, ' ניצחונות. לקבוצה נספרו ', stats.wins, ' לפי הדיווח המאושר הנמוך ביותר.'),
+            'מספר הניצחונות בדיווח המקורי הוא ', report.wins, '. לקבוצה נספרו ', stats.wins, ' לפי הדיווח המאושר הנמוך ביותר.'),
           h('div', { className: 'yfp-row' },
             report && h('span', { className: 'yfp-status', 'data-state': report.approved ? 'present' : 'waiting' },
               report.approved ? 'דיווח מאושר' : 'ממתין לאישור'),

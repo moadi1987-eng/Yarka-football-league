@@ -209,15 +209,33 @@ window.LeagueMatchUI = function (helpers) {
   function publicTeam(team, i) {
     return {
       name: team.name || TEAM_STYLES[i % TEAM_STYLES.length].name,
+      ...(team.opens_match === true ? { opens_match: true } : {}),
       players: (balance.publicOrder?.(team.players || []) || team.players || []).map(({ id, name }) => ({ id, name }))
     };
+  }
+
+  // The preview and the published lineup both carry the original draw.
+  // Older matches without a saved pair must never get a new one on refresh.
+  function openingPair(teams) {
+    if (![3, 4].includes(teams.length)) return null;
+    const indices = teams.flatMap((team, i) => team.opens_match === true ? [i] : []);
+    return indices.length === 2 ? indices : null;
+  }
+
+  function OpeningMatch({ teams }) {
+    const pair = openingPair(teams);
+    if (!pair) return null;
+    const side = i => h('strong', { 'data-team': i + 1 }, h('bdi', null, teams[i].name));
+    return h('div', { className: 'yfm-opener' },
+      h('span', null, '⚽ משחק הפתיחה'),
+      h('div', null, side(pair[0]), h('span', null, 'מול'), side(pair[1])));
   }
 
   function lineupMessage(game, teams, waitlist, averages = null, draft = false, ratingGap = null) {
     const bench = waitlist.length ? '\n\n*ספסל · רשימת המתנה*\n' +
       waitlist.map((p, i) => (i + 1) + '. ' + p.full_name).join('\n') : '';
     return (draft ? '*טיוטה לחלוקה – ההרכב עשוי להשתנות*\n\n' : '') +
-      buildTeamsShareText({ ...game, teams }, teams, averages, ratingGap) + bench;
+      buildTeamsShareText({ ...game, teams }, teams, averages, ratingGap, openingPair(teams)) + bench;
   }
 
   // Export aggregate labels only. The gap itself could reveal a withheld average.
@@ -238,6 +256,7 @@ window.LeagueMatchUI = function (helpers) {
     return {
       draft, date:game.game_date, dateLabel:formatGameDate(game.game_date), time:hours(game),
       field:game.field || '', bench:waitlist.map(p=>p.full_name),
+      openingPair:openingPair(teams),
       teams:teams.map((t,i) => ({
         name:t.name, rating:ratings.scores[i], players:t.players.map(p => ({ name:p.name }))
       })),
@@ -646,6 +665,7 @@ window.LeagueMatchUI = function (helpers) {
         ? h('p', { className: 'yfm-warning' }, 'רשימת השחקנים השתנתה. הקבוצות יופיעו לאחר חלוקה מחדש.')
         : h('section', { className: 'yfm-published' },
           h('h4', null, 'הקבוצות למשחק'),
+          h(OpeningMatch, { teams }),
           stats && h(ManagerTeamShare, { game, teams, waitlist, stats }),
           window.LeagueTeamPitch
             ? h(window.LeagueTeamPitch, { teams, teamStats:stats, isAdmin:!!isAdmin })
@@ -674,6 +694,7 @@ window.LeagueMatchUI = function (helpers) {
     }, []);
 
     const { teams } = preview;
+    const publicTeams = teams.map(publicTeam);
     const stats = balance.teamStats(teams, active, true);
     const locked = Array.isArray(game.teams) && game.teams.length > 0;
     const stale = preview.version !== version;
@@ -700,7 +721,7 @@ window.LeagueMatchUI = function (helpers) {
       setSaving(true);
       setError(false);
       try {
-        const ok = await onSave(game, teams.map(publicTeam));
+        const ok = await onSave(game, publicTeams);
         if (!ok) setError(true);
       } catch {
         setError(true);
@@ -717,7 +738,8 @@ window.LeagueMatchUI = function (helpers) {
           h('p', { className: 'yfm-note' }, formatGameDate(game.game_date), ' · ', active.length, ' שחקנים')),
         h('button', { className: 'yfm-close', type: 'button', 'aria-label': 'סגירה', onClick: onClose, disabled: saving }, '×')),
       h('div', { className: 'yfm-preview' },
-        !disabled && h(ManagerTeamShare, { game, teams:teams.map(publicTeam), stats, draft:true,
+        !locked && !stale && h(OpeningMatch, { teams:publicTeams }),
+        !disabled && h(ManagerTeamShare, { game, teams:publicTeams, stats, draft:true,
           waitlist:roster.slice(active.length).concat(waitlist) }),
         h('p', { role: 'status', className: 'yfm-help' },
           selected ? 'בחרו שחקן מקבוצה אחרת להחלפה עם ' + selected.player.name : 'להחלפה ידנית בחרו שני שחקנים מקבוצות שונות.'),

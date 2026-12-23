@@ -9,6 +9,7 @@ let browser, page;
 const errors = [];
 const button = (name, root = page) => root.getByRole('button', { name });
 const player = name => page.locator('.yl-reviews article').filter({ hasText: name });
+const credit = name => player(name).locator('.yl-review-credit');
 const team = name => page.getByRole('region', { name, exact: true });
 const writes = () => page.evaluate(() => mutations);
 const row = (name, group, wins, changes = {}) => ({
@@ -88,19 +89,46 @@ test('compare within one game and team, distinguish missing from zero and use on
   assert.doesNotMatch(await team('קבוצה ב׳').innerText(),/דיווחים שונים/);
   assert.match(await player('אבי').innerText(),/מאושר/);
   assert.match(await player('רן').innerText(),/טרם דיווח/);
-  assert.doesNotMatch(await player('רן').innerText(),/\d/);
+  assert.match(await credit('רן').innerText(),/3 ניצחונות/);
+  assert.equal(await button(/אישור הדיווח/,player('רן')).count(),0);
   assert.match(await player('דני').innerText(),/0 ניצחונות/);
+  assert.match(await credit('דני').innerText(),/3 ניצחונות/);
+  assert.equal(await credit('משה').count(),0);
+  assert.equal(await credit('גל').count(),0);
   assert.ok(await button(/אישור הדיווח/,player('גל')).isDisabled());
   await button(/בדיקה בפרופיל/,player('משה')).click();
   assert.equal(await page.evaluate(() => opened),'משה');
   await button(/אישור הדיווח/,player('דני')).click();
   await player('דני').getByText('מאושר',{ exact:true }).waitFor();
   assert.match(await team('קבוצה א׳').innerText(),/לדירוג.*0/);
+  assert.match(await credit('רן').innerText(),/0 ניצחונות/);
+  assert.match(await player('אבי').innerText(),/דיווח על 3 ניצחונות/);
+  assert.match(await credit('אבי').innerText(),/0 ניצחונות/);
   assert.deepEqual(await writes(),[['league_save_report',{ p_player:'דני',p_game:'g1',p_revision:2,
     p_admin:true,p_access:null,p_stats:{ goals:3,assists:1,saves:0,wins:0 } }]]);
   assert.equal(await page.locator('.yl-count').textContent(),'2');
   assert.ok(await page.evaluate(() => [...document.querySelectorAll('.yl-reviews, .yl-review-body, article')]
     .every(el => el.scrollWidth <= el.clientWidth) && document.documentElement.scrollWidth <= innerWidth));
+});
+
+test('an unreported substitute receives the approved result for the team played, with no extra report', async () => {
+  await draw([row('ליאור',null,null), row('יובל',1,1,{ approved:true,approved_wins:1 }),
+    row('אמיר',2,4,{ approved:true,approved_wins:4 }), row('ארז',3,null)]);
+  assert.match(await page.locator('.yl-review-info').innerText(),/גם בלי דיווח אישי/);
+  for(const who of ['ליאור','ארז']){
+    assert.equal(await credit(who).count(),0);
+    assert.match(await player(who).innerText(),/טרם דיווח/);
+    assert.doesNotMatch(await player(who).innerText(),/\d/);
+  }
+  await page.evaluate(() => { confirmChanges = true; });
+  const select = player('ליאור').getByRole('combobox');
+  await select.selectOption('1');
+  await credit('ליאור').filter({hasText:/ניצחון אחד/}).waitFor();
+  await select.selectOption('2');
+  await credit('ליאור').filter({hasText:/4 ניצחונות/}).waitFor();
+  assert.match(await player('ליאור').innerText(),/טרם דיווח/);
+  assert.equal(await page.locator('.yl-count').textContent(),'0');
+  assert.deepEqual((await writes()).map(([fn])=>fn),['admin_set_played_team','admin_set_played_team']);
 });
 
 test('stale assignment reloads the game and approving sends the raw wins, even if the minimum is lower', async () => {

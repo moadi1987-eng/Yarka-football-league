@@ -480,5 +480,116 @@ test('per-game reports in private player history', async t => {
       assert.deepEqual([last.player_id,last.team_no,last.approved,last.revision],[id(6),3,false,2]);
       await assert.rejects(approve(6,stats,1,four),stale);
     });
+
+    await t.test('team wins belong to every present teammate, independently of personal reports',async t=>{
+      const played=id(50), high={goals:0,assists:0,saves:0,wins:4}, low={goals:1,assists:1,saves:2,wins:2};
+      const history=async n=>entry(await rpc('league_profile',id(n),contact(n),false),played);
+      const ratings=async()=> (await rows('select rating from players_public() where id between $1 and $2 order by id',
+        [id(51),id(58)])).map(r=>Number(r.rating));
+      const credits=async()=>{
+        await db.exec('reset role');
+        const result=await rows('select player_id,wins from league_match_credits where game_id=$1 order by player_id',[played]);
+        await role(manager);
+        return result.map(r=>[r.player_id,r.wins]);
+      };
+      // Isolate rating bonuses from prior matches. Only players 51-56 are in the draw.
+      await db.exec(`
+        reset role;
+        insert into players(id,full_name,phone,status) select
+          ('20000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'Player '||n,'052'||lpad(n::text,7,'0'),'approved'
+          from generate_series(51,58) n;
+        insert into games(id,game_date,start_time,end_time,max_players)
+          select '${played}',game_date,start_time,end_time,6 from games where id='${game}';
+        insert into game_signups(game_id,player_id)
+          select '${played}',id from players where id between '${id(51)}' and '${id(58)}' order by id;
+      `);
+      await rows('update games set teams=$1 where id=$2',[JSON.stringify(lineup([[51,52],[53,54],[55,56]])),played]);
+      await role(manager);
+      for(let n=51;n<=58;n++){
+        await rpc('admin_rate_player',id(n),3);
+        if(n!==56)await mark(played,id(n),n===54?'absent':'present');
+      }
+      await approve(51,high,0,played);
+      await role();
+      await submit(53,low,0,played);
+      await db.exec('reset role');
+      await db.exec(migration('20261223110000_attendance_wins'));
+
+      await t.test('existing approvals credit non-reporters and newly assigned substitutes without creating a report',async()=>{
+        for(const user of ['',id(58),manager]){
+          await role(user);
+          await assert.rejects(rows('select * from league_match_credits'),denied);
+        }
+        assert.deepEqual(await credits(),[[id(51),4],[id(52),4]]);
+        assert.deepEqual(await ratings(),[3.04,3.04,3,3,3,3,3,3]);
+        await move(57,1,(await list(played))[0].snapshot,played);
+        assert.deepEqual(await ratings(),[3.04,3.04,3,3,3,3,3.04,3]);
+        await role();
+        for(const n of [52,57]){
+          const item=await history(n);
+          assert.deepEqual([item.team_wins,item.report,item.can_report],[4,null,true]);
+        }
+        for(const n of [53,54,55,56,58])assert.equal((await history(n)).team_wins,null);
+      });
+
+      await t.test('pending stats stay private and late approval replaces the team credit exactly once',async()=>{
+        await role();
+        await submit(57,low,0,played);
+        const pending=await history(57);
+        assert.deepEqual([pending.team_wins,pending.report],[4,{...low,revision:1,approved:false}]);
+        await role(manager);
+        assert.deepEqual(await ratings(),[3.04,3.04,3,3,3,3,3.04,3]);
+        await approve(57,low,1,played);
+        assert.deepEqual(await credits(),[[id(51),2],[id(52),2],[id(57),2]]);
+        assert.deepEqual(await ratings(),[3.02,3.02,3,3,3,3,3.07,3]);
+        assert.equal((await history(51)).report.wins,4);
+        assert.equal((await history(52)).team_wins,2);
+        assert.equal((await history(52)).report,null);
+      });
+
+      await t.test('zero is a valid result and attendance changes remove ineligible credits and recalculate the minimum',async()=>{
+        await role(manager);
+        await approve(57,{...low,wins:0},2,played);
+        assert.deepEqual(await credits(),[[id(51),0],[id(52),0],[id(57),0]]);
+        assert.deepEqual(await ratings(),[3,3,3,3,3,3,3.05,3]);
+        assert.equal((await history(52)).team_wins,0);
+        await mark(played,id(57),null);
+        assert.deepEqual(await credits(),[[id(51),4],[id(52),4]]);
+        await mark(played,id(52),'absent');
+        assert.deepEqual(await credits(),[[id(51),4]]);
+        assert.deepEqual(await ratings(),[3.04,3,3,3,3,3,3,3]);
+        assert.equal((await history(52)).team_wins,null);
+        await mark(played,id(52),'present');
+        await mark(played,id(51),'absent');
+        assert.deepEqual(await credits(),[]);
+        assert.equal((await history(52)).team_wins,null);
+      });
+
+      await t.test('a win-only result counts once per game in the average, even for an approved zero',async()=>{
+        const second=id(59);
+        await role(manager);
+        await mark(played,id(51),'present');
+        const first=(await list(played)).find(r=>r.player_id===id(51));
+        await approve(51,high,first.revision,played);
+        await db.exec(`reset role;
+          insert into games(id,game_date,max_players) values ('${second}','2020-01-01',6);
+          insert into game_signups(game_id,player_id) values ('${second}','${id(51)}'),('${second}','${id(52)}');
+        `);
+        await role(manager);
+        for(const n of [51,52]){
+          await mark(second,id(n),'present');
+          await move(n,1,(await list(second))[0].snapshot,second);
+        }
+        assert.equal((await ratings())[1],3.04);
+        await approve(51,{...high,wins:0},0,second);
+        assert.equal((await ratings())[1],3.02);
+        await db.exec('reset role');
+        const bonusRows=await rows('select goals,assists,saves,wins from league_match_credits where player_id=$1 order by game_id',[id(52)]);
+        assert.deepEqual(bonusRows,[4,0].map(wins=>({goals:null,assists:null,saves:null,wins})));
+        await rows('update games set cancelled=true where id=$1',[second]);
+        await role(manager);
+        assert.equal((await ratings())[1],3.04);
+      });
+    });
   });
 });

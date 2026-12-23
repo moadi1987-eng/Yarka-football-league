@@ -142,7 +142,10 @@
 
     const best = Math.min(...candidates.map(c => c.score));
     const close = candidates.filter(c => c.score <= best + 0.003);
-    return close[Math.floor(Math.random() * close.length)].teams.map(displayTeam);
+    const teams = close[Math.floor(Math.random() * close.length)].teams.map(displayTeam);
+    // Give every unordered pair the same chance. Swaps preserve team metadata.
+    for (const team of shuffle(teams).slice(0, 2)) team.opens_match = true;
+    return teams;
   }
 
   function swap(teams, firstPlayerId, secondPlayerId) {

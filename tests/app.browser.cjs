@@ -1007,6 +1007,10 @@ test('age on match day governs the 2/2/1 draw across rerolls and stays private a
  await click(/שמור ונעל/);
  await modal.waitFor({state:'hidden'});await expectSpread(card);
  const teams=await p.evaluate(()=>testdb.games[0].teams);
+ const opening=teams.filter(t=>t.opens_match===true).map(t=>t.name);
+ assert.equal(opening.length,2);
+ assert.deepEqual(await card.locator('.yfm-opener strong').allTextContents(),opening);
+ assert.ok(message.split('\n').some(line=>line.includes('משחק הפתיחה') && opening.every(name=>line.includes(name))));
  assert.deepEqual(teams.map(t=>t.players.length),[6,6,6]);
  assert.deepEqual(teams.map(t=>t.players.filter(p=>Number(p.id.slice(1))<5).length).sort(),[1,2,2]);
  assert.ok(teams.flatMap(t=>t.players).every(p=>p.id!=='p18'&&Object.keys(p).sort().join()==='id,name'));
@@ -1066,6 +1070,12 @@ test('a manager chooses 4 teams for one game, promotes in order, shares, locks a
  assert.equal(await card.locator('.yfpitch-team').count(),4);
  const saved=new URL(await card.getByRole('link',{name:/קבוצות עם ממוצעים/}).getAttribute('href')).searchParams.get('text');
  await verifyFour(card,saved);
+ const opener=text=>text.split('\n').find(line=>line.includes('משחק הפתיחה'));
+ assert.match(opener(saved),/קבוצה [אבגד]׳ מול .*קבוצה [אבגד]׳/);
+ assert.equal(opener(saved),opener(draft));
+ const savedPair=await p.evaluate(()=>testdb.games[0].teams.filter(t=>t.opens_match===true).map(t=>t.name));
+ assert.equal(savedPair.length,2);
+ assert.deepEqual(await card.locator('.yfm-opener strong').allTextContents(),savedPair);
  assert.equal(await p.evaluate(()=>testdb.games[0].teams.flatMap(t=>t.players).length),22);
  await card.getByRole('button',{name:'בטל חלוקה והסר נעילה'}).click();
  await split.waitFor();

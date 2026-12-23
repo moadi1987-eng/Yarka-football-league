@@ -2082,13 +2082,15 @@ return code === 'PGRST202' || code === 'PGRST205' || code === '42P01' || code ==
 function hasRating(p) {
 return p.ratings_count > 0 && p.rating !== null && p.rating !== undefined;
 }
-function buildTeamsShareText(game, teams, averages = null, ratingGap = null) {
+function buildTeamsShareText(game, teams, averages = null, ratingGap = null, openingPair = null) {
+const colors = ['🟢 ', '🟡 ', '🔵 ', '🔴 '];
 const lines = [E_BALL + ' ירכא ליג · חלוקה לקבוצות – ' + formatGameDate(game.game_date) + (game.start_time ? ' ' + game.start_time : '')];
 if (game.field)
 lines.push(E_PIN + ' ' + game.field);
+if (openingPair) lines.push('', E_BALL + ' *משחק הפתיחה* · ' + openingPair.map(i => colors[i] + teams[i].name).join(' מול '));
 teams.forEach((t, i) => {
 lines.push('');
-lines.push((['🟢 ', '🟡 ', '🔵 ', '🔴 '][i] || '') + '*' + (t.name || TEAM_STYLES[i % TEAM_STYLES.length].name) + '*');
+lines.push((colors[i] || '') + '*' + (t.name || TEAM_STYLES[i % TEAM_STYLES.length].name) + '*');
 if (averages) lines.push('⭐ ממוצע הקבוצה · ' + averages[i] + (/^[1-5]\.\d{2}$/.test(averages[i]) ? ' מתוך 5' : ''));
 (t.players || []).forEach((p, n) => lines.push((n + 1) + '. ' + p.name));
 });
@@ -2712,7 +2714,11 @@ async function deleteGame(game) {
  await updateGame(game,{cancelled:true,status:'closed'},'המשחק בוטל והמגרש התפנה');
 }
 async function saveTeams(game, teams) {
-const ok = await updateGame(game, {teams:teams.map(t=>({name:t.name,players:t.players.map(p=>({id:p.id,name:p.name}))}))}, 'הקבוצות נשמרו ופורסמו ✓');
+const lineup = teams.map(t => ({
+  name:t.name, players:t.players.map(p=>({id:p.id,name:p.name})),
+  ...(t.opens_match === true ? {opens_match:true} : {})
+}));
+const ok = await updateGame(game, {teams:lineup}, 'הקבוצות נשמרו ופורסמו ✓');
 if (ok)
 setSplitGame(null);
 return ok;
