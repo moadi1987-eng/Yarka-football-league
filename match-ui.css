@@ -149,6 +149,7 @@
 .yfm-team-share .yfm-whatsapp { padding-inline: 6px; align-self: stretch; }
 .yfm-team-share .yfm-whatsapp + .yfm-whatsapp { background: #162f26; border-color: #4b9e79; }
 .yfm-shared-scores { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+.yfm-shared-scores:has(> :nth-child(4)) { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .yfm-shared-scores > div {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
   gap: 1px 7px; text-align: center; line-height: 1.35;
@@ -158,6 +159,7 @@
 .yfm-shared-scores span { color: #c3f481; }
 .yfm-shared-scores > div:nth-child(2) span { color: #ffcc4e; }
 .yfm-shared-scores > div:nth-child(3) span { color: #7dd9ff; }
+.yfm-shared-scores > div:nth-child(4) span { color: #ff968c; }
 .yfm-rate {
   display: block;
   width: 100%;

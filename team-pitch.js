@@ -5,7 +5,6 @@
   const h = window.React.createElement;
   const teamLetters = ['א׳', 'ב׳', 'ג׳', 'ד׳'];
   const teamNames = teamLetters.map(letter=>'קבוצה '+letter);
-  const average = values => values.length ? values.reduce((a,b) => a+b,0)/values.length : null;
   const display = (value, digits) => Number.isFinite(value) ? value.toFixed(digits) : '—';
   const ltr = text => h('bdi', { dir:'ltr' }, text);
 
@@ -27,36 +26,6 @@
             vectorEffect:'non-scaling-stroke', fill:'none', stroke:'currentColor', strokeWidth:1.25 }),
           h('path', { d:'M50 9v.1M50 91v.1M50 50v.1', stroke:'currentColor', strokeWidth:3.4,
             vectorEffect:'non-scaling-stroke', strokeLinecap:'round' }))));
-  }
-
-  function managerStats(teams, roster, preview) {
-    // Preview uses the same snapshot as the pending swaps. After publication,
-    // ignore legacy per-team ratings and join against the current active roster.
-    const current = new Map(roster.map(p => [p.id,p]));
-    const groups = teams.map(team => team.players.map(player => {
-      const p = preview ? player : current.get(player.id);
-      const score = Number(preview ? p?.r : p?.rating);
-      const rated = (preview ? p?.rated : p?.ratings_count > 0) && score >= 1 && score <= 5;
-      const age = Number.isFinite(p?.age) && p.age > 0 ? p.age : null;
-      return { score:rated ? score : null, age };
-    }));
-    const players = groups.flat();
-    const ratings = players.map(p=>p.score).filter(Number.isFinite);
-    const mean = average(ratings);
-    const results = groups.map(group => ({
-      rating:mean === null ? null : average(group.map(p => p.score ?? mean)),
-      age:average(group.map(p => p.age).filter(Number.isFinite)),
-      over35:group.filter(p=>window.LeagueBalance.isOver35(p.age)).length
-    }));
-    function gap(key) {
-      const values = results.map(t => t[key]);
-      return values.every(Number.isFinite) ? Math.max(...values)-Math.min(...values) : null;
-    }
-    return {
-      results, total:players.length, ages:players.filter(p=>p.age !== null).length,
-      ratings:ratings.length, ratingGap:gap('rating'), ageGap:gap('age'), over35Gap:gap('over35'), mean,
-      unequal:groups.some(group=>group.length !== groups[0].length)
-    };
   }
 
   function Balance({ stats }) {
@@ -116,9 +85,9 @@
         onSelect && h('bdi', { dir:'ltr',className:'yfpitch-score' }, display(player.r,2) + (player.rated ? ' ★' : ' *'))))));
   }
 
-  window.LeagueTeamPitch = function LeagueTeamPitch({ teams, roster = [], isAdmin, selectedId, onSelect, disabled }) {
+  window.LeagueTeamPitch = function LeagueTeamPitch({ teams, roster = [], isAdmin, selectedId, onSelect, disabled, teamStats }) {
     const preview = isAdmin === true && typeof onSelect === 'function';
-    const stats = isAdmin === true && managerStats(teams,roster,preview);
+    const stats = isAdmin === true && (teamStats || window.LeagueBalance.teamStats(teams,roster,preview));
     return h('div', { className:'yfpitch', dir:'rtl', 'data-teams':teams.length },
       stats && h(Balance, { stats }),
       h('div', { className:'yfpitch-grid' }, teams.map((team,index) => h(Team, {

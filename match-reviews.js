@@ -1,7 +1,7 @@
 // A single read per manager view, independent of the number of game cards.
 (() => {
   'use strict';
-  const {createElement:h,useState,useCallback,useEffect,useRef,useMemo}=window.React;
+  const {createElement:h,useState,useCallback,useEffect,useRef}=window.React;
 
   function useManagerList(db,rpc,scope) {
     const [result,setResult]=useState(null);
@@ -37,21 +37,6 @@
     },[refresh,scope]);
     return [scope&&result?.scope===scope?result.rows:null,refresh];
   }
-
-  window.useLeagueTeamPeers=function useLeagueTeamPeers(db,manager) {
-    const [rows]=useManagerList(db,'admin_team_peer_averages',manager);
-    return useMemo(()=>{
-      if(!rows)return rows;
-      const map=new Map();
-      for(const row of rows) {
-        const value=row.peer_average;
-        if(!row.player_id || map.has(row.player_id) ||
-           (value!==null && (!Number.isFinite(value) || value<1 || value>5)))return false;
-        map.set(row.player_id,value);
-      }
-      return map;
-    },[rows]);
-  };
 
   const metrics=[['goals','שערים'],['assists','בישולים'],['saves','הצלות'],['wins','ניצחונות']];
   const keyOf=row=>row.game_id+'-'+row.player_id;

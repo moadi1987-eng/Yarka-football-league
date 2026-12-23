@@ -2082,7 +2082,7 @@ return code === 'PGRST202' || code === 'PGRST205' || code === '42P01' || code ==
 function hasRating(p) {
 return p.ratings_count > 0 && p.rating !== null && p.rating !== undefined;
 }
-function buildTeamsShareText(game, teams, averages = null) {
+function buildTeamsShareText(game, teams, averages = null, ratingGap = null) {
 const lines = [E_BALL + ' ירכא ליג · חלוקה לקבוצות – ' + formatGameDate(game.game_date) + (game.start_time ? ' ' + game.start_time : '')];
 if (game.field)
 lines.push(E_PIN + ' ' + game.field);
@@ -2092,7 +2092,10 @@ lines.push((['🟢 ', '🟡 ', '🔵 ', '🔴 '][i] || '') + '*' + (t.name || TE
 if (averages) lines.push('⭐ ממוצע הקבוצה · ' + averages[i] + (/^[1-5]\.\d{2}$/.test(averages[i]) ? ' מתוך 5' : ''));
 (t.players || []).forEach((p, n) => lines.push((n + 1) + '. ' + p.name));
 });
-if (averages) lines.push('', '⭐ הממוצעים מבוססים על דירוגי השחקנים בלבד. שחקנים שטרם דורגו לא נכללים בממוצע.');
+if (averages) {
+  lines.push('', '⭐ דירוג משוקלל לפי הצבעות השחקנים, דירוג המנהל במשקל כפול ובונוס על דיווחי משחק מאושרים.');
+  if (ratingGap !== null) lines.push('📊 פער בדירוג הממוצע · ' + ratingGap + ' מתוך 5');
+}
 lines.push('', '⚖️ החלוקה האוטומטית מפזרת את השחקנים מעל גיל 35 באופן שווה ככל האפשר, תוך התחשבות בגודל הקבוצות ובממוצעי הגיל והדירוג. השמות בכל קבוצה מופיעים לפי סדר האלף־בית.');
 return lines.join('\n');
 }
@@ -2476,8 +2479,6 @@ useEffect(()=>{
 const managing = isAdmin && manage;
 // All visible game cards share one manager-only progress request, even on a busy match day.
 const needProgress=managing && !standalone && !playerCard && !historyGame && (!!selectedGame || tab==='games');
-const needPeers=needProgress && (!!splitGame || games.some(g=>g.teams?.length));
-const peerAverages=window.useLeagueTeamPeers(supabase,needPeers?user?.id:null);
 useEffect(()=>{
  if(!needProgress){setRatingProgress(null);return;}
  let live=true, pending=false;
@@ -2789,7 +2790,7 @@ const tabBtn=(id,label)=>__h('button',{onClick:()=>setTab(id),className:'league-
 const promotionAlert=managing && ['promotion','replacement'].includes(alertKind);
 const gameCard=x=>__h(GameCard,{
  key:x.game.id,...x,me,isAdmin:managing,attendanceDb:managing?supabase:null,onOpenPlayer:managing&&!selectedGame?openPlayer:null,reminderDb:managing?null:supabase,busy:busyGame===x.game.id,now,
- ratingProgress:managing?ratingProgress:null,onProgress:managing?onProgress:null,peerAverages:managing?peerAverages:undefined,
+ ratingProgress:managing?ratingProgress:null,onProgress:managing?onProgress:null,
  suppressPoll:managing && !!selectedGame && (promotionAlert || ['opening','opening_test'].includes(alertKind)),
  promotionAlert, playerPhone:managing?null:phone,
  onPromotionAnswer:accepted=>{
@@ -2890,7 +2891,7 @@ return __h('div',{className:'max-w-2xl mx-auto px-4 py-8'},
  managing && editGame && __h(EditGameDialog,{game:editGame,onClose:()=>setEditGame(null),
  onSave:(g,patch)=>updateGame(g,{...patch,opening_custom:!!g.opening_custom ||
    (g.opens_at?T.hm(g.opens_at):null)!==(patch.opens_at?T.hm(patch.opens_at):null)},'מועד המשחק עודכן')}),
- managing && splitEntry && __h(TeamSplitDialog,{game:splitEntry.game,roster:splitEntry.roster,waitlist:splitEntry.waitlist,peerAverages,onClose:()=>setSplitGame(null),onSave:saveTeams}));
+ managing && splitEntry && __h(TeamSplitDialog,{game:splitEntry.game,roster:splitEntry.roster,waitlist:splitEntry.waitlist,onClose:()=>setSplitGame(null),onSave:saveTeams}));
 
 }
 class ErrorBoundary extends React.Component {

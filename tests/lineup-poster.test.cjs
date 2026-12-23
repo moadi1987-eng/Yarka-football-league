@@ -53,7 +53,8 @@ test('portable Hebrew PNG includes all names, three team ratings and both gaps, 
    assert.ok(labels.includes(team.name)&&labels.includes(team.rating));
    for(const p of team.players)assert.ok(labels.split('|').includes(p.name),p.name);
  }
- assert.doesNotMatch(labels,/private|4\.92|54|secret/);
+ assert.match(labels,/משוקלל/);
+ assert.doesNotMatch(labels,/private|4\.92|54|secret|ציוני השחקנים בלבד/);
 });
 test('four-team PNG has a distinct coral fourth squad, including uneven and full rosters',async()=>{
  for(const sizes of [[5,5,4,4],[6,6,6,6]]){

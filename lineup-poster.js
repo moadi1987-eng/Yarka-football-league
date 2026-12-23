@@ -249,8 +249,8 @@ window.LeagueLineupPoster = (() => {
       bench.forEach((line,i)=>label(c,line,W-62,y+81+i*43,32,width-58,paper,700,'right'));
       y+=benchHeight;
     }
-    label(c,'הדירוג הקבוצתי מבוסס על ציוני השחקנים בלבד',W/2,y+27,31,width,muted);
-    label(c,'הפערים מחושבים בין הממוצע הגבוה לנמוך בכל מדד',W/2,y+67,29,width,muted);
+    label(c,'דירוג משוקלל לפי ציוני השחקנים, דירוג המנהל ובונוס על דיווחים מאושרים',W/2,y+27,31,width,muted);
+    label(c,'הפערים מחושבים בין הממוצע הגבוה לנמוך בכל מדד לפני העיגול',W/2,y+67,29,width,muted);
     return new Promise((resolve,reject)=>{
       canvas.toBlob(blob=>{
         canvas.width=canvas.height=1;

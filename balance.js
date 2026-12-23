@@ -21,6 +21,39 @@
     return known.length ? known.reduce((sum, p) => sum + p.age, 0) / known.length : null;
   }
 
+  // The manager pitch and both team shares use the same unrounded means.
+  const average = values => values.length ? values.reduce((a,b) => a+b,0)/values.length : null;
+  function teamStats(teams, roster, preview = false) {
+    // Preview uses the same snapshot as the pending swaps. After publication,
+    // ignore legacy per-team ratings and join against the current active roster.
+    const current = new Map(roster.map(p => [p.id,p]));
+    const groups = teams.map(team => team.players.map(player => {
+      const p = preview ? player : current.get(player.id);
+      const score = Number(preview ? p?.r : p?.rating);
+      const rated = (preview ? p?.rated : p?.ratings_count > 0) && score >= 1 && score <= 5;
+      const age = Number.isFinite(p?.age) && p.age > 0 ? p.age : null;
+      return { score:rated ? score : null, age };
+    }));
+    const players = groups.flat();
+    const ratings = players.map(p=>p.score).filter(Number.isFinite);
+    const mean = average(ratings);
+    const results = groups.map(group => ({
+      ratedCount:group.filter(p => p.score !== null).length,
+      rating:mean === null ? null : average(group.map(p => p.score ?? mean)),
+      age:average(group.map(p => p.age).filter(Number.isFinite)),
+      over35:group.filter(p=>isOver35(p.age)).length
+    }));
+    function gap(key) {
+      const values = results.map(t => t[key]);
+      return values.length && values.every(Number.isFinite) ? Math.max(...values)-Math.min(...values) : null;
+    }
+    return {
+      results, total:players.length, ages:players.filter(p=>p.age !== null).length,
+      ratings:ratings.length, ratingGap:gap('rating'), ageGap:gap('age'), over35Gap:gap('over35'), mean,
+      unequal:groups.some(group=>group.length !== groups[0].length)
+    };
+  }
+
   function displayTeam(players) {
     const ordered = players.slice().sort((a, b) => b.r - a.r);
     return {
@@ -132,5 +165,5 @@
     return players.slice().sort((a,b) =>
       byName.compare(a.name || '',b.name || '') || String(a.id).localeCompare(String(b.id)));
   }
-  return { split, swap, publicOrder, isOver35, formatRating: value => stars.format(Number(value)) };
+  return { split, swap, publicOrder, isOver35, teamStats, formatRating: value => stars.format(Number(value)) };
 });

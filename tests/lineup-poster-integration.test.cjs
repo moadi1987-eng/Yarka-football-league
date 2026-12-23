@@ -28,22 +28,31 @@ before(async () => {
     };
     const {GameCard,TeamSplitDialog} = LeagueMatchUI({
       formatGameDate: () => 'יום רביעי · 23/12', buildTeamsShareText: () => 'חלוקה',
-      TEAM_STYLES: ['א׳','ב׳','ג׳'].map(name => ({name:'קבוצה '+name}))
+      TEAM_STYLES: ['א׳','ב׳','ג׳','ד׳'].map(name => ({name:'קבוצה '+name}))
     });
     const players = ['גדי','אורי','דוד','אורי','חיים','חסן','תומר','אדם'].map((full_name,i) => ({
-      full_name,id:'private-'+i,phone:'private-phone',rating:4.79,ratings_count:2,
+      full_name,id:'private-'+i,phone:'private-phone',ratings_count:2,
+      rating:[2.501,3.503,4.492,3.496,4.501,4.49,1.11,1.12][i],
       age:[22,24,29,32,35,38,71,75][i]
     }));
     window.active = players.slice(0,6);
     const waitlist = players.slice(6);
-    window.peers = new Map(players.map((p,i)=>[p.id,[2.501,3.503,4.492,3.496,4.501,4.49,1.11,1.12][i]]));
     const game = {id:'private-game',game_date:'2099-12-23',start_time:'20:00',end_time:'22:00',status:'open',field:'סינטטי'};
     const teams = [[0,1],[2,3],[4,5]].map(pair=>({avg:4.88,avgAge:74,players:pair.map(i=>({
       id:players[i].id,name:players[i].full_name,r:4.88,age:74
     }))}));
     window.show = (draft,overrides={}) => ReactDOM.flushSync(()=>root.render(h(draft?TeamSplitDialog:GameCard,{
-      isAdmin:true,game:draft?game:{...game,teams},roster:active,waitlist,peerAverages:peers,...overrides
+      isAdmin:true,game:draft?game:{...game,teams},roster:active,waitlist,...overrides
     })));
+    window.showLocked = rows => {
+      const roster=[];
+      const saved = rows.map(row=>({players:row.map(([rating,age])=>{
+        const id='private-locked-'+roster.length, name='שחקן '+(roster.length+1);
+        roster.push({id,full_name:name,age,rating,ratings_count:rating===null?0:3});
+        return {id,name};
+      })}));
+      show(false,{roster,game:{...game,teams:saved,max_players:rows.length*6,status:'closed'}});
+    };
   });
 });
 after(async () => { await browser?.close(); assert.deepEqual(errors,[]); });
@@ -53,19 +62,32 @@ async function poster() {
   const result = await page.evaluate(()=>window.captured);
   assert.doesNotMatch(JSON.stringify(result),/private-|4\.79|4\.88|1\.11|1\.12|"(id|age|avgAge|r|phone|ratings_count|peerAverages)":/);
   assert.deepEqual(result.bench,['תומר','אדם']);
-  for (const player of result.teams.flatMap(t=>t.players)) {
-    assert.deepEqual(Object.keys(player),['name']);
+  const pitch = page.locator('.yfpitch-team');
+  for (const [i,team] of result.teams.entries()) {
+    for (const player of team.players) assert.deepEqual(Object.keys(player),['name']);
+    if(team.rating!==null) {
+      const label = await pitch.nth(i).locator('.yfpitch-stats strong').first().textContent();
+      assert.equal(label,team.rating+' ★');
+    }
+  }
+  if(result.ratingGap!==null) {
+    const gap = await page.locator('.yfpitch-balance .yfpitch-stats strong').first().textContent();
+    assert.equal(gap,result.ratingGap+' ★');
+  }
+  if(result.ageGap!==null) {
+    const ageGap = await page.locator('.yfpitch-balance .yfpitch-stats strong').nth(1).textContent();
+    assert.equal(ageGap,result.ageGap+' שנים');
   }
   return result;
 }
 
-test('published image matches duplicate names by ID, uses peer scores and keeps the roster private',async()=>{
-  await page.evaluate(()=>show(false));
+test('published image uses weighted ratings by ID and subtracts full-precision means before rounding',async()=>{
+  await page.evaluate(()=>show(false,{peerAverages:new Map(active.map(p=>[p.id,4.79]))}));
   const result = await poster();
   assert.equal(result.draft,false);
   assert.deepEqual(result.teams.map(t=>t.players.map(p=>p.name)),[['אורי','גדי'],['אורי','דוד'],['חיים','חסן']]);
   assert.deepEqual(result.teams.map(t=>t.rating),['3.00','3.99','4.50']);
-  assert.equal(result.ratingGap,'1.50'); // the raw spread rounds to 1.49
+  assert.equal(result.ratingGap,'1.49'); // Subtracting rounded labels would incorrectly give 1.50.
   assert.equal(result.ageGap,'13.5');
   await page.evaluate(()=>show(false,{isAdmin:false}));
   assert.equal(await page.locator('[data-poster]').count(),0);
@@ -73,8 +95,27 @@ test('published image matches duplicate names by ID, uses peer scores and keeps 
   assert.equal(await page.locator('[data-poster]').count(),0);
 });
 
+test('the three six-player teams in the reported case show 3.68 each, 0.00 stars and half a year',async()=>{
+  const rows=[3.6776,3.6773,3.6792].map((mean,i)=>
+    [-1,1,-.5,.5,-.25,.25].map((delta,j)=>[mean+delta,[i===1?28:25,26,31,34,40,43][j]]));
+  await page.evaluate(data=>showLocked(data),rows);
+  const result=await poster();
+  assert.deepEqual(result.teams.map(t=>t.rating),['3.68','3.68','3.68']);
+  assert.equal(result.ratingGap,'0.00');
+  assert.equal(result.ageGap,'0.5');
+});
+
+test('four teams use the active rated mean for an unrated teammate, excluding substitutes',async()=>{
+  // The 11 rated players average 3.00. The first team gets (2+2+3)/3.
+  const rows=[[2,2,null],[3,4,4],[3,3,3],[3,3,3]].map(team=>team.map(rating=>[rating,30]));
+  await page.evaluate(data=>showLocked(data),rows);
+  const result=await poster();
+  assert.deepEqual(result.teams.map(t=>t.rating),['2.33','3.67','3.00','3.00']);
+  assert.equal(result.ratingGap,'1.33');
+});
+
 test('incomplete team data cannot disclose the only score or imply a zero gap',async()=>{
-  await page.evaluate(()=>show(false,{peerAverages:new Map(peers).set(active[0].id,null)}));
+  await page.evaluate(()=>show(false,{roster:active.map((p,i)=>i===0?{...p,ratings_count:0}:p)}));
   const partialScores = await poster();
   assert.deepEqual(partialScores.teams.map(t=>t.rating),[null,'3.99','4.50']);
   assert.equal(partialScores.ratingGap,null);
@@ -83,7 +124,7 @@ test('incomplete team data cannot disclose the only score or imply a zero gap',a
   await page.evaluate(()=>show(false,{roster:active.map((p,i)=>i===5?{...p,age:null}:p)}));
   const partialAges = await poster();
   assert.equal(partialAges.ageGap,null);
-  assert.equal(partialAges.ratingGap,'1.50');
+  assert.equal(partialAges.ratingGap,'1.49');
 });
 
 test('manager draft updates on a swap and disappears on a roster change',async()=>{
@@ -101,9 +142,19 @@ test('manager draft updates on a swap and disappears on a roster change',async()
     const names = await groups.nth(i).locator('.yfpitch-name').allTextContents();
     assert.deepEqual(team.players.map(p=>p.name),names);
     const mean = await page.evaluate(names=>names.reduce((total,name)=>
-      total+peers.get(named.find(p=>p.full_name===name).id),0)/names.length,names);
-    assert.equal(team.rating,new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}).format(mean));
+      total+named.find(p=>p.full_name===name).rating,0)/names.length,names);
+    assert.equal(team.rating,mean.toFixed(2));
   }
   await page.evaluate(()=>show(true,{roster:named.slice(1)}));
   assert.equal(await page.locator('[data-poster]').count(),0);
+});
+
+test('an unrated draft cannot expose the only real rating via neutral fallback scores',async()=>{
+  await page.evaluate(()=>{
+    show(false);
+    show(true,{roster:active.map((p,i)=>i===0?p:{...p,ratings_count:0,rating:null})});
+  });
+  const result=await poster();
+  assert.deepEqual(result.teams.map(team=>team.rating),[null,null,null]);
+  assert.equal(result.ratingGap,null);
 });

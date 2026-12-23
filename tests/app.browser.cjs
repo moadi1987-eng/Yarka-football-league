@@ -55,8 +55,8 @@ async rpc(name,args){
  }
  if(['league_redeem_code','league_request_code','league_forget_device','admin_profile_code'].includes(name))throw Error('Obsolete player code RPC');
  if(name==='admin_team_peer_averages'){
-   if(!state.admin)return {error:{code:'42501'}};
-   return {data:players.map(({id})=>({player_id:id,peer_average:3.25}))};
+   state.teamPeerCalls=(state.teamPeerCalls||0)+1;
+   return {error:{message:'Team sharing must not depend on a second rating source'}};
  }
  if(name==='admin_pending_match_reports'){
    if(!state.admin)return {error:{code:'42501'}};
@@ -293,6 +293,13 @@ test('a game link, returning player, rating, cancellation and dashboard work tog
  await p.locator('button[aria-label*="מתוך 5"]').first().waitFor();
  await click(/חזרה למשחק/);await click(/ביטול הגעה/);await click(/^לא מגיע$/);
  await p.getByText(/✓ לא מגיע/).first().waitFor();
+ await p.evaluate(()=>{
+   // players_public exposes (2 + 2 × 4.5) / 3 to the manager only.
+   for(const {player_id} of testdb.game_signups){
+     scenario.votes[player_id]=2;
+     scenario.managerVotes[player_id]=4.5;
+   }
+ });
  await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'test'}})});
  await click(/ניהול$/);await p.getByText('משחקים קבועים',{exact:true}).waitFor();
  await click(/ניהול משחק בודד/);
@@ -308,8 +315,15 @@ test('a game link, returning player, rating, cancellation and dashboard work tog
  assert.equal(await preview.locator('.yfpitch-team .yfpitch-stats').filter({hasText:/גיל ממוצע\s*29\.0/}).count(),3);
  const draft=new URL(await preview.getByRole('link',{name:/טיוטה עם ממוצעים/}).getAttribute('href')).searchParams.get('text');
  assert.match(draft,/טיוטה/);
- assert.equal(draft.match(/3\.25/g).length,3);
- assert.match(draft,/דירוגי השחקנים בלבד/);
+ const verifyWeighted=async(root,text)=>{
+   assert.deepEqual(await root.locator('.yfm-shared-scores strong').allTextContents(),Array(3).fill('3.67'));
+   assert.equal(await root.locator('.yfpitch-team .yfpitch-stats').filter({hasText:/3\.67/}).count(),3);
+   assert.equal(text.match(/3\.67/g)?.length,3);
+   assert.match(text,/דירוג משוקלל/);
+   assert.match(text,/פער בדירוג הממוצע[^\n]*0\.00/);
+   assert.doesNotMatch(text,/דירוגי השחקנים בלבד|29\.0|4\.50|2\.00|0501234567/);
+ };
+ await verifyWeighted(preview,draft);
  assert.equal(await p.evaluate(()=>scenario.updates.length),0);
  await p.getByRole('button',{name:/שמור ונעל/}).click();
  await p.getByRole('dialog').waitFor({state:'hidden'});
@@ -318,9 +332,10 @@ test('a game link, returning player, rating, cancellation and dashboard work tog
  assert.match(lineup,/גיל.*דירוג/);
  assert.match(lineup,/לפי סדר האלף־בית/);
  const withMeans=new URL(await card.getByRole('link',{name:/קבוצות עם ממוצעים/}).getAttribute('href')).searchParams.get('text');
- assert.equal(withMeans.match(/3\.25/g).length,3);
- assert.doesNotMatch(withMeans,/טיוטה|29\.0|3\.50/);
- assert.doesNotMatch(lineup,/3\.25/);
+ await verifyWeighted(card,withMeans);
+ assert.doesNotMatch(withMeans,/טיוטה/);
+ assert.doesNotMatch(lineup,/3\.67|פער בדירוג|ממוצע הקבוצה/);
+ assert.equal(await p.evaluate(()=>scenario.teamPeerCalls||0),0);
  assert.equal(await p.evaluate(()=>testdb.games[0].status),'open');
  assert.doesNotMatch(lineup,/3\.50|29\.0|★/);
  assert.deepEqual(errors,[]);
@@ -994,14 +1009,24 @@ test('a manager chooses 4 teams for one game, promotes in order, shares, locks a
  assert.deepEqual(await sizes(),[5,5,6,6]);
  await draw.getByRole('button',{name:'ערבב מחדש'}).click();
  assert.deepEqual(await sizes(),[5,5,6,6]);
- const draft=decodeURIComponent(await draw.getByRole('link',{name:/טיוטה עם ממוצעים/}).getAttribute('href'));
+ const draft=new URL(await draw.getByRole('link',{name:/טיוטה עם ממוצעים/}).getAttribute('href')).searchParams.get('text');
  assert.match(draft,/🔴 \*קבוצה ד׳/);
- assert.equal(draft.match(/ממוצע הקבוצה/g).length,4);
+ const verifyFour=async(root,text)=>{
+   const means=await root.locator('.yfpitch-team .yfpitch-stats > span:first-child strong').allTextContents();
+   const gap=await root.locator('.yfpitch-balance .yfpitch-stats strong').first().textContent();
+   assert.equal(means.length,4);
+   const scores=Array.from(text.matchAll(/ממוצע הקבוצה · (\d\.\d{2})/g),m=>m[1]);
+   assert.deepEqual(scores,means.map(s=>s.split(' ')[0]));
+   assert.equal(text.match(/פער בדירוג הממוצע · (\d\.\d{2})/)?.[1],gap.split(' ')[0]);
+ };
+ await verifyFour(draw,draft);
  assert.equal(await draw.getByRole('button',{name:'שיתוף תמונת הקבוצות'}).count(),1);
  await draw.getByRole('button',{name:'שמור ונעל קבוצות'}).click();
  await draw.waitFor({state:'hidden'});
  assert.equal(await toggle.isDisabled(),true);
  assert.equal(await card.locator('.yfpitch-team').count(),4);
+ const saved=new URL(await card.getByRole('link',{name:/קבוצות עם ממוצעים/}).getAttribute('href')).searchParams.get('text');
+ await verifyFour(card,saved);
  assert.equal(await p.evaluate(()=>testdb.games[0].teams.flatMap(t=>t.players).length),22);
  await card.getByRole('button',{name:'בטל חלוקה והסר נעילה'}).click();
  await split.waitFor();

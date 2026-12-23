@@ -233,11 +233,14 @@ test('closed matches share the current bench and never share stale teams', async
     window.locked = { ...game, status: 'closed', teams: LeagueBalance.split(players.slice(0, 18)) };
     renderCard({ game: locked, roster: players.slice(0, 18), waitlist: players.slice(18), isAdmin: true });
   });
-  const link = page.getByRole('link', { name: /שתף.*קבוצות/ });
-  const text = new URL(await link.getAttribute('href')).searchParams.get('text');
-  assert.match(text, /שחקן 19[\s\S]*שחקן 20[\s\S]*שחקן 21/);
+  const links = page.getByRole('link', { name: /שתף.*קבוצות/ });
+  assert.equal(await links.count(), 2);
+  for (const link of await links.all()) {
+    const text = new URL(await link.getAttribute('href')).searchParams.get('text');
+    assert.match(text, /שחקן 19[\s\S]*שחקן 20[\s\S]*שחקן 21/);
+  }
   await page.evaluate(() => renderCard({ game: locked, roster: players.slice(1, 19), isAdmin: true }));
-  assert.equal(await link.count(), 0);
+  assert.equal(await links.count(), 0);
   await page.locator('summary').first().click();
   await button(/בטל חלוקה|הסר נעילה/).click();
   assert.equal((await last())[0], 'clear');
