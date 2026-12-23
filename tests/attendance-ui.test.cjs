@@ -89,6 +89,7 @@ test('only managers can open attendance, lazily from kickoff in Israel even on a
   assert.deepEqual(await calls(), []);
   await toggle().click();
   await row('נועם').waitFor();
+  assert.match(await page.locator('.yfm-attendance-body').innerText(), /הגיע.*24 שעות מסיום המשחק/);
   assert.deepEqual(await calls(), [['admin_game_attendance', { p_game: 'a1' }]]);
   await row('נועם').getByRole('button', { name: /נועם/ }).click();
   assert.equal(await page.evaluate(() => opened), 'p1');

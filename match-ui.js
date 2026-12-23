@@ -482,7 +482,7 @@ window.LeagueMatchUI = function (helpers) {
         h('div', { className: 'yfm-attendance-count', role: 'status' },
           h('span', null, 'סומנו ' + marked + ' מתוך ' + roster.length + ' בסגל'),
           h('strong', null, 'הגיעו ' + arrived)),
-        h('p', { className: 'yfm-note' }, 'כל סימון נשמר מיד.'),
+        h('p', { className: 'yfm-note' }, 'כל סימון נשמר מיד. רק מי שסימנת ״הגיע״ יכול לדווח ולעדכן נתונים במשך 24 שעות מסיום המשחק.'),
         roster.map(playerRow),
         bench.length > 0 && h('div', { className: 'yfm-attendance-bench' },
           h('h4', null, 'רשימת המתנה'),

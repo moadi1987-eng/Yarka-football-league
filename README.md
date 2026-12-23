@@ -36,7 +36,11 @@ Use סימון נוכחות at kickoff or later to mark a registered player pres
 
 ## Match reports
 
-After kickoff and a present attendance mark, open הפרופיל שלי → משחקים קודמים → דיווח נתוני משחק. Each player can enter goals, assists, saves and wins for the session, each from 0 through 99. Players rotate roles, so all can enter saves. There is one editable report per participant per match, including substitutes who played. The history shows pending and approved reports. Career totals count eligible approved reports.
+Open הפרופיל שלי → משחקים קודמים → דיווח נתוני משחק. Players marked הגיע by the manager, including substitutes who played, may submit or edit one report per match. Enter goals, assists, saves and wins, each from 0 through 99. All players can enter saves.
+
+The player window opens at the scheduled match end in Israel and closes exactly 24 elapsed hours later. For example, a Wednesday match ending at 22:00 normally closes on Thursday at 22:00. Marking attendance later does not extend the window. The server enforces both boundaries on every submission, including edits. Legacy fixtures without an end time use midnight at the end of the match date. The profile displays the deadline in Israel time and checks for attendance changes while the window is open.
+
+After the cutoff, pending and approved reports remain visible. The manager can still approve or correct them. Career totals and rating bonuses continue to include eligible approved reports.
 
 Under משחקים → דיווחי משחק לאישור, managers can approve a specific revision or review and correct the data in the player profile. An edit by the player requires fresh approval. Stale approvals fail. Removing a present attendance mark invalidates approval. Raw data stays behind the existing phone or manager checks, with direct database access revoked for application users.
 

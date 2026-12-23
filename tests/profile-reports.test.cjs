@@ -23,7 +23,8 @@ const render = (history, isAdmin = false, id = 'one') =>
 
 before(async () => {
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
-  page = await browser.newPage({ viewport: { width: 320, height: 680 } });
+  page = await browser.newPage({ viewport: { width: 320, height: 680 }, timezoneId: 'Pacific/Honolulu' });
+  await page.clock.install({ time: new Date('2035-01-10T10:00:00Z') });
   page.setDefaultTimeout(2300);
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', route => { errors.push(route.request().url()); return route.abort(); });
@@ -184,4 +185,77 @@ test('match controls fit, use independent touch targets and preserve keyboard ac
       return [document.documentElement.scrollWidth <= innerWidth,bad.map(el => el.outerHTML.slice(0,120))];
     }), [true,[]]);
   }
+});
+
+const windowFor = (n, now, changes = {}) => game(n, {
+  report_opens_at: '2026-01-0' + n + 'T20:00:00Z',
+  report_closes_at: '2026-01-0' + (n + 1) + 'T20:00:00Z',
+  report_server_now: now, can_report: false, ...changes
+});
+
+test('expiry keeps approved totals and pending history, with manager review and correction still available', async () => {
+  const now = '2026-01-03T20:00:00Z';
+  const past = [
+    windowFor(1, now, { report }),
+    windowFor(2, now, { report: { ...report, approved: false } }),
+    windowFor(3, now, { state: 'absent', report }),
+    windowFor(4, now, { state: 'registered', started: false })
+  ];
+  await render(past);
+  assert.equal(await page.locator('.yfp-report-edit').count(), 0);
+  assert.equal(await page.locator('.yfp-totals button').count(), 0);
+  assert.deepEqual(await totals(), ['3','2','7','4']);
+  assert.equal(await page.locator('.yfp-report .yfp-metrics').count(), 2);
+  assert.equal(await page.getByText('ממתין לאישור', { exact: true }).count(), 1);
+  assert.equal(await page.getByText('דיווח מאושר', { exact: true }).count(), 1);
+  assert.doesNotMatch(await page.locator('main').innerText(), /4\.72|אישור הדיווח/);
+  await render(past, true);
+  assert.equal(await page.locator('.yfp-report-edit').count(), 2);
+  await button('בדיקת דיווח').click();
+  await button('אישור הדיווח').click();
+  await page.locator('.yfp-report-form').waitFor({state:'hidden'});
+  assert.deepEqual(await totals(), ['6','4','14','8']);
+  assert.equal(await button('עריכת דיווח').count(), 2);
+});
+
+test('a confirmed substitute can report until the Israeli deadline and only that game is editable', async () => {
+  const now = '2026-01-03T08:00:00Z';
+  await render([
+    windowFor(1, now, { report }),
+    windowFor(2, now, { place: 1, can_report: true }),
+    windowFor(3, now, { state: 'waiting', place: 2 })
+  ]);
+  assert.match(await page.locator('.yfp-totals').innerText(), /24 שעות מסיום המשחק/);
+  assert.match(await page.locator('.yfp-totals').innerText(), /המנהל/);
+  assert.deepEqual(await totals(), ['3','2','7','4']);
+  assert.equal(await page.locator('.yfp-report-edit').count(), 1);
+  assert.equal(await page.locator('time[datetime="2026-01-03T20:00:00Z"]').count(), 1);
+  assert.match(await page.locator('time[datetime="2026-01-03T20:00:00Z"]').innerText(), /22:00/);
+  await button('דיווח נתוני משחק').click();
+  await button('הוספת שער').click();
+  await button('שמירת דיווח').click();
+  await button('עריכת דיווח').waitFor();
+  assert.deepEqual(await writes(), [['g2',0,{goals:1,assists:0,saves:0,wins:0}]]);
+  assert.deepEqual(await totals(), ['3','2','7','4']);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
+test('server time opens the form at the end of play and retires an open editor at exactly 24 hours', async () => {
+  await page.clock.pauseAt(new Date('2035-01-11T10:00:00Z'));
+  await render([windowFor(1, '2026-01-01T19:59:59Z', { report })]);
+  const editor = page.locator('.yfp-report-edit');
+  assert.equal(await editor.count(), 0);
+  assert.match(await page.locator('.yfp-report').innerText(), /ייפתח.*22:00/);
+  await page.clock.runFor(1000);
+  await editor.waitFor();
+  await editor.evaluate(el => el.click());
+  await goals().waitFor();
+  await page.clock.fastForward(24*60*60*1000-1);
+  assert.equal(await page.locator('.yfp-report-form').count(), 1);
+  await page.clock.runFor(1);
+  await page.locator('.yfp-report-form').waitFor({state:'hidden'});
+  assert.equal(await editor.count(), 0);
+  assert.match(await page.locator('.yfp-report').innerText(), /הדיווח נסגר/);
+  assert.deepEqual(await totals(), ['3','2','7','4']);
+  assert.deepEqual(await writes(), []);
 });

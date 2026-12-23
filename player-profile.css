@@ -171,6 +171,9 @@
 .yfp-bonus summary { cursor: pointer; padding-block: 12px; color: var(--yfp-accent); font-size: 14px; font-weight: 700; }
 .yfp-bonus p { margin-bottom: 8px; }
 .yfp-report { margin-bottom: 14px; }
+.yfp-report-time { color: var(--yfp-muted); font-size: 13px; margin-bottom: 7px; }
+.yfp-report-time time { display: inline-block; white-space: nowrap; }
+.yfp-report-time[data-open=true] { color: var(--yfp-accent); font-weight: 700; }
 .yfp-report .yfp-status { font-size: 13px; }
 .yfp-report .yfp-metrics { background: #10110f; border-radius: 9px; padding-block: 9px; margin-bottom: 8px; }
 .yfp-report-edit { font-size: 14px; padding-inline: 9px; }

@@ -248,9 +248,50 @@
         h('dd', null, stats?.[key] ?? '—'))));
   }
 
-  function Totals({ games, isAdmin, historyId }) {
-    const eligible = games.filter(game => game.can_report === true);
-    const reports = eligible.filter(game => game.report?.approved === true);
+  const reportTime = new Intl.DateTimeFormat('he-IL', {
+    timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  });
+
+  // One clock per profile. Follow the server's time even on a phone set to
+  // the wrong date, and wake at the next boundary instead of polling each row.
+  function useReportWindows(games, isAdmin) {
+    const snapshot = games.find(game => game.report_server_now)?.report_server_now;
+    const offset = window.React.useMemo(() => Date.parse(snapshot) - Date.now() || 0, [snapshot]);
+    const [tick, setTick] = useState(0);
+    const now = Date.now() + offset;
+    let next = Infinity;
+    const windows = new Map();
+    for (const game of games) {
+      if (game.state !== 'present') continue;
+      const opens = Date.parse(game.report_opens_at), closes = Date.parse(game.report_closes_at);
+      if (isAdmin) {
+        windows.set(game, { editable: true });
+      } else if (Number.isFinite(opens) && Number.isFinite(closes)) {
+        if (now < opens) {
+          windows.set(game, { label: 'הדיווח ייפתח ב־', at: game.report_opens_at });
+          next = Math.min(next, opens);
+        } else if (now < closes) {
+          windows.set(game, { editable: true, label: 'אפשר לדווח ולערוך עד ', at: game.report_closes_at });
+          next = Math.min(next, closes);
+        } else {
+          windows.set(game, { label: 'הדיווח נסגר ב־', at: game.report_closes_at });
+        }
+      } else if (game.can_report === true) {
+        windows.set(game, { editable: true });
+      }
+    }
+    window.React.useEffect(() => {
+      if (!Number.isFinite(next)) return;
+      const refresh = () => setTick(value => value + 1);
+      const timer = setTimeout(refresh, Math.min(2147483647, Math.max(0, next - Date.now() - offset)));
+      document.addEventListener('visibilitychange', refresh);
+      return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', refresh); };
+    }, [next, offset, tick]);
+    return windows;
+  }
+
+  function Totals({ games, isAdmin, historyId, windows }) {
+    const reports = games.filter(game => game.state === 'present' && game.report?.approved === true);
     const stats = reports.length ? Object.fromEntries(metrics.map(([key]) =>
       [key, reports.reduce((sum, game) => sum + game.report[key], 0)])) : null;
     const count = reports.length === 1 ? 'דיווח מאושר אחד' : reports.length + ' דיווחים מאושרים';
@@ -258,11 +299,12 @@
       h('div', { className: 'yfp-row' },
         h('div', null, h('h3', null, 'נתוני משחק מצטברים'),
           h('p', { className: 'yfp-info' }, reports.length ? count : 'אין עדיין דיווחים מאושרים')),
-        eligible.length > 0 && h('button', { type: 'button', className: 'yfp-action yfp-accent',
+        games.some(game => windows.get(game)?.editable) && h('button', { type: 'button', className: 'yfp-action yfp-accent',
           onClick: () => document.getElementById(historyId)?.focus() },
         isAdmin ? 'לדיווחים' : 'לדיווח', icon('open'))),
       h(Metrics, { stats, totals: true }),
-      !eligible.length && h('p', { className: 'yfp-note' }, 'הדיווח נפתח אחרי תחילת המשחק וסימון נוכחות על ידי המנהל.'),
+      !isAdmin && h('p', { className: 'yfp-note' },
+        'לאחר שהמנהל מסמן שהגעת, אפשר לדווח ולערוך נתונים במשך 24 שעות מסיום המשחק. השעות לפי שעון ישראל.'),
       h('details', { className: 'yfp-bonus' },
         h('summary', null, 'תוספת לדירוג · עד 0.10 כוכב'),
         h('p', { className: 'yfp-info' }, 'שחקן שכבר קיבל דירוג זכאי לתוספת. כל שער או בישול שווים 0.02, כל הצלה 0.005 וכל ניצחון 0.01.'),
@@ -341,7 +383,7 @@
         h('button', { type: 'button', onClick: close, disabled: saving, className: 'yfp-action' }, 'ביטול')));
   }
 
-  function GameReport({ game, isAdmin, onSaveReport }) {
+  function GameReport({ game, isAdmin, onSaveReport, access }) {
     const [open, setOpen] = useState(false);
     const trigger = useRef(null);
     const focus = useRef(false);
@@ -352,13 +394,15 @@
     const { report } = game;
     const review = isAdmin && report && !report.approved;
     return h('div', { className: 'yfp-report' },
-      open ? h(ReportForm, { game, isAdmin, onSaveReport, close: () => { focus.current = true; setOpen(false); } })
+      access.at && h('p', { className: 'yfp-report-time', role: 'status', 'data-open': !!access.editable },
+        access.label, h('time', { dateTime: access.at, dir: 'ltr' }, reportTime.format(new Date(access.at)))),
+      open && access.editable ? h(ReportForm, { game, isAdmin, onSaveReport, close: () => { focus.current = true; setOpen(false); } })
         : h(window.React.Fragment, null,
           report && h(Metrics, { stats: report }),
           h('div', { className: 'yfp-row' },
             report && h('span', { className: 'yfp-status', 'data-state': report.approved ? 'present' : 'waiting' },
               report.approved ? 'דיווח מאושר' : 'ממתין לאישור'),
-            onSaveReport && h('button', { ref: trigger, type: 'button', className: 'yfp-action yfp-accent yfp-report-edit',
+            onSaveReport && access.editable && h('button', { ref: trigger, type: 'button', className: 'yfp-action yfp-accent yfp-report-edit',
               onClick: () => setOpen(true) }, icon('edit'),
               review ? 'בדיקת דיווח' : report ? 'עריכת דיווח' : 'דיווח נתוני משחק'))));
   }
@@ -383,13 +427,13 @@
       onGame && icon('open'));
   }
 
-  function Games({ title, games, onGame, isAdmin, onSaveReport, historyId }) {
+  function Games({ title, games, onGame, isAdmin, onSaveReport, historyId, windows }) {
     const [expanded,setExpanded] = window.LeagueResume ? window.LeagueResume.useState('profile.'+title,false) : useState(false);
     return h('section', { className: 'yfp-card yfp-games' },
       h('h3', historyId ? { id: historyId, tabIndex: -1 } : null, title, ' ', h('span', { className: 'yfp-info' }, '(' + games.length + ')')),
       games.length ? h('ul', null, (expanded ? games : games.slice(0, 5)).map(game =>
         h('li', { key: game.game_id }, h(Game, { game, onGame }),
-          game.started && game.can_report === true && h(GameReport, { game, isAdmin, onSaveReport }))))
+          windows?.has(game) && h(GameReport, { game, isAdmin, onSaveReport, access: windows.get(game) }))))
         : h('p', { className: 'yfp-info' }, 'אין עדיין משחקים קודמים'),
       games.length > 5 && h('button', { type: 'button', className: 'yfp-action yfp-more',
         'aria-expanded': expanded, onClick: () => setExpanded(!expanded) },
@@ -410,6 +454,7 @@
     const games = history.slice().sort((a, b) => (a.game_date + a.start_time).localeCompare(b.game_date + b.start_time));
     const upcoming = games.filter(game => !game.started);
     const past = games.filter(game => game.started).reverse();
+    const windows = useReportWindows(past, isAdmin);
     const next = upcoming.find(game => game.state === 'registered' || game.state === 'waiting');
     const others = upcoming.filter(game => game !== next);
     return h('section', { className: 'yfp-profile', dir: 'rtl', 'aria-label': isAdmin ? 'כרטיס שחקן' : 'הפרופיל שלי' },
@@ -422,11 +467,11 @@
         isAdmin && h(ManagerRating, { profile }),
         next ? h(Game, { game: next, next: true, onGame })
           : h('p', { className: 'yfp-card yfp-empty' }, icon('calendar'), 'אין הרשמה למשחק קרוב'),
-        (onSaveReport || past.some(game => game.can_report)) && h(Totals, { games: past, isAdmin, historyId }),
+        (onSaveReport || windows.size > 0) && h(Totals, { games: past, isAdmin, historyId, windows }),
         h(Attendance, { history }),
         h(Progress, { profile, isAdmin, onRate: props.onRate }),
         others.length > 0 && h(Games, { title: next ? 'משחקים קרובים נוספים' : 'משחקים קרובים', games: others, onGame }),
-        h(Games, { title: 'משחקים קודמים', games: past, onGame, isAdmin, onSaveReport, historyId })));
+        h(Games, { title: 'משחקים קודמים', games: past, onGame, isAdmin, onSaveReport, historyId, windows })));
   }
 
   // A different player or permission level must start with a fresh editor.

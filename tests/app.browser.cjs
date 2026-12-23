@@ -65,11 +65,13 @@ async rpc(name,args){
  }
  if(['league_profile','league_save_profile','league_save_report'].includes(name)){
    if(args.p_admin?!state.admin:args.p_access!=='0501234567')return {error:{code:'42501'}};
+   if(name==='league_profile')state.profileReads=(state.profileReads||0)+1;
    if(name==='league_save_profile')state.patch=args.p_patch;
    if(name==='league_save_report'){
      state.lastSave=args;
      const g=state.history?.find(t=>t.game_id===args.p_game);
-     if(!g||!g.can_report)return {error:{code:'22023'}};
+     if(!g||g.state!=='present')return {error:{code:'22023'}};
+     if(!args.p_admin&&!g.can_report)return {error:{code:'P2402',message:'private-error'}};
      if(args.p_revision!==(g.report?.revision||0))return {error:{code:'40001'}};
      g.report={...args.p_stats,approved:args.p_admin,revision:args.p_revision+1};
    }
@@ -895,6 +897,37 @@ test('home fixture recovers on reconnect, does not invent availability and keeps
  assert.equal(new URL(p.url()).searchParams.has('game'),false);
 });
 
+test('a late attendance mark unlocks reporting on the open profile, then the server can close a stale form',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});
+ t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:360,height:780},timezoneId:'America/Los_Angeles'});
+ p.setDefaultTimeout(4500);
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));
+ await routeFixture(p);
+ await p.clock.install({time:new Date('2031-08-03T03:00:00Z')});
+ await p.goto(base);
+ await p.evaluate(()=>{scenario.history=[{game_id:'past',game_date:'2026-12-23',start_time:'20:20',end_time:'22:00',
+   started:true,state:'registered',can_report:false,report:null,report_server_now:'2026-12-23T21:00:00Z',
+   report_opens_at:'2026-12-23T20:00:00Z',report_closes_at:'2026-12-24T20:00:00Z'}]});
+ await p.getByRole('button',{name:/הפרופיל שלי/}).first().click();
+ await p.locator('#player-phone-input').fill('0501234567');
+ await p.getByRole('button',{name:/המשך/}).first().click();
+ await p.locator('.yfp-profile').waitFor();
+ assert.equal(await p.locator('.yfp-report-edit').count(),0);
+ await p.evaluate(()=>Object.assign(scenario.history[0],{state:'present',can_report:true}));
+ await p.clock.fastForward(61000);
+ await p.locator('.yfp-report-edit').click();
+ await p.getByRole('button',{name:'הוספת שער'}).click();
+ await p.evaluate(()=>Object.assign(scenario.history[0],{can_report:false,report_server_now:'2026-12-24T20:00:00Z'}));
+ await p.getByRole('button',{name:'שמירת דיווח'}).click();
+ await p.waitForFunction(()=>scenario.profileReads>=3);
+ await p.locator('.yfp-profile').waitFor();
+ assert.equal(await p.locator('.yfp-report-edit,.yfp-report-form').count(),0);
+ assert.equal(await p.evaluate(()=>scenario.history[0].report),null);
+ assert.doesNotMatch(await p.locator('body').innerText(),/private-error/);
+ assert.deepEqual(errors,[]);
+});
+
 test('match report goes from a private player profile to manager review, with stale approval blocked',async t=>{
  const b=await chromium.launch({executablePath:process.env.CHROME_PATH});
  t.after(()=>b.close());
@@ -902,7 +935,9 @@ test('match report goes from a private player profile to manager review, with st
  const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(3800);
  const click=name=>p.getByRole('button',{name}).first().click();
  await routeFixture(p);await p.goto(base);
- await p.evaluate(()=>{scenario.history=[{game_id:'past',game_date:'2026-02-02',start_time:'20:00',end_time:'22:00',started:true,state:'present',can_report:true,report:null}]});
+ await p.evaluate(()=>{scenario.history=[{game_id:'past',game_date:'2026-02-02',start_time:'20:00',end_time:'22:00',
+    started:true,state:'present',can_report:true,report:null,report_server_now:'2026-02-02T20:05:00Z',
+    report_opens_at:'2026-02-02T20:00:00Z',report_closes_at:'2026-02-03T20:00:00Z'}]});
  await click(/הפרופיל שלי/);
  await p.locator('#player-phone-input').fill('0501234567');await click(/המשך/);
  await click(/דיווח נתוני משחק/);
@@ -913,6 +948,7 @@ test('match report goes from a private player profile to manager review, with st
  await p.getByText('ממתין לאישור',{exact:true}).first().waitFor();
  assert.deepEqual(await p.evaluate(()=>scenario.lastSave),{p_player:'p12',p_access:'0501234567',p_admin:false,p_game:'past',p_stats:{goals:1,assists:1,saves:4,wins:1},p_revision:0});
  assert.equal(await p.locator('.yfp-average,.yl-reviews').count(),0);
+ await p.evaluate(()=>Object.assign(scenario.history[0],{can_report:false,report_server_now:'2026-02-04T12:00:00Z'}));
  await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
  await click(/ניהול$/);await click(/ניהול משחק בודד/);
  const panel=p.locator('.yl-reviews');

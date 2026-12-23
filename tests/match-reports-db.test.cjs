@@ -160,4 +160,129 @@ test('per-game reports in private player history', async t => {
     assert.deepEqual(await eligible(),[{player_id:sub}]);
     assert.equal((await rows('select * from league_match_reports')).length,2);
   });
+
+  await t.test('the player reporting window runs for 24 hours after the final whistle',async t=>{
+    const live=id(20), played=id(21), expired=id(22);
+    const benchSave=(data,revision)=>rpc('league_save_report',sub,'0502222222',false,played,data,revision);
+    const approve=(data,revision)=>rpc('league_save_report',player,null,true,played,data,revision);
+    const closed={code:'P2402'};
+    await db.exec('reset role');
+    await db.exec(migration('20261221171000_report_impact'));
+    await db.exec(migration('20261223090000_report_window'));
+
+    await t.test('exact boundaries, overnight fixtures and missing end times use the Israeli match date',async()=>{
+      // Use Israel as the session timezone here so a calendar day would differ
+      // from 24 elapsed hours on each side of the two clock changes.
+      await db.exec(`
+        set time zone 'Asia/Jerusalem';
+        insert into games(id,game_date,start_time,end_time) values
+          ('${id(30)}','2026-03-26','20:00','22:00'),
+          ('${id(31)}','2026-10-24','08:00','10:00'),
+          ('${id(32)}','2026-12-23','23:00','01:00'),
+          ('${id(33)}','2026-12-23','20:00',null);
+      `);
+      const windows=await rows(`
+        with periods as (select id,league_report_window(g) w from games g where g.id >= $1)
+        select to_char(lower(w) at time zone 'UTC','YYYY-MM-DD HH24:MI') as opens,
+          to_char(upper(w) at time zone 'UTC','YYYY-MM-DD HH24:MI') as closes,
+          array[w @> (lower(w)-interval '1 microsecond'), w @> lower(w),
+                w @> (upper(w)-interval '1 microsecond'), w @> upper(w)] as boundaries
+        from periods order by id
+      `,[id(30)]);
+      assert.deepEqual(windows.map(w=>[w.opens,w.closes]),[
+        ['2026-03-26 20:00','2026-03-27 20:00'],
+        ['2026-10-24 07:00','2026-10-25 07:00'],
+        ['2026-12-23 23:00','2026-12-24 23:00'],
+        ['2026-12-23 22:00','2026-12-24 22:00']
+      ]);
+      for(const w of windows)assert.deepEqual(w.boundaries,[false,true,true,false]);
+      await db.exec("set time zone 'Pacific/Honolulu'");
+    });
+
+    await db.exec(`
+      reset role;
+      with fixtures(id,finish) as (values ('${live}'::uuid,interval '2 hours'),
+        ('${played}'::uuid,interval '-2 hours'),('${expired}'::uuid,interval '-26 hours')),
+      local_times as (select id,(statement_timestamp() at time zone 'Asia/Jerusalem')+finish as ends from fixtures)
+      insert into games(id,game_date,start_time,end_time)
+        select id,(ends-interval '4 hours')::date,to_char(ends-interval '4 hours','HH24:MI'),
+               to_char(ends,'HH24:MI') from local_times;
+      insert into game_signups(game_id,player_id) values ('${live}','${player}'),('${played}','${player}'),
+        ('${played}','${sub}'),('${expired}','${player}');
+    `);
+
+    await t.test('kickoff alone is too early and late attendance does not restart the clock',async()=>{
+      await role(manager);
+      for(const game of [live,expired])await mark(game,player,'present');
+      await role();
+      const p=await profile();
+      const before=entry(p,live), late=entry(p,expired);
+      assert.equal(before.started,true);
+      assert.equal(before.can_report,false);
+      assert.ok(Date.parse(before.report_server_now)<Date.parse(before.report_opens_at));
+      assert.equal(late.can_report,false);
+      assert.ok(Date.parse(late.report_server_now)>=Date.parse(late.report_closes_at));
+      await assert.rejects(save(stats,0,live),{code:'P2401'});
+      await assert.rejects(save(stats,0,expired),closed);
+      await assert.rejects(save(stats,0,played),invalid);
+      await assert.rejects(rpc('league_save_report',player,null,true,expired,stats,0),denied);
+      for(const user of ['',id(8),manager]){
+        await role(user);
+        const [access]=await rows("select has_function_privilege('league_report_window(games)','EXECUTE') as allowed");
+        assert.equal(access.allowed,false);
+      }
+    });
+
+    await t.test('present players and substitutes can enter and revise a report while open',async()=>{
+      await role(manager);
+      await mark(played,player,'present');
+      await mark(played,sub,'present');
+      await rpc('admin_rate_player',player,3);
+      await role();
+      const current=entry(await profile(),played);
+      assert.equal(current.can_report,true);
+      const starts=Date.parse(current.report_opens_at), ends=Date.parse(current.report_closes_at);
+      const server=Date.parse(current.report_server_now);
+      assert.equal(ends-starts,86400000);
+      assert.ok(starts<=server && server<ends);
+      await assert.rejects(rpc('league_save_report',sub,phone,false,played,stats,0),denied);
+      const bench=entry(await benchSave(stats,0),played);
+      assert.equal(bench.place,1);
+      assert.equal(bench.can_report,true);
+      assert.equal(bench.report.approved,false);
+      await save(stats,0,played);
+      const edited=entry(await save({...stats,wins:4},1,played),played);
+      assert.deepEqual(edited.report,{...stats,wins:4,approved:false,revision:2});
+      await assert.rejects(save(stats,1,played),stale);
+    });
+
+    await t.test('expiry preserves pending reports, manager review and the approved rating bonus',async()=>{
+      // Move the match back instead of waiting for client clocks or a scheduler.
+      await db.exec(`reset role;update games set game_date=game_date-2 where id='${played}'`);
+      await role();
+      const pending=entry(await profile(),played);
+      assert.equal(pending.can_report,false);
+      assert.equal(pending.state,'present');
+      assert.deepEqual(pending.report,{...stats,wins:4,approved:false,revision:2});
+      await assert.rejects(save(stats,2,played),closed);
+      await assert.rejects(benchSave({...stats,goals:1},1),closed);
+      await role(id(8));
+      await assert.rejects(approve(stats,2),denied);
+      await role(manager);
+      await assert.rejects(save(stats,2,played),closed);
+      const queue=await rows('select player_id from admin_pending_match_reports() where game_id=$1 order by player_id',[played]);
+      assert.deepEqual(queue,[{player_id:player},{player_id:sub}]);
+      await assert.rejects(approve(stats,1),stale);
+      const reviewed=await approve({...stats,wins:4},2);
+      assert.equal(Number(reviewed.rating),3.1);
+      assert.equal(entry(reviewed,played).report.approved,true);
+      const corrected=entry(await approve(stats,3),played);
+      assert.deepEqual(corrected.report,{...stats,approved:true,revision:4});
+      await role();
+      await assert.rejects(save({...stats,wins:7},4,played),closed);
+      const persisted=entry(await profile(),played);
+      assert.equal(persisted.can_report,false);
+      assert.deepEqual(persisted.report,corrected.report);
+    });
+  });
 });
