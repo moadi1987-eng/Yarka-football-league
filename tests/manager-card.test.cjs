@@ -182,6 +182,41 @@ test('preview pitch permits manual swaps and saves players in neutral order', as
     t.players.every(p=>Object.keys(p).length===2))));
 });
 
+test('the private draw chooses an eligible alternative once, with no interim share or exposed preferences',async()=>{
+  await page.evaluate(()=>{
+    window.requests=[];
+    draw({preferenceDb:{rpc:(name,args)=>new Promise(resolve=>{
+      requests.push([name,args]);
+      window.releaseChoice=()=>resolve({data:1});
+    })}});
+  });
+  await page.waitForFunction(()=>requests.length===1);
+  const [[rpc,args]]=await page.evaluate(()=>requests);
+  assert.equal(rpc,'admin_select_balanced_lineup');
+  assert.equal(args.p_game,'demo');
+  assert.equal(await page.locator('.yfpitch,.yfm-team-share').count(),0);
+  const save=page.getByRole('button',{name:'שמור ונעל קבוצות'});
+  assert.equal(await save.isDisabled(),true);
+  assert.ok(args.p_lineups.length>1);
+  assert.ok(args.p_lineups.flat(2).every(id=>/^p\d+$/.test(id)&&+id.slice(1)<18));
+  await page.evaluate(()=>releaseChoice());
+  await page.locator('.yfpitch').waitFor();
+  await save.click();
+  const persisted=await page.evaluate(()=>lineups);
+  assert.deepEqual(persisted.map(t=>t.players.map(p=>p.id).sort()),args.p_lineups[1].map(ids=>ids.sort()));
+  assert.doesNotMatch(JSON.stringify(persisted),/preference|choice|teammate|rating|age/);
+  assert.equal(await page.evaluate(()=>requests.length),1);
+});
+
+test('a failed preference lookup still permits the original balanced draw',async()=>{
+  await page.evaluate(()=>draw({preferenceDb:{rpc:async()=>({error:{message:'private-error'}})}}));
+  await page.getByText(/בדיקת ההעדפות לא הייתה זמינה/).waitFor();
+  assert.doesNotMatch(await page.locator('main').innerText(),/private-error/);
+  assert.equal(await page.locator('.yfpitch-team').count(),3);
+  await page.getByRole('button',{name:'שמור ונעל קבוצות'}).click();
+  assert.equal(await page.evaluate(()=>lineups.flatMap(t=>t.players).length),18);
+});
+
 const message = async link => new URL(await link.getAttribute('href')).searchParams.get('text');
 
 test('an open draw shares a labeled draft before locking, following edits and withholding stale drafts',async()=>{

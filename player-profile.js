@@ -13,6 +13,7 @@
     back: 'M4 12h16m-7-7 7 7-7 7',
     open: 'm15 6-6 6 6 6',
     edit: 'm15 5 4 4M4 20l4-1 13-13-4-4L4 15Z',
+    teammates: 'M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M8.5 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8M16 3.5a4 4 0 0 1 0 7M18 14a5 5 0 0 1 4 5v2',
     camera: 'M3 7h4l2-3h6l2 3h4v13H3ZM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
     calendar: 'M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 15h3',
     message: 'M4 17a9 9 0 1 1 3 3l-5 1ZM8 8q1 6 8 8l1-2-3-1-1 1m-5-6 2-1 1 3-1 1',
@@ -188,6 +189,97 @@
             date && Number.isFinite(date.getTime()) && h('span', null, 'בליגה מ־', h('bdi', { dir: 'ltr' }, joined.format(date)))))),
       h('dl', { className: 'yfp-facts' }, item('גיל', age ?? '—'), item('רגל חזקה', feet[strong_foot] || '—'),
         item('עמדה מועדפת', roles[role] || '—')));
+  }
+
+  function Teammates({ onPreferences }) {
+    const id = useId();
+    const [open, setOpen] = useState(false);
+    const [data, setData] = useState(null);
+    const [selected, setSelected] = useState([]);
+    const [search, setSearch] = useState('');
+    const [status, setStatus] = useState('');
+    const [error, setError] = useState('');
+    const pending = useRef(false);
+    const busy = status === 'loading' || status === 'saving';
+    const changed = data && (selected.length !== data.selected.length ||
+      selected.some(key => !data.selected.includes(key)));
+
+    async function request(save) {
+      if (pending.current || (save && !changed)) return;
+      pending.current = true;
+      setStatus(save ? 'saving' : 'loading');
+      setError('');
+      try {
+        const result = save ? await onPreferences(selected, data.selected) : await onPreferences();
+        setData(result);
+        setSelected(result.selected);
+        setSearch('');
+        setStatus(save ? 'saved' : '');
+      } catch (err) {
+        setStatus('');
+        if (['40001', '22023', '42501'].includes(err?.code)) setData(null);
+        setError(err?.code === '40001' ? 'הבחירה השתנתה בינתיים. טענו את הרשימה העדכנית לפני עריכה נוספת.'
+          : err?.code === '22023' ? 'רשימת השחקנים השתנתה. טענו אותה ובחרו שוב.'
+          : err?.code === '42501' ? 'יש להיכנס שוב לפרופיל עם מספר הטלפון הרשום.'
+          : save ? 'לא התקבל אישור לשמירה. נסו שוב.' : 'טעינת השחקנים נכשלה.');
+      } finally {
+        pending.current = false;
+      }
+    }
+    function toggle() {
+      if (pending.current) return;
+      setOpen(!open);
+      if (!open) request(false);
+      else {
+        setData(null);
+        setSelected([]);
+        setSearch('');
+        setError('');
+        setStatus('');
+      }
+    }
+    function change(keys) {
+      if (keys.length > 3 || pending.current) return;
+      setSelected(keys);
+      setStatus('');
+      setError('');
+    }
+    const term = search.trim().toLowerCase();
+    const choices = data?.choices.filter(p => p.full_name.toLowerCase().includes(term));
+    return h('section', { className: 'yfp-card yfp-teammates' },
+      h('h3', null, h('button', { type: 'button', className: 'yfp-row', onClick: toggle,
+        'aria-expanded': open, 'aria-controls': id, disabled: busy },
+        h('span', null, icon('teammates'), 'שחקנים מועדפים'),
+        h('span', { className: 'yfp-action yfp-accent' }, open ? (changed ? 'ביטול' : 'סגירה') : 'בחירה'))),
+      h('p', { className: 'yfp-info' }, 'עם מי תרצה לשחק באותה קבוצה? אפשר לבחור עד שלושה שחקנים.'),
+      h('div', { id, hidden: !open },
+        h('p', { className: 'yfp-note' }, 'ההעדפות נשקלות רק בין חלוקות מאוזנות באותה מידה. הן לא משפיעות על הדירוג ולא מבטיחות שיבוץ יחד.'),
+        status === 'loading' && h('p', { role: 'status' }, 'טוען שחקנים…'),
+        error && h('p', { className: 'yfp-error', role: 'alert' }, error),
+        error && !data && h('button', { type: 'button', className: 'yfp-action yfp-accent',
+          onClick: () => request(false) }, 'טעינה מחדש'),
+        data && (data.choices.length === 0 ? h('p', { className: 'yfp-info' }, 'אין כרגע שחקנים נוספים לבחירה.')
+          : h('fieldset', { disabled: busy, className: 'yfp-picks' },
+            h('div', { className: 'yfp-row' },
+              h('strong', { 'aria-live': 'polite' }, 'נבחרו ', selected.length, ' מתוך 3'),
+              h('button', { type: 'button', className: 'yfp-action', disabled: selected.length === 0,
+                onClick: () => change([]) }, 'ניקוי הבחירה')),
+            selected.length > 0 && h('div', { className: 'yfp-picked' }, data.choices.filter(p => selected.includes(p.id)).map(p =>
+              h('button', { type: 'button', key: p.id, className: 'yfp-action yfp-accent',
+                'aria-label': 'הסרת ' + p.full_name, onClick: () => change(selected.filter(key => key !== p.id)) },
+                h('bdi', null, p.full_name), '×'))),
+            h('input', { type: 'search', value: search, className: 'league-profile-input', autoComplete: 'off',
+              'aria-label': 'חיפוש שחקן לפי שם', placeholder: 'חיפוש שחקן לפי שם', onChange: e => setSearch(e.target.value) }),
+            h('div', { className: 'yfp-pick-list' }, choices.length ? choices.map(p => {
+              const picked = selected.includes(p.id);
+              return h('button', { key: p.id, type: 'button', className: 'yfp-action', 'aria-pressed': picked,
+                disabled: !picked && selected.length >= 3,
+                onClick: () => change(picked ? selected.filter(key => key !== p.id) : [...selected, p.id]) },
+                h('bdi', null, p.full_name), h('span', { 'aria-hidden': true }, picked ? '✓' : '+'));
+            }) : h('p', { className: 'yfp-info' }, 'לא נמצאו שחקנים בשם הזה.')),
+            h('button', { type: 'button', className: 'yfp-action yfp-pick-save', disabled: !changed,
+              onClick: () => request(true) }, status === 'saving' ? 'שומר…' : 'שמירת העדפות'),
+            status === 'saved' && h('p', { role: 'status' }, 'ההעדפות נשמרו')))));
   }
 
   function ManagerRating({ profile }) {
@@ -489,6 +581,7 @@
           h('button', { type: 'button', ref: edit, className: 'yfp-action yfp-accent',
             onClick: () => setEditing(true) }, icon('edit'), 'עריכת פרופיל')),
         h(Identity, { profile, isAdmin }),
+        !isAdmin && profile.status === 'approved' && props.onPreferences && h(Teammates, { onPreferences: props.onPreferences }),
         isAdmin && h(ManagerRating, { profile }),
         next ? h(Game, { game: next, next: true, onGame })
           : h('p', { className: 'yfp-card yfp-empty' }, icon('calendar'), 'אין הרשמה למשחק קרוב'),

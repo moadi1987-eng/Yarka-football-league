@@ -97,6 +97,21 @@
 .yfp-facts dt { font-size: 13px; color: #d2ddc9; }
 .yfp-facts dd { margin-top: 2px; font-size: 17px; font-weight: 700; }
 .yfp-facts div + div, .yfp-counts div + div { border-inline-start: 1px solid #d9f99d29; }
+.yfp-teammates h3 button { width: 100%; text-align: start; font: inherit; margin-bottom: 5px; }
+.yfp-teammates h3 span:first-child { display: flex; align-items: center; gap: 7px; }
+.yfp-teammates h3 svg, .yfp-teammates [role=status], .yfp-picks strong { color: var(--yfp-accent); }
+.yfp-teammates h3 .yfp-action { flex: none; font-size: 14px; }
+.yfp-teammates .yfp-note { border-top: 1px solid var(--yfp-line); padding-top: 10px; }
+.yfp-picks { min-width: 0; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.yfp-picked { display: flex; flex-wrap: wrap; gap: 5px; }
+.yfp-picked button { max-width: 100%; font-size: 14px; }
+.yfp-pick-list { max-height: 210px; overflow-y: auto; background: #10110f; border-radius: 9px; padding: 4px; }
+.yfp-pick-list button { width: 100%; justify-content: space-between; text-align: start; }
+.yfp-pick-list button[aria-pressed=true] { background: #222e17; color: var(--yfp-accent); }
+.yfp-pick-list button span { font-size: 20px; }
+.yfp-pick-list button:focus-visible { outline-offset: -2px; }
+.yfp-pick-list p { padding: 10px; }
+.yfp-pick-save { background: var(--yfp-accent); color: #142008; }
 .yfp-average { color: #fcd36a; font-size: 26px; font-weight: 900; }
 .yfp-share { width: 100%; color: #c9ffdb; background: #123b25; border: 1px solid #318254; margin-top: 14px; }
 .yfp-counts { margin: 14px 0; color: var(--yfp-muted); }

@@ -102,6 +102,21 @@ async rpc(name,args){
    (admin?state.managerVotes:state.votes)[args.p_target]=args.p_score;
    return {data:{ok:true}};
  }
+ if(name==='league_teammate_preferences'||name==='league_save_teammate_preferences'){
+   if(args.p_access!=='0501234567'||args.p_player!==state.member.id)return {error:{code:'42501'}};
+   if(args.p_selected)state.preferred=args.p_selected;
+   return {data:{choices:players.filter(p=>p.id!==state.member.id).map(({id,full_name})=>({id,full_name})),
+     selected:state.preferred||[]}};
+ }
+ if(name==='admin_select_balanced_lineup'){
+   if(!state.admin)return {error:{code:'42501'}};
+   state.lineupChoices=args.p_lineups;
+   const scores=args.p_lineups.map(groups=>{
+     const team=groups.find(g=>g.includes(state.member.id));
+     return (state.preferred||[]).filter(id=>team?.includes(id)).length;
+   });
+   return {data:scores.indexOf(Math.max(...scores))};
+ }
  if(name==='players_public')return state.broken?{error:{message:'simulated network failure'}}:
    {data:players.map(({age_years,age_recorded_on,strong_foot,...rest})=>{
      const x=state.votes[rest.id],y=state.managerVotes[rest.id];
@@ -1094,6 +1109,36 @@ test('a manager chooses 4 teams for one game, promotes in order, shares, locks a
  await card.getByRole('button',{name:'חלוקה ל־3 קבוצות'}).waitFor();
  assert.equal(await card.locator('.yfm-reserves li').count(),8);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+});
+
+test('a private choice from the player profile reaches the draw only as an anonymous tiebreaker',async t=>{
+ const [p,click]=await reloadPage(t);
+ await p.evaluate(()=>{
+   const db=testdb;
+   for(const player of db.players)Object.assign(player,{age_years:28,rating:3});
+   scenario.member=db.players[0];
+ });
+ await click(/הפרופיל שלי/);
+ await p.locator('#player-phone-input').fill('0501234567');await click(/המשך/);
+ await click(/שחקנים מועדפים/);
+ const prefs=p.locator('.yfp-teammates');
+ await prefs.getByRole('button',{name:'שחקן 2',exact:true}).click();
+ await click(/שמירת העדפות/);
+ await prefs.getByText('ההעדפות נשמרו').waitFor();
+ assert.deepEqual(await p.evaluate(()=>scenario.preferred),['p1']);
+ await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
+ await click(/ניהול$/);await click(/ניהול משחק בודד/);
+ const card=p.locator('article[data-game-id]').first();
+ await card.locator('summary').first().click();
+ await card.getByRole('button',{name:/חלוקה ל/}).click();
+ await p.locator('.yfm-dialog .yfpitch').waitFor();
+ assert.ok(await p.evaluate(()=>scenario.lineupChoices.length>1));
+ await click(/שמור ונעל/);
+ await p.locator('.yfm-dialog').waitFor({state:'hidden'});
+ const teams=await p.evaluate(()=>testdb.games[0].teams);
+ const together=teams.find(t=>t.players.some(m=>m.id==='p0'));
+ assert.ok(together.players.some(m=>m.id==='p1'));
+ assert.doesNotMatch(JSON.stringify(teams),/prefer|teammate|choice|rating|phone/);
 });
 
 test('manager can preview and download an actual PNG for either a draft or saved squads',async t=>{

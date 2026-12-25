@@ -93,6 +93,24 @@
         throw error;
       } finally {saving.current=false;}
     }
+    async function preferences(selected,previous) {
+      const writing=selected!==undefined;
+      let timer;
+      try{
+        const {data,error}=await Promise.race([
+          db.rpc(writing?'league_save_teammate_preferences':'league_teammate_preferences',{
+            p_player:id,p_access:phone,...(writing?{p_selected:selected,p_previous:previous}:{})
+          }),
+          new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error()),15000);})
+        ]);
+        if(error)throw error;
+        if(!Array.isArray(data?.choices)||!Array.isArray(data.selected))throw new Error();
+        const choices=data.choices.filter(p=>p.id!==id);
+        if(data.selected.length>3 || new Set(data.selected).size!==data.selected.length ||
+          data.selected.some(key=>!choices.some(p=>p.id===key)))throw new Error();
+        return {choices,selected:data.selected};
+      }finally{clearTimeout(timer)}
+    }
     async function save(patch) {
       if(saving.current)throw Error('שמירה נוספת מתבצעת כרגע.');
       generation.current++;
@@ -110,7 +128,8 @@
       mode==='loading'?h('p',{role:'status'},'טוען פרופיל…'):
       mode==='denied'?h('p',{role:'alert'},isAdmin?'אין הרשאה לפרופיל הזה.':'יש להיכנס עם מספר הטלפון של שחקן מאושר.'):
       mode==='failed'?h('div',{role:'alert'},'לא הצלחנו לטעון את הפרופיל.',action('נסו שוב',()=>retry(n=>n+1))):
-        h(window.LeaguePlayerProfile,{profile,isAdmin,onBack,onRate,onGame,showToast,onSave:save,onSaveReport:saveReport}),
+        h(window.LeaguePlayerProfile,{profile,isAdmin,onBack,onRate,onGame,showToast,onSave:save,onSaveReport:saveReport,
+          onPreferences:!isAdmin&&profile.id===id&&phone?preferences:null}),
       !isAdmin&&action('החלפת שחקן',onSignOut));
   };
 })();

@@ -40,6 +40,40 @@ test('ratings round to two decimal places only when displayed', () => {
   assert.equal(formatRating(3.5), '3.50');
 });
 
+test('teammate options cannot worsen the ordinary draw or change player scores, bench or opening pair', () => {
+  for (const count of [3,4]) {
+    const capacity = count * 6;
+    for (const total of [count, 13, capacity-2, capacity, capacity+4]) {
+      for (let seed=1;seed<=8;seed++) {
+        const list = roster(total).map((p,i)=>Object.freeze({...p,
+          age:(i+seed)%7===0?null:18+(i*13+seed)%29,
+          rating:2+((i*17+seed)%29)/10, ratings_count:i%4===0?0:3
+        }));
+        const expected=structuredClone(browser(seed).split(list,count));
+        const api=browser(seed);
+        const options=structuredClone(api.drawOptions(list,count));
+        assert.deepEqual(options[0],expected);
+        assert.ok(options.length>=1 && options.length<=64);
+        const baseline=api.teamStats(expected,list,true);
+        const members=teams=>teams.flatMap(t=>t.players).sort((a,b)=>a.id.localeCompare(b.id));
+        for (const teams of options) {
+          const stats=api.teamStats(teams,list,true);
+          assert.ok(stats.over35Gap<=1);
+          for(const key of ['ratingGap','ageGap']) if(baseline[key]!=null) {
+            assert.ok(stats[key]!=null && stats[key]<=baseline[key]+1e-9);
+          }
+          assert.ok(range(teams.map(t=>t.players.length))<=1);
+          assert.deepEqual(teams.map(t=>!!t.opens_match),expected.map(t=>!!t.opens_match));
+          assert.deepEqual(members(teams),members(expected));
+        }
+      }
+    }
+    const equivalent=browser(4).drawOptions(roster(capacity).map(p=>({...p,age:30})),count);
+    assert.ok(equivalent.length>1);
+    assert.ok(equivalent.every(groups=>groups.every(team=>team.avg===3 && team.avgAge===30)));
+  }
+});
+
 test('every opening pair is possible and a player swap leaves the selected teams intact', () => {
   const { split, swap } = browser(831);
   const opening = teams => Array.from(teams, (team, i) => team.opens_match === true ? i : null)

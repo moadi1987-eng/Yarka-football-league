@@ -90,7 +90,7 @@
     return best < initial;
   }
 
-  function split(players, teamCount = 3) {
+  function drawOptions(players, teamCount = 3, alternatives = true) {
     if ((teamCount !== 3 && teamCount !== 4) || players.length < teamCount) return [];
     const pool = players.slice(0, 6 * teamCount).map(p => {
       const r = Number(p.rating);
@@ -142,10 +142,54 @@
 
     const best = Math.min(...candidates.map(c => c.score));
     const close = candidates.filter(c => c.score <= best + 0.003);
-    const teams = close[Math.floor(Math.random() * close.length)].teams.map(displayTeam);
+    const original = close[Math.floor(Math.random() * close.length)];
+    const teams = original.teams.map(displayTeam);
     // Give every unordered pair the same chance. Swaps preserve team metadata.
     for (const team of shuffle(teams).slice(0, 2)) team.opens_match = true;
-    return teams;
+    const options = [teams];
+    if (!alternatives) return options;
+
+    // The ordinary draw is the reference. No preference can trade a larger
+    // rating spread for a smaller age spread (or vice versa). Check the
+    // optimizer's size-adjusted objective and both visible gaps before ranking.
+    const baseline = teamStats(teams, players, true);
+    const eps = 1e-9;
+    const signature = groups => JSON.stringify(groups.map(group =>
+      group.map(p => p.id).sort()).sort());
+    const seen = new Set([signature(original.teams)]);
+    const noWorse = (gap, ref) => ref == null ? true : gap != null && gap <= ref + eps;
+    function consider(groups, score) {
+      if (score > original.score + eps || options.length >= 64) return;
+      const key = signature(groups);
+      if (seen.has(key)) return;
+      seen.add(key);
+      const next = groups.map(displayTeam);
+      const stats = teamStats(next, players, true);
+      if (stats.over35Gap > baseline.over35Gap ||
+          !noWorse(stats.ratingGap,baseline.ratingGap) || !noWorse(stats.ageGap,baseline.ageGap)) return;
+      teams.forEach((t,i) => { if (t.opens_match) next[i].opens_match = true; });
+      options.push(next);
+    }
+    for (const c of close) consider(c.teams, c.score);
+
+    // An equally balanced swap can be missed by the optimizer, which accepts
+    // strictly better scores only. Enumerate these without moving bench players.
+    for (let i=0; i<teamCount-1 && options.length<64; i++) {
+      for (let j=i+1; j<teamCount && options.length<64; j++) {
+        const a = original.teams[i], b = original.teams[j];
+        for (const x of a) for (const y of b) {
+          const groups = original.teams.slice();
+          groups[i] = a.map(p => p === x ? y : p);
+          groups[j] = b.map(p => p === y ? x : p);
+          consider(groups, groups.reduce((sum, group) => sum + cost(group), 0));
+        }
+      }
+    }
+    return options;
+  }
+
+  function split(players, teamCount = 3) {
+    return drawOptions(players, teamCount, false)[0] || [];
   }
 
   function swap(teams, firstPlayerId, secondPlayerId) {
@@ -168,5 +212,5 @@
     return players.slice().sort((a,b) =>
       byName.compare(a.name || '',b.name || '') || String(a.id).localeCompare(String(b.id)));
   }
-  return { split, swap, publicOrder, isOver35, teamStats, formatRating: value => stars.format(Number(value)) };
+  return { split, drawOptions, swap, publicOrder, isOver35, teamStats, formatRating: value => stars.format(Number(value)) };
 });
