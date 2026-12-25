@@ -191,18 +191,47 @@
         item('עמדה מועדפת', roles[role] || '—')));
   }
 
-  function Teammates({ onPreferences }) {
+  function Teammates({ onPreferences, onPreferenceMatch }) {
     const id = useId();
     const [open, setOpen] = useState(false);
     const [data, setData] = useState(null);
     const [selected, setSelected] = useState([]);
     const [search, setSearch] = useState('');
+    const [match, setMatch] = useState(null);
+    const matchRequest = useRef(0);
     const [status, setStatus] = useState('');
     const [error, setError] = useState('');
     const pending = useRef(false);
     const busy = status === 'loading' || status === 'saving';
     const changed = data && (selected.length !== data.selected.length ||
       selected.some(key => !data.selected.includes(key)));
+
+    // Switching lists changes what is visible, never the pending selection.
+    async function showList(forMatch, refresh = false) {
+      const seq = ++matchRequest.current;
+      if (!refresh) setSearch('');
+      if (!forMatch) { setMatch(null); return; }
+      setMatch({ loading: true });
+      try {
+        const game = await onPreferenceMatch();
+        if (seq !== matchRequest.current) return;
+        setMatch({ game });
+        // A new player may have been approved while the picker was open.
+        if (game) setData(current => {
+          if (!current) return current;
+          const known = new Set(current.choices.map(p => p.id));
+          const added = game.players.filter(p => !known.has(p.id)).map(({ id, full_name }) => ({ id, full_name }));
+          return added.length ? { ...current, choices: current.choices.concat(added) } : current;
+        });
+      } catch (err) {
+        if (seq !== matchRequest.current) return;
+        if (err?.code === '42501') {
+          setData(null);
+          setMatch(null);
+          setError('יש להיכנס שוב לפרופיל עם מספר הטלפון הרשום.');
+        } else setMatch({ failed: true });
+      }
+    }
 
     async function request(save) {
       if (pending.current || (save && !changed)) return;
@@ -215,9 +244,13 @@
         setSelected(result.selected);
         setSearch('');
         setStatus(save ? 'saved' : '');
+        if (match && save) showList(true, true);
       } catch (err) {
         setStatus('');
-        if (['40001', '22023', '42501'].includes(err?.code)) setData(null);
+        if (['40001', '22023', '42501'].includes(err?.code)) {
+          setData(null);
+          showList(false);
+        }
         setError(err?.code === '40001' ? 'הבחירה השתנתה בינתיים. טענו את הרשימה העדכנית לפני עריכה נוספת.'
           : err?.code === '22023' ? 'רשימת השחקנים השתנתה. טענו אותה ובחרו שוב.'
           : err?.code === '42501' ? 'יש להיכנס שוב לפרופיל עם מספר הטלפון הרשום.'
@@ -231,9 +264,9 @@
       setOpen(!open);
       if (!open) request(false);
       else {
+        showList(false);
         setData(null);
         setSelected([]);
-        setSearch('');
         setError('');
         setStatus('');
       }
@@ -245,7 +278,9 @@
       setError('');
     }
     const term = search.trim().toLowerCase();
-    const choices = data?.choices.filter(p => p.full_name.toLowerCase().includes(term));
+    const game = match?.game;
+    const source = match ? game?.players : data?.choices;
+    const choices = source?.filter(p => p.full_name.toLowerCase().includes(term));
     return h('section', { className: 'yfp-card yfp-teammates' },
       h('h3', null, h('button', { type: 'button', className: 'yfp-row', onClick: toggle,
         'aria-expanded': open, 'aria-controls': id, disabled: busy },
@@ -260,6 +295,20 @@
           onClick: () => request(false) }, 'טעינה מחדש'),
         data && (data.choices.length === 0 ? h('p', { className: 'yfp-info' }, 'אין כרגע שחקנים נוספים לבחירה.')
           : h('fieldset', { disabled: busy, className: 'yfp-picks' },
+            onPreferenceMatch && h('div', { className: 'yfp-pick-scope', role: 'group', 'aria-label': 'רשימת שחקנים' },
+              h('button', { type: 'button', className: 'yfp-action', 'aria-pressed': !match,
+                onClick: () => match && showList(false) }, 'כל שחקני הליגה'),
+              h('button', { type: 'button', className: 'yfp-action', 'aria-pressed': !!match,
+                onClick: () => !match && showList(true) }, 'נרשמו למשחק הקרוב')),
+            match && h('div', { className: 'yfp-pick-match', 'aria-live': 'polite' },
+              match.loading ? h('span', null, 'טוען את רשימת הנרשמים…')
+                : match.failed ? h('span', { role: 'alert' }, 'טעינת הנרשמים נכשלה.')
+                : !game ? h('span', null, 'אין כרגע משחק קרוב בלוח.')
+                : h('div', null, h('span', null, game.registered ? 'המשחק הקרוב שלך' : 'המשחק הקרוב בליגה · טרם נרשמת'),
+                  h('b', null, matchDate.format(new Date(game.game_date + 'T12:00:00Z')), ' · ',
+                    h('bdi', { dir: 'ltr' }, game.start_time.slice(0,5)))),
+              !match.loading && h('button', { type: 'button', className: 'yfp-action',
+                onClick: () => showList(true, true) }, match.failed ? 'נסו שוב' : 'רענון')),
             h('div', { className: 'yfp-row' },
               h('strong', { 'aria-live': 'polite' }, 'נבחרו ', selected.length, ' מתוך 3'),
               h('button', { type: 'button', className: 'yfp-action', disabled: selected.length === 0,
@@ -268,15 +317,17 @@
               h('button', { type: 'button', key: p.id, className: 'yfp-action yfp-accent',
                 'aria-label': 'הסרת ' + p.full_name, onClick: () => change(selected.filter(key => key !== p.id)) },
                 h('bdi', null, p.full_name), '×'))),
-            h('input', { type: 'search', value: search, className: 'league-profile-input', autoComplete: 'off',
+            !!source?.length && h('input', { type: 'search', value: search, className: 'league-profile-input', autoComplete: 'off',
               'aria-label': 'חיפוש שחקן לפי שם', placeholder: 'חיפוש שחקן לפי שם', onChange: e => setSearch(e.target.value) }),
-            h('div', { className: 'yfp-pick-list' }, choices.length ? choices.map(p => {
+            choices && h('div', { className: 'yfp-pick-list' }, choices.length ? choices.map(p => {
               const picked = selected.includes(p.id);
               return h('button', { key: p.id, type: 'button', className: 'yfp-action', 'aria-pressed': picked,
                 disabled: !picked && selected.length >= 3,
                 onClick: () => change(picked ? selected.filter(key => key !== p.id) : [...selected, p.id]) },
-                h('bdi', null, p.full_name), h('span', { 'aria-hidden': true }, picked ? '✓' : '+'));
-            }) : h('p', { className: 'yfp-info' }, 'לא נמצאו שחקנים בשם הזה.')),
+                h('bdi', null, p.full_name), match && p.bench && h('small', null, 'בספסל'),
+                h('span', { 'aria-hidden': true }, picked ? '✓' : '+'));
+            }) : h('p', { className: 'yfp-info' }, source.length ? 'לא נמצאו שחקנים בשם הזה.'
+              : game?.registered ? 'עדיין לא נרשמו שחקנים נוספים למשחק.' : 'עדיין לא נרשמו שחקנים למשחק.')),
             h('button', { type: 'button', className: 'yfp-action yfp-pick-save', disabled: !changed,
               onClick: () => request(true) }, status === 'saving' ? 'שומר…' : 'שמירת העדפות'),
             status === 'saved' && h('p', { role: 'status' }, 'ההעדפות נשמרו')))));
@@ -581,7 +632,8 @@
           h('button', { type: 'button', ref: edit, className: 'yfp-action yfp-accent',
             onClick: () => setEditing(true) }, icon('edit'), 'עריכת פרופיל')),
         h(Identity, { profile, isAdmin }),
-        !isAdmin && profile.status === 'approved' && props.onPreferences && h(Teammates, { onPreferences: props.onPreferences }),
+        !isAdmin && profile.status === 'approved' && props.onPreferences && h(Teammates, {
+          onPreferences: props.onPreferences, onPreferenceMatch: props.onPreferenceMatch }),
         isAdmin && h(ManagerRating, { profile }),
         next ? h(Game, { game: next, next: true, onGame })
           : h('p', { className: 'yfp-card yfp-empty' }, icon('calendar'), 'אין הרשמה למשחק קרוב'),

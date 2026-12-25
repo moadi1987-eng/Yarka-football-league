@@ -102,6 +102,12 @@ async rpc(name,args){
    (admin?state.managerVotes:state.votes)[args.p_target]=args.p_score;
    return {data:{ok:true}};
  }
+ if(name==='league_teammate_match'){
+   if(args.p_access!=='0501234567'||args.p_player!==state.member.id)return {error:{code:'42501'}};
+   const queue=db.game_signups.filter(s=>s.game_id===event.id).map(s=>s.player_id);
+   return {data:{game_id:event.id,game_date:event.game_date,start_time:event.start_time,registered:queue.includes(args.p_player),
+     players:players.filter(p=>queue.includes(p.id)&&p.id!==args.p_player).map(({id,full_name})=>({id,full_name,bench:false}))}};
+ }
  if(name==='league_teammate_preferences'||name==='league_save_teammate_preferences'){
    if(args.p_access!=='0501234567'||args.p_player!==state.member.id)return {error:{code:'42501'}};
    if(args.p_selected)state.preferred=args.p_selected;
@@ -1122,6 +1128,9 @@ test('a private choice from the player profile reaches the draw only as an anony
  await p.locator('#player-phone-input').fill('0501234567');await click(/המשך/);
  await click(/שחקנים מועדפים/);
  const prefs=p.locator('.yfp-teammates');
+ await prefs.getByRole('button',{name:'נרשמו למשחק הקרוב'}).click();
+ await prefs.getByText('המשחק הקרוב שלך').waitFor();
+ assert.equal(await prefs.locator('.yfp-pick-list button').count(),11);
  await prefs.getByRole('button',{name:'שחקן 2',exact:true}).click();
  await click(/שמירת העדפות/);
  await prefs.getByText('ההעדפות נשמרו').waitFor();

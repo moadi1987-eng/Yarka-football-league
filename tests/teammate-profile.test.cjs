@@ -37,12 +37,16 @@ before(async () => {
       window.failure = null;
       window.paused = false;
       window.selected = [];
+      window.matchFixture = { game_id:'upcoming', game_date:'2099-05-06', start_time:'20:00:00',
+        registered:true, players:[{ ...choices[2],bench:false },{ ...choices[1],bench:true },
+          { id,full_name:'השחקן שלי',bench:false }] };
       const profile = { id, full_name:'השחקן שלי', status:'approved', history:[], phone:'0500000000' };
       const db = { rpc: async (name, args) => {
         if (name === 'league_profile') return { data:profile };
         calls.push([name, args]);
         if (paused) await new Promise(resolve => { window.resume = resolve; });
         if (failure) return { error:{code:failure,message:'private error'} };
+        if (name === 'league_teammate_match') return { data:structuredClone(matchFixture) };
         if (name === write) window.selected = args.p_selected;
         if (name !== write && name !== read) throw Error('unexpected RPC');
         return { data:structuredClone({ choices, selected }) };
@@ -63,7 +67,7 @@ test('player opens preferences on demand, searches, saves three and can clear th
   await toggle();
   const search = prefs().getByRole('searchbox');
   await search.fill('amir');
-  assert.equal(await prefs().locator('[aria-pressed]').count(), 1);
+  assert.equal(await prefs().locator('.yfp-pick-list [aria-pressed]').count(), 1);
   await button(/^Amir$/).click();
   await search.fill('');
   await button(/^דני$/).click();
@@ -132,6 +136,62 @@ test('stale or invalid selection requires a reload, transport failures are retry
   assert.ok(await button(/שומר/).isDisabled());
   await page.evaluate(() => resume());
   await prefs().getByText('ההעדפות נשמרו').waitFor();
+});
+
+test('both lists share the same three choices and keep hidden players while searching, refreshing and saving', async () => {
+  await toggle();
+  const league = button('כל שחקני הליגה');
+  const match = button('נרשמו למשחק הקרוב');
+  const list = prefs().locator('.yfp-pick-list');
+  assert.equal(await league.getAttribute('aria-pressed'),'true');
+  await button(/^דני$/).click();
+  await match.click();
+  await list.getByText('בספסל').waitFor();
+  assert.deepEqual((await calls()).at(-1), ['league_teammate_match',{p_player:'me',p_access:'0500000000'}]);
+  assert.match(await prefs().locator('.yfp-pick-match').innerText(), /המשחק הקרוב שלך[\s\S]*20:00/);
+  assert.equal(await list.getByRole('button').count(),2);
+  assert.doesNotMatch(await list.innerText(),/דני|השחקן שלי/);
+  assert.equal(await button('הסרת דני').count(),1);
+  await prefs().getByRole('searchbox').fill('amir');
+  assert.equal(await list.getByRole('button').count(),1);
+  await button(/^Amir$/).click();
+  await prefs().getByRole('searchbox').fill('');
+  await button(/שחר.*בספסל/).click();
+  await page.evaluate(()=>{matchFixture.players[1].bench=false;});
+  await button('רענון').click();
+  await list.getByRole('button',{name:'שחר',exact:true}).waitFor();
+  assert.doesNotMatch(await list.innerText(), /בספסל/);
+  assert.match(await prefs().innerText(),/נבחרו 3 מתוך 3/);
+  await league.click();
+  assert.equal(await button(/^אמיר$/).isDisabled(),true);
+  await match.click();
+  await list.getByRole('button',{name:'שחר',exact:true}).waitFor();
+  await save().click();
+  await prefs().getByText('ההעדפות נשמרו').waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.selected),['p0','p2','p1']);
+  assert.ok(await prefs().evaluate(el=>el.scrollWidth<=el.clientWidth && document.documentElement.scrollWidth<=innerWidth));
+});
+
+test('empty upcoming game, no upcoming game and failed reads leave the league list usable',async()=>{
+  await page.evaluate(()=>{matchFixture.registered=false;matchFixture.players=[];});
+  await toggle();
+  await button('נרשמו למשחק הקרוב').click();
+  await prefs().getByText(/טרם נרשמת/).waitFor();
+  assert.match(await prefs().innerText(),/עדיין לא נרשמו שחקנים/);
+  await page.evaluate(()=>{window.matchFixture=null;});
+  await button('רענון').click();
+  await prefs().getByText('אין כרגע משחק קרוב בלוח.').waitFor();
+  await page.evaluate(()=>{failure='network';});
+  await button('רענון').click();
+  await prefs().getByText('טעינת הנרשמים נכשלה.').waitFor();
+  await button('כל שחקני הליגה').click();
+  assert.equal(await prefs().locator('.yfp-pick-list button').count(),42);
+  await page.evaluate(()=>{failure=null;paused=true;});
+  await button('נרשמו למשחק הקרוב').click();
+  await prefs().getByText('טוען את רשימת הנרשמים…').waitFor();
+  await button('כל שחקני הליגה').click();
+  await page.evaluate(()=>window.resume());
+  assert.equal(await prefs().locator('.yfp-pick-list button').count(),42);
 });
 
 test('long names, saved choices and touch controls fit a narrow phone', async () => {

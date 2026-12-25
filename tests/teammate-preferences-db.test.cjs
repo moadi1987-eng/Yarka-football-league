@@ -138,6 +138,87 @@ test('private teammate preferences are only used to choose among candidate draws
     }
   });
 
+  await t.test('match filter uses the upcoming Israeli fixture and never changes league preferences',async t => {
+    const match = (n,access=phone(n)) => rpc('league_teammate_match',id(n),access);
+    const teammate = (n,bench=false) => ({id:id(n),full_name:'Player '+n,bench});
+    await db.exec('reset role');
+    await db.exec(sql('20261223130000_teammate_match'));
+    await t.test('phone checks apply before any roster is returned',async () => {
+      for(const user of [0,8,99]){
+        await role(user);
+        await assert.rejects(match(1,phone(2)),denied);
+        await assert.rejects(match(1,null),denied);
+        await assert.rejects(match(26),denied);
+        await assert.rejects(match(27),denied);
+      }
+    });
+    await db.exec(`reset role; begin;
+      set local time zone 'Pacific/Honolulu';
+      update games set game_date=(now() at time zone 'Asia/Jerusalem')::date
+        + case when id='${id(101)}' then 2 else 1 end,
+        start_time=case when id='${id(103)}' then '08:00' else '20:00' end;
+      insert into games(id,game_date,start_time,max_players,cancelled,series_paused)
+        select ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
+          kick::date,to_char(kick,'HH24:MI'),18,n=105,n=106
+        from (select n, (now() at time zone 'Asia/Jerusalem') -
+          case when n=107 then interval '30 minutes' else interval '-1 hour' end as kick
+          from generate_series(104,107) n) fixtures;
+      insert into game_signups(game_id,player_id) values
+        ('${id(105)}','${id(1)}'),('${id(106)}','${id(1)}'),('${id(107)}','${id(1)}'),
+        ('${id(102)}','${id(26)}'),('${id(102)}','${id(27)}'),
+        ('${id(102)}','${id(24)}'),('${id(102)}','${id(23)}'),('${id(102)}','${id(25)}');
+    `);
+    const [tomorrow]=await rows("select ((now() at time zone 'Asia/Jerusalem')::date+1)::text as day");
+    try {
+      await t.test('an earlier unrelated game is skipped, including for a registered substitute',async () => {
+        await role(0);
+        const roster=await match(1);
+        assert.deepEqual(roster,{
+          game_id:id(103),game_date:tomorrow.day,start_time:'08:00',registered:true,
+          players:Array.from({length:18},(_,i)=>teammate(i+2,i+2===19))
+        });
+        const reserve=await match(19);
+        assert.equal(reserve.game_id,id(103));
+        assert.equal(reserve.registered,true);
+        assert.deepEqual(reserve.players,Array.from({length:18},(_,i)=>teammate(i+1)));
+      });
+
+      await t.test('four teams, late signups, withdrawals and bench promotion use only the approved queue',async () => {
+        await db.exec(`reset role; delete from game_signups where game_id='${id(103)}' and player_id='${id(1)}'`);
+        await role(0);
+        const roster=await match(1);
+        assert.equal(roster.game_id,id(102));
+        assert.equal(roster.players.length,24);
+        assert.deepEqual(roster.players.slice(-3),[teammate(24),teammate(23),teammate(25,true)]);
+        assert.ok((await match(19)).players.every(p=>!p.bench));
+        await db.exec(`reset role; delete from game_signups where game_id='${id(102)}' and player_id='${id(24)}'`);
+        await role(8);
+        assert.deepEqual((await match(1)).players.at(-1),teammate(25));
+      });
+
+      await t.test('without a registration the nearest active game is offered, and no game yields null',async () => {
+        await db.exec(`reset role; delete from game_signups where player_id='${id(1)}'
+          and game_id in ('${id(101)}','${id(102)}')`);
+        await role(0);
+        const upcoming=await match(1);
+        assert.equal(upcoming.game_id,id(104));
+        assert.equal(upcoming.registered,false);
+        assert.deepEqual(upcoming.players,[]);
+        await db.exec(`reset role; insert into game_signups(game_id,player_id) values
+          ('${id(104)}','${id(6)}'),('${id(104)}','${id(4)}')`);
+        await role(0);
+        assert.deepEqual((await match(1)).players,[teammate(6),teammate(4)]);
+        await db.exec(`reset role; update games set cancelled=true
+          where id in ('${id(101)}','${id(102)}','${id(103)}','${id(104)}')`);
+        await role(0);
+        assert.equal(await match(1),null);
+        assert.deepEqual((await read(1)).selected,[id(2)]);
+      });
+    } finally {
+      await db.exec('rollback');
+    }
+  });
+
   await t.test('a blocked or deleted teammate disappears without blocking edits to other choices',async () => {
     await db.exec(`reset role; update players set status='blocked' where id='${id(2)}'`);
     await role(0);
