@@ -537,9 +537,40 @@ window.LeagueMatchUI = function (helpers) {
         : game.opens_at ? 'מועד הפתיחה שנשמר הוא ' + opening(game) : 'אין מגבלת פתיחה. ההרשמה פתוחה כעת.'));
   }
 
+  // Only an expanded manager panel reads the private backup. Remount when the
+  // published teams or the active roster change, so a late response cannot replace it.
+  function RestoreLineup({ db, game, onSplit, busy }) {
+    const [history, setHistory] = useState(null);
+    const [attempt, setAttempt] = useState(0);
+    useEffect(() => {
+      let active = true;
+      async function load() {
+        try {
+          const { data, error } = await db.rpc('admin_previous_lineup', { p_game:game.id });
+          if (error) throw error;
+          if (active) setHistory(data);
+        } catch {
+          if (active) setHistory({ failed:true });
+        }
+      }
+      load();
+      return () => { active = false; };
+    }, [db, game.id, attempt]);
+    if (history?.failed) return action('בדיקת השחזור נכשלה · נסו שוב', () => {
+      setHistory(null);
+      setAttempt(n => n + 1);
+    }, busy);
+    if (!history?.teams?.length) return history && game.teams?.length
+      ? h('p', { className:'yfm-note' }, 'עריכה או ביטול ישמרו את החלוקה הנוכחית לשחזור.')
+      : null;
+    if (!history.can_restore) return h('p', { className:'yfm-note' },
+      'החלוקה האחרונה שמורה, אך הסגל או מספר הקבוצות השתנו. אפשר לשחזר רק כשהם תואמים.');
+    return action('שחזור החלוקה האחרונה', () => onSplit(game, 'restore', history.teams), busy, 'yfm-restore');
+  }
+
   function AdminPanel({ game, roster, waitlist, freePlayers = [], busy, started, locked, scheduled, declinedCount,
     teamText, suppressPoll, onTeamCount, isPast,
-    onSplit, onClearTeams, onSchedule, onToggleStatus, onEdit, onDelete, onAdminAdd, onAdminRemove }) {
+    lineupDb, onSplit, onClearTeams, onSchedule, onToggleStatus, onEdit, onDelete, onAdminAdd, onAdminRemove }) {
     const [addId, setAddId] = useState('');
     const [removeId, setRemoveId] = useState('');
     const all = [...roster, ...waitlist];
@@ -582,8 +613,12 @@ window.LeagueMatchUI = function (helpers) {
           h('span',null,h('strong',null,'קבוצה רביעית'),
             h('small',null,locked?'כדי לשנות את מספר הקבוצות יש לבטל את החלוקה.':
               count+' קבוצות · עד '+limit(game)+' שחקנים במשחק הזה'))),
+        locked && teamText && onSplit && action('עריכת חלוקה', () => onSplit(game, 'edit'), busy, 'yfm-primary'),
+        expanded && lineupDb && h(RestoreLineup, {
+          key:JSON.stringify([game.id, count, names(roster), game.teams]), db:lineupDb, game, onSplit, busy
+        }),
         locked
-          ? action('בטל חלוקה והסר נעילה', () => onClearTeams(game), busy)
+          ? action('בטל חלוקה והסר נעילה', () => onClearTeams(game), busy, 'yfm-danger')
           : action('חלוקה ל־'+count+' קבוצות', () => onSplit(game), busy || roster.length < count, 'yfm-primary'),
         !locked && roster.length < count && h('p', { className: 'yfm-note' }, 'אפשר לחלק לקבוצות החל מ־'+count+' שחקנים.'),
         !started && h('div', { className: 'yfm-row' },
@@ -677,15 +712,21 @@ window.LeagueMatchUI = function (helpers) {
           waitlist.length > 0 && h(PlayerList, { players: waitlist, me, waiting: true })));
   }
 
-  function TeamSplitDialog({ game, roster, waitlist = [], preferenceDb, onClose, onSave }) {
+  function TeamSplitDialog({ game, roster, waitlist = [], preferenceDb, mode = 'draw', expected = null,
+    previous = null, onClose, onSave }) {
     const active = roster.slice(0, limit(game));
     const count = time.teamCount(game);
+    const editing = mode === 'edit';
+    const restoring = mode === 'restore';
+    const saved = editing || restoring;
     const version = JSON.stringify([game.id,count, active.map(p => [p.id, p.full_name, p.rating, p.ratings_count, p.age])]);
     const createPreview = () => {
+      if (saved) return { version, teams:balance.previewLineup(restoring ? previous : expected, active, count) };
       const choices = balance.drawOptions(active, count, !!preferenceDb);
       return { version, teams: choices[0] || [], choices: choices.length > 1 ? choices : null };
     };
     const [preview, setPreview] = useState(createPreview);
+    const [undo, setUndo] = useState([]);
     const [selected, setSelected] = useState(null);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState(false);
@@ -699,10 +740,13 @@ window.LeagueMatchUI = function (helpers) {
     const { teams } = preview;
     const publicTeams = teams.map(publicTeam);
     const stats = balance.teamStats(teams, active, true);
-    const locked = Array.isArray(game.teams) && game.teams.length > 0;
-    const stale = preview.version !== version;
+    const locked = !saved && Array.isArray(game.teams) && game.teams.length > 0;
+    const stale = preview.version !== version || (saved && (teams.length !== count ||
+      JSON.stringify(game.teams ?? null) !== JSON.stringify(expected)));
+    const changed = editing && teams.some((team, i) => names(team.players) !== names(expected[i].players));
     const checking = !!preview.choices && !locked && !stale;
     const disabled = locked || saving || checking || stale || teams.length !== count;
+    const cannotSave = disabled || (editing && !changed);
     const unrated = stats.total - stats.ratings;
 
     // Do not expose a shareable preview until the tiebreaker settles. An
@@ -728,12 +772,23 @@ window.LeagueMatchUI = function (helpers) {
     }, [checking, preview, preferenceDb, game.id]);
 
     function select(player, team) {
+      if (disabled || restoring) return;
       if (!selected || selected.team === team) {
         setSelected(selected?.player.id === player.id ? null : { player, team });
       } else {
+        if (editing) setUndo(history => [...history, teams]);
         setPreview({ version, teams: balance.swap(teams, selected.player.id, player.id) });
+        setError(false);
         setSelected(null);
       }
+    }
+
+    function undoSwap() {
+      if (!undo.length || disabled) return;
+      setPreview({ version, teams:undo[undo.length - 1] });
+      setUndo(history => history.slice(0, -1));
+      setSelected(null);
+      setError(false);
     }
 
     function shuffle() {
@@ -743,7 +798,7 @@ window.LeagueMatchUI = function (helpers) {
     }
 
     async function save() {
-      if (disabled) return;
+      if (cannotSave) return;
       setSaving(true);
       setError(false);
       try {
@@ -760,19 +815,24 @@ window.LeagueMatchUI = function (helpers) {
       onCancel: e => { e.preventDefault(); if (!saving) onClose(); } },
       h('header', { className: 'yfm-header' },
         h('div', null,
-          h('h3', { id: 'yfm-split-title', className: 'font-display' }, 'חלוקה ל־'+count+' קבוצות'),
+          h('h3', { id: 'yfm-split-title', className: 'font-display' },
+            editing ? 'עריכת חלוקה' : restoring ? 'שחזור החלוקה האחרונה' : 'חלוקה ל־'+count+' קבוצות'),
           h('p', { className: 'yfm-note' }, formatGameDate(game.game_date), ' · ', active.length, ' שחקנים')),
         h('button', { className: 'yfm-close', type: 'button', 'aria-label': 'סגירה', onClick: onClose, disabled: saving }, '×')),
       h('div', { className: 'yfm-preview' },
         checking && h('p', { role:'status', className:'yfm-note' }, 'בוחרים בין חלוקות מאוזנות…'),
         preview.fallback && h('p', { role:'status', className:'yfm-note' }, 'בדיקת ההעדפות לא הייתה זמינה. החלוקה חושבה לפי כללי האיזון הרגילים.'),
         !locked && !stale && !checking && h(OpeningMatch, { teams:publicTeams }),
-        !disabled && h(ManagerTeamShare, { game, teams:publicTeams, stats, draft:true,
+        !saved && !disabled && h(ManagerTeamShare, { game, teams:publicTeams, stats, draft:true,
           waitlist:roster.slice(active.length).concat(waitlist) }),
-        !checking && h('p', { role: 'status', className: 'yfm-help' },
+        saved && !stale && h('p', { className:'yfm-draft-note' }, editing
+          ? 'החלוקה שפורסמה תישאר באתר עד לשמירת השינויים.'
+          : expected ? 'באישור השחזור החלוקה הזו תחליף את החלוקה הנוכחית. החלוקה הנוכחית תישמר לשחזור.'
+          : 'באישור השחזור החלוקה הזו תפורסם שוב. סדר ההרשמה והספסל יישמרו.'),
+        !restoring && !checking && !stale && h('p', { role: 'status', className: 'yfm-help' },
           selected ? 'בחרו שחקן מקבוצה אחרת להחלפה עם ' + selected.player.name : 'להחלפה ידנית בחרו שני שחקנים מקבוצות שונות.'),
-        checking ? null : window.LeagueTeamPitch ? h(window.LeagueTeamPitch, { teams, teamStats:stats, isAdmin:true,
-          selectedId:selected?.player.id, onSelect:select, disabled }) :
+        checking || (saved && stale) ? null : window.LeagueTeamPitch ? h(window.LeagueTeamPitch, { teams, teamStats:stats, isAdmin:true,
+          selectedId:selected?.player.id, onSelect:restoring ? null : select, disabled }) :
         h('div', { className: 'yfm-teams' }, teams.map((t, i) =>
           h('section', { className: 'yfm-team', key: i, role: 'group', 'aria-label': TEAM_STYLES[i].name },
             h('h4', null, TEAM_STYLES[i].name, ' (' + t.players.length + ')',
@@ -780,7 +840,7 @@ window.LeagueMatchUI = function (helpers) {
                 h('span', null, 'דירוג ממוצע ', h('bdi', { dir: 'ltr' }, stats.results[i].rating?.toFixed(2) ?? '—'), ' ★'),
                 h('span', null, 'גיל ממוצע ', h('bdi', { dir: 'ltr' }, Number.isFinite(t.avgAge) ? t.avgAge.toFixed(1) : '—')))),
             t.players.map(p => h('button', {
-              type: 'button', key: p.id, className: 'yfm-player', disabled,
+              type: 'button', key: p.id, className: 'yfm-player', disabled:disabled || restoring,
               onClick: () => select(p, i), 'aria-pressed': p.id === selected?.player.id
             },
             h('bdi', null, p.name),
@@ -789,13 +849,18 @@ window.LeagueMatchUI = function (helpers) {
         !window.LeagueTeamPitch && unrated > 0 && h('p', { className: 'yfm-note' }, '* לשחקנים ללא דירוג ניתן ממוצע המדורגים, או 3 אם אין דירוגים.')),
       h('footer', null,
         (locked || stale || active.length < count || error) && h('p', { role: 'alert', className: 'yfm-warning' },
-          locked ? 'הקבוצות כבר פורסמו. יש לבטל את החלוקה לפני פרסום חוזר.'
+          locked ? 'הקבוצות כבר פורסמו. אפשר לפתוח את החלוקה לעריכה דרך ניהול המשחק.'
+            : saved && stale ? 'החלוקה או פרטי הסגל השתנו. סגרו את החלון ופתחו אותו שוב.'
             : active.length < count ? 'צריך לפחות '+count+' שחקנים.'
             : stale ? 'הרשמה או פרטי שחקנים השתנו. ערבבו מחדש לפני השמירה.'
+            : saved ? 'לא ניתן לאמת את השמירה. רעננו את המשחק ובדקו את החלוקה לפני ניסיון נוסף.'
             : 'לא הצלחנו לשמור את החלוקה. נסו שוב.'),
         h('div', { className: 'yfm-row' },
-          action('ערבב מחדש', shuffle, locked || saving || checking || active.length < count),
-          action(saving ? 'שומר…' : 'שמור ונעל קבוצות', save, disabled, 'yfm-primary'))));
+          editing ? action('ביטול החלפה', undoSwap, disabled || !undo.length)
+            : restoring ? action('חזרה', onClose, saving)
+            : action('ערבב מחדש', shuffle, locked || saving || checking || active.length < count),
+          action(saving ? 'שומר…' : editing ? 'שמירת השינויים' : restoring ? 'אישור השחזור' : 'שמור ונעל קבוצות',
+            save, cannotSave, 'yfm-primary'))));
   }
 
   return { GameCard, TeamSplitDialog, invitation, Share };

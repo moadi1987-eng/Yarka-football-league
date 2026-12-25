@@ -182,6 +182,51 @@ test('preview pitch permits manual swaps and saves players in neutral order', as
     t.players.every(p=>Object.keys(p).length===2))));
 });
 
+test('edit and restore reject a changed lineup, even if the same 18 people are still registered',async () => {
+  for(const mode of ['edit','restore']) {
+    await page.evaluate(mode=>{
+      clearCard();
+      const active=players.slice(0,18);
+      const expected=LeagueBalance.split(active);
+      const previous=LeagueBalance.swap(expected,expected[0].players[0].id,expected[1].players[0].id);
+      window.options={mode,expected,previous,game:{...game,teams:expected}};
+      draw(options);
+    },mode);
+    const dialog=page.getByRole('dialog');
+    const save=dialog.getByRole('button',{name:/אישור השחזור|שמירת השינויים/});
+    if(mode==='edit'){
+      const groups=dialog.locator('.yfpitch-team');
+      await groups.first().getByRole('button').first().click();
+      await groups.last().getByRole('button').first().click();
+    }
+    assert.ok(await save.isEnabled());
+    await page.evaluate(()=>draw({...options,game:{...game,teams:options.previous}}));
+    assert.ok(await save.isDisabled());
+    assert.match(await dialog.getByRole('alert').innerText(),/השתנו/);
+    assert.equal(await dialog.locator('.yfpitch-team').count(),0);
+    assert.equal(await dialog.getByRole('link').count(),0);
+  }
+});
+
+test('history is private, deferred until expansion, and never restores over a new roster', async () => {
+  await page.evaluate(()=>{
+    window.historyReads=0;
+    window.historyProps={lineupDb:{rpc:async()=>{
+      historyReads++;
+      return {data:{teams:LeagueBalance.split(players.slice(0,18)),can_restore:false}};
+    }}};
+    renderCard({...historyProps,isAdmin:false});
+  });
+  assert.equal(await page.locator('summary.yfm-admin,.yfm-restore').count(),0);
+  assert.equal(await page.evaluate(()=>historyReads),0);
+  await page.evaluate(()=>renderCard(historyProps));
+  assert.equal(await page.evaluate(()=>historyReads),0);
+  await page.locator('details.yfm-admin > summary').click();
+  await page.getByText(/הסגל או מספר הקבוצות השתנו/).waitFor();
+  assert.equal(await page.evaluate(()=>historyReads),1);
+  assert.equal(await page.getByRole('button',{name:'שחזור החלוקה האחרונה'}).count(),0);
+});
+
 test('the private draw chooses an eligible alternative once, with no interim share or exposed preferences',async()=>{
   await page.evaluate(()=>{
     window.requests=[];

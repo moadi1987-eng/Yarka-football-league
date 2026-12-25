@@ -115,6 +115,8 @@
 .yfm-whatsapp { background: #125539; border-color: #228157; color: #f0fdf4; gap: 7px; }
 .yfm-whatsapp svg { flex: none; }
 .yfm-danger { color: #fca5a5; background: transparent; border-color: #71423e; }
+.yfm-restore { color: #b9deff; background: #112c41; border-color: #356385; font-weight: 700; }
+.yfm-draft-note { margin: 0 0 8px; padding: 9px 12px; border-inline-start: 3px solid var(--yfm-lime); background: #252e1c; color: #e7f9c9; font-size: .9rem; }
 .yfm-roster, .yfm-published { margin-top: 18px; }
 .yfm-card h4, .yfm-team h4 { font-size: .94rem; font-weight: 700; margin-bottom: 8px; }
 .yfm-roster ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(124px, 100%), 1fr)); gap: 6px; }

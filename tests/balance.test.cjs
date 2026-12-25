@@ -40,6 +40,32 @@ test('ratings round to two decimal places only when displayed', () => {
   assert.equal(formatRating(3.5), '3.50');
 });
 
+test('a saved lineup preview reuses membership, labels and openers, with current stats and no draw', () => {
+  const api = require(script);
+  for (const count of [3,4]) {
+    const active = roster(count * 6 - 2).map((p,i) => ({
+      ...p, age:i % 3 ? 22+i : null, rating:i % 4 + 1, ratings_count:i%5 ? 1 : 0
+    }));
+    const saved = structuredClone(browser(11).split(active, count)).map((t,i)=>({
+      name:'Team '+i, ...(t.opens_match ? {opens_match:true} : {}),
+      players:t.players.map(p=>({id:p.id,name:'Saved '+p.name,age:85,r:4.99,phone:'private'}))
+    }));
+    const snapshot = structuredClone(saved);
+    const view = api.previewLineup(saved, active, count);
+    const members = teams => Array.from(teams,t=>Array.from(t.players,p=>p.id).sort());
+    assert.deepEqual(members(view),members(saved));
+    assert.deepEqual(view.map(t=>!!t.opens_match),saved.map(t=>!!t.opens_match));
+    assert.deepEqual(api.teamStats(view,active,true),api.teamStats(saved,active));
+    assert.doesNotMatch(JSON.stringify(view),/private|4\.99/);
+    assert.ok(view.every(t=>t.players.every(p=>p.name.startsWith('Saved '))));
+    assert.deepEqual(saved,snapshot);
+    assert.deepEqual(api.previewLineup(saved,active.slice(1),count),[]);
+    assert.deepEqual(api.previewLineup(saved,active,count===3 ? 4 : 3),[]);
+    saved[0].players[0] = saved[1].players[0];
+    assert.deepEqual(api.previewLineup(saved,active,count),[]);
+  }
+});
+
 test('teammate options cannot worsen the ordinary draw or change player scores, bench or opening pair', () => {
   for (const count of [3,4]) {
     const capacity = count * 6;

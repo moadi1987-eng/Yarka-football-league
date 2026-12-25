@@ -2571,6 +2571,7 @@ setGames(results[1].data || []);
 setSignups(results[2].data || []);
 }
 setLoading(false);
+return !error;
 }
 async function loadPlayersOnly() {
 const { data, error } = await supabase.rpc('players_public');
@@ -2713,11 +2714,48 @@ async function deleteGame(game) {
  if(!confirm('לבטל רק את המשחק ב־'+dateLabel(game.game_date)+' ולשחרר את המגרש? יתר המשחקים לא ישתנו.')) return;
  await updateGame(game,{cancelled:true,status:'closed'},'המשחק בוטל והמגרש התפנה');
 }
+async function openLineup(game, mode='draw', previous=null) {
+ if(busyGame)return;
+ setBusyGame(game.id);
+ try {
+   const fresh=await Promise.all([loadPublic(),loadAdminPlayers()]);
+   if(!fresh.every(Boolean)){showToast('טעינת הסגל, הגילים והדירוגים נכשלה. נסו שוב','error');return;}
+   setSplitGame({id:game.id,mode,expected:game.teams??null,previous});
+ } catch {
+   showToast('טעינת החלוקה נכשלה. נסו שוב','error');
+ } finally {setBusyGame(null);}
+}
+async function changeLineup(game, action, expected, teams) {
+ if(busyGame)return false;
+ setBusyGame(game.id);
+ try {
+   const {data,error}=await supabase.rpc('admin_change_lineup',{
+     p_game:game.id,p_action:action,p_expected:expected,p_teams:teams
+   });
+   if(error || data!==true){
+     showToast(['40001','22023','P0001'].includes(error?.code)&&/[א-ת]/.test(error.message)
+       ? error.message : 'השינוי לא נשמר. בדקו את הסגל ונסו שוב.','error');
+     await loadPublic();
+     return false;
+   }
+   setSplitGame(null);
+   showToast(action==='clear'?'החלוקה הוסרה ונשמרה לשחזור':action==='restore'?'החלוקה שוחזרה ופורסמה ✓':'החלוקה עודכנה ופורסמה ✓');
+   await loadPublic();
+   return true;
+ } catch {
+   showToast('לא ניתן לאמת את השינוי. רעננו את המשחק לפני ניסיון נוסף.','error');
+   return false;
+ } finally {setBusyGame(null);}
+}
 async function saveTeams(game, teams) {
+if (splitGame.mode==='restore')
+  return changeLineup(game,'restore',splitGame.expected,splitGame.previous);
 const lineup = teams.map(t => ({
   name:t.name, players:t.players.map(p=>({id:p.id,name:p.name})),
   ...(t.opens_match === true ? {opens_match:true} : {})
 }));
+if (splitGame.mode==='edit')
+  return changeLineup(game,'edit',splitGame.expected,lineup);
 const ok = await updateGame(game, {teams:lineup}, 'הקבוצות נשמרו ופורסמו ✓');
 if (ok)
 setSplitGame(null);
@@ -2789,7 +2827,7 @@ freePlayers: players.filter(p => !signedIds[p.id])
 const upcoming = gameLists.filter(x => !x.isPast);
 const past = gameLists.filter(x => x.isPast).reverse();
 const pendingPlayers = adminPlayers.filter(p => p.status === 'pending').length;
-const splitEntry = splitGame ? gameLists.find(x => x.game.id === splitGame) : null;
+const splitEntry = splitGame ? gameLists.find(x => x.game.id === splitGame.id) : null;
 const ratingTab=ratingsOnly || tab==='ranking';
 const showRating=()=>{ setTab('ranking');window.scrollTo(0,0); };
 const tabBtn=(id,label)=>__h('button',{onClick:()=>setTab(id),className:'league-tab'+(tab===id?' current':'')},label);
@@ -2806,12 +2844,9 @@ const gameCard=x=>__h(GameCard,{
  },
  onJoin:joinGame,onLeave:leaveGame,onDecline:declineGame,meDeclined:declines.includes(x.game.id),
  declinedCount:adminDeclines.filter(d=>d.game_id===x.game.id).length,
- onRate:showRating,onSplit:async g=>{
-   const fresh=await Promise.all([loadPlayersOnly(),loadAdminPlayers()]);
-   if(!fresh.every(Boolean)){showToast('טעינת הגילים והדירוגים נכשלה. נסו שוב','error');return;}
-   setSplitGame(g.id);
- },
- onClearTeams:g=>confirm('לבטל את ההרכב שפורסם ולחלק מחדש?') && updateGame(g,{teams:null},'החלוקה הוסרה'),
+ onRate:showRating,onSplit:openLineup,lineupDb:managing?supabase:null,
+ onClearTeams:g=>confirm('להסיר את החלוקה שפורסמה? אפשר יהיה לשחזר אותה כל עוד הסגל ומספר הקבוצות תואמים. להחלפה בין שחקנים אפשר לבחור בעריכת חלוקה.')
+   && changeLineup(g,'clear',g.teams,null),
  onTeamCount:async(g,count)=>{
    if(busyGame || g.teams?.length || ![3,4].includes(count))return;
    const change=count===4, capacity=count*6;
@@ -2897,7 +2932,9 @@ return __h('div',{className:'max-w-2xl mx-auto px-4 py-8'},
  managing && editGame && __h(EditGameDialog,{game:editGame,onClose:()=>setEditGame(null),
  onSave:(g,patch)=>updateGame(g,{...patch,opening_custom:!!g.opening_custom ||
    (g.opens_at?T.hm(g.opens_at):null)!==(patch.opens_at?T.hm(patch.opens_at):null)},'מועד המשחק עודכן')}),
- managing && splitEntry && __h(TeamSplitDialog,{game:splitEntry.game,roster:splitEntry.roster,waitlist:splitEntry.waitlist,preferenceDb:supabase,onClose:()=>setSplitGame(null),onSave:saveTeams}));
+ managing && splitEntry && __h(TeamSplitDialog,{game:splitEntry.game,roster:splitEntry.roster,waitlist:splitEntry.waitlist,
+   mode:splitGame.mode,expected:splitGame.expected,previous:splitGame.previous,preferenceDb:supabase,
+   onClose:()=>setSplitGame(null),onSave:saveTeams}));
 
 }
 class ErrorBoundary extends React.Component {

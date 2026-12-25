@@ -90,9 +90,8 @@
     return best < initial;
   }
 
-  function drawOptions(players, teamCount = 3, alternatives = true) {
-    if ((teamCount !== 3 && teamCount !== 4) || players.length < teamCount) return [];
-    const pool = players.slice(0, 6 * teamCount).map(p => {
+  function scoredPlayers(players) {
+    const pool = players.map(p => {
       const r = Number(p.rating);
       const rated = p.ratings_count > 0 && r >= 1 && r <= 5;
       const age = Number.isFinite(p.age) && p.age > 0 ? p.age : null;
@@ -100,8 +99,35 @@
     });
     const rated = pool.filter(p => p.rated);
     const mean = rated.length ? rated.reduce((sum, p) => sum + p.r, 0) / rated.length : 3;
-    const meanAge = averageAge(pool);
     for (const p of pool) if (!p.rated) p.r = mean;
+    return { pool, mean };
+  }
+
+  // Rebuild a manager preview without running the draw or changing the opener.
+  // Keep the published names, but never take scores or ages from a saved lineup.
+  function previewLineup(lineup, active, count) {
+    if (!Array.isArray(lineup) || lineup.length !== count || ![3, 4].includes(count)) return [];
+    const { pool } = scoredPlayers(active);
+    const remaining = new Map(pool.map(p => [p.id, p]));
+    const groups = [];
+    for (const team of lineup) {
+      if (!Array.isArray(team?.players) || !team.players.length || team.players.length > 6) return [];
+      const players = [];
+      for (const member of team.players) {
+        const score = remaining.get(member?.id);
+        if (!score) return [];
+        remaining.delete(member.id);
+        players.push({ ...score, name:member.name });
+      }
+      groups.push({ name:team.name, ...(team.opens_match === true ? {opens_match:true} : {}), ...displayTeam(players) });
+    }
+    return remaining.size ? [] : groups;
+  }
+
+  function drawOptions(players, teamCount = 3, alternatives = true) {
+    if ((teamCount !== 3 && teamCount !== 4) || players.length < teamCount) return [];
+    const { pool, mean } = scoredPlayers(players.slice(0, 6 * teamCount));
+    const meanAge = averageAge(pool);
 
     function cost(team) {
       let sum = 0, ageDifference = 0;
@@ -212,5 +238,5 @@
     return players.slice().sort((a,b) =>
       byName.compare(a.name || '',b.name || '') || String(a.id).localeCompare(String(b.id)));
   }
-  return { split, drawOptions, swap, publicOrder, isOver35, teamStats, formatRating: value => stars.format(Number(value)) };
+  return { split, drawOptions, previewLineup, swap, publicOrder, isOver35, teamStats, formatRating: value => stars.format(Number(value)) };
 });

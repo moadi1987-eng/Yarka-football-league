@@ -114,6 +114,31 @@ async rpc(name,args){
    return {data:{choices:players.filter(p=>p.id!==state.member.id).map(({id,full_name})=>({id,full_name})),
      selected:state.preferred||[]}};
  }
+ if(name==='admin_previous_lineup'||name==='admin_change_lineup'){
+   if(!state.admin)return {error:{code:'42501'}};
+   const {p_game,p_action,p_expected,p_teams}=args;
+   const game=db.games.find(g=>g.id===p_game);
+   if(!game)return {error:{code:'22023'}};
+   const current=game.teams??null;
+   const history=state.lineupHistory??={};
+   const previous=history[p_game]??null;
+   const json=value=>JSON.stringify(value,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)
+     ?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+   const same=(a,b)=>json(a)===json(b);
+   const roster=db.game_signups.filter(s=>s.game_id===p_game).slice(0,game.max_players).map(s=>s.player_id).sort();
+   const fits=teams=>teams?.length===(game.max_players===24?4:3)&&
+     same(teams.flatMap(t=>t.players.map(m=>m.id)).sort(),roster);
+   if(name==='admin_previous_lineup')return {data:{
+     teams:same(current,previous)?null:structuredClone(previous),can_restore:!same(current,previous)&&fits(previous)
+   }};
+   if(!same(current,p_expected)||
+      !(p_action==='clear'&&current&&p_teams===null||p_action==='edit'&&current&&fits(p_teams)||
+        p_action==='restore'&&same(previous,p_teams)&&fits(previous)))return {error:{code:'40001'}};
+   if(current)history[p_game]=structuredClone(current);
+   game.teams=structuredClone(p_teams);
+   (state.lineupChanges??=[]).push(p_action);
+   return {data:true};
+ }
  if(name==='admin_select_balanced_lineup'){
    if(!state.admin)return {error:{code:'42501'}};
    state.lineupChoices=args.p_lineups;
@@ -1100,6 +1125,7 @@ test('a manager chooses 4 teams for one game, promotes in order, shares, locks a
  assert.equal(await p.evaluate(()=>testdb.games[0].teams.flatMap(t=>t.players).length),22);
  await card.getByRole('button',{name:'בטל חלוקה והסר נעילה'}).click();
  await split.waitFor();
+ assert.deepEqual(await p.evaluate(()=>scenario.lineupChanges),['clear']);
  await p.evaluate(()=>{
    const db=testdb;
    db.game_signups=db.players.map(m=>({player_id:m.id,game_id:db.games[0].id}));
@@ -1114,6 +1140,85 @@ test('a manager chooses 4 teams for one game, promotes in order, shares, locks a
  await toggle.click();
  await card.getByRole('button',{name:'חלוקה ל־3 קבוצות'}).waitFor();
  assert.equal(await card.locator('.yfm-reserves li').count(),8);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+});
+
+test('a manager can edit or restore a published lineup on a phone without redrawing or changing the queue',async t=>{
+ const [p,click]=await reloadPage(t,true);
+ await p.setViewportSize({width:340,height:720});
+ const [original,queue]=await p.evaluate(()=>{
+   const {players,games}=testdb,g=games[0];
+   while(players.length<20)players.push({...players[0],id:'p'+players.length,full_name:'שחקן '+(players.length+1)});
+   testdb.game_signups=players.map(m=>({game_id:g.id,player_id:m.id}));
+   g.teams=['א׳','ב׳','ג׳'].map((letter,i)=>({
+     name:'קבוצה '+letter,players:players.slice(i*6,i*6+6).map(m=>({id:m.id,name:m.full_name})),
+     ...(i===1?{}:{opens_match:true})
+   }));
+   return [g.teams,testdb.game_signups];
+ });
+ await click(/ניהול$/);await click(/ניהול משחק בודד/);
+ const card=p.locator('article[data-game-id]').first(),dialog=p.locator('.yfm-dialog');
+ const button=(root,name)=>root.getByRole('button',{name,exact:true});
+ const edit=button(card,'עריכת חלוקה'),restore=button(card,'שחזור החלוקה האחרונה');
+ const save=button(dialog,'שמירת השינויים'),confirm=button(dialog,'אישור השחזור');
+ const read=()=>p.evaluate(()=>testdb.games[0].teams);
+ const pitch=root=>root.locator('.yfpitch-team').evaluateAll(all=>all.map(el=>
+   Array.from(el.querySelectorAll('.yfpitch-name'),n=>n.textContent).sort()));
+ const names=teams=>teams.map(t=>t.players.map(m=>m.name).sort());
+ const stats=root=>root.locator('.yfpitch-team .yfpitch-stats').allTextContents();
+ const swap=async()=>{
+   await dialog.getByText('שחקן 1',{exact:true}).click();
+   await dialog.getByText('שחקן 8',{exact:true}).click();
+ };
+ await card.locator('summary').first().click();
+ await edit.click();await save.waitFor();
+ assert.deepEqual(await pitch(dialog),names(original));
+ assert.deepEqual(await stats(dialog),await stats(card));
+ assert.equal(await button(dialog,'ערבב מחדש').count(),0);
+ assert.ok(await save.isDisabled());
+ await swap();
+ assert.notDeepEqual(await stats(dialog),await stats(card));
+ assert.deepEqual(await read(),original);
+ await button(dialog,'ביטול החלפה').click();
+ assert.deepEqual(await pitch(dialog),names(original));
+ assert.ok(await save.isDisabled());
+ await swap();
+ await p.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
+ assert.deepEqual(await read(),original);
+ await edit.click();await save.waitFor();
+ assert.deepEqual(await pitch(dialog),names(original));
+ await swap();
+ const swapped=structuredClone(original);
+ [swapped[0].players[0],swapped[1].players[1]]=[swapped[1].players[1],swapped[0].players[0]];
+ assert.deepEqual(await pitch(dialog),names(swapped));
+ const changedStats=await stats(dialog);
+ assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth));
+ await save.click();await dialog.waitFor({state:'hidden'});
+ const edited=await read();
+ const byId=teams=>teams.map(t=>({...t,players:t.players.slice().sort((a,b)=>a.id.localeCompare(b.id))}));
+ assert.deepEqual(byId(edited),byId(swapped));
+ assert.deepEqual(await pitch(card),names(edited));
+ assert.deepEqual(await stats(card),changedStats);
+ await restore.click();await confirm.waitFor();
+ assert.deepEqual(await pitch(dialog),names(original));
+ assert.equal(await dialog.locator('button.yfpitch-player:enabled').count(),0);
+ assert.deepEqual(await read(),edited);
+ await p.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
+ p.once('dialog',d=>d.accept());
+ await button(card,'בטל חלוקה והסר נעילה').click();
+ await card.locator('.yfm-published').waitFor({state:'hidden'});
+ assert.equal(await read(),null);
+ await restore.click();await confirm.waitFor();
+ assert.deepEqual(await pitch(dialog),names(edited));
+ assert.deepEqual(await dialog.locator('.yfm-opener strong').allTextContents(),['קבוצה א׳','קבוצה ג׳']);
+ assert.equal(await read(),null);
+ await confirm.click();await dialog.waitFor({state:'hidden'});
+ assert.deepEqual(await read(),edited);
+ assert.deepEqual(await pitch(card),names(edited));
+ assert.deepEqual(await p.evaluate(()=>testdb.game_signups),queue);
+ assert.deepEqual(await p.evaluate(()=>scenario.lineupChanges),['edit','clear','restore']);
+ assert.equal(await p.evaluate(()=>scenario.lineupChoices),undefined);
+ assert.equal(await card.locator('.yfm-reserves li').count(),2);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 });
 
