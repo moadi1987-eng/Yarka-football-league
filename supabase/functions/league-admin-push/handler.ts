@@ -10,7 +10,7 @@ type GenerateRequest = (
 ) => { headers: Record<string, string | number>; body: Uint8Array<ArrayBuffer> };
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const timeSensitive = new Set(["opening", "reminder", "promotion", "bench"]);
+const timeSensitive = new Set(["opening", "reminder", "promotion", "bench", "confirmation_due", "attendance_due"]);
 // Keep installed workers able to show and open the alert before their next update.
 const managerActivities = new Map([
   ["bench_signup", "signup"],

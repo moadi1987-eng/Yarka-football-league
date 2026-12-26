@@ -342,6 +342,19 @@ test('worker handles real push and click events and never includes personal payl
   }
 });
 
+test('private confirmation and attendance actions open the matching manager alert', async () => {
+  for (const [kind,body,label] of [
+    ['confirmation_due',/עדיין לא אישרו/, 'בדיקת הסגל'], ['attendance_due',/חסרים סימוני נוכחות/, 'סימון נוכחות']
+  ]) {
+    const w=worker([],2);
+    await w.push(JSON.stringify({id,kind,name:'private'}));
+    assert.match(w.notices[0].options.body,body);
+    assert.equal(w.notices[0].options.actions[0].title,label);
+    await w.click(w.notices[0].options.data);
+    assert.equal(w.opened[0],origin+'/?alert='+id);
+  }
+});
+
 test('each roster and bench change opens its own private alert, with one WhatsApp action for a replacement', async () => {
   const changes = [
     ['signup', undefined, /הרשמה חדשה למשחק/],

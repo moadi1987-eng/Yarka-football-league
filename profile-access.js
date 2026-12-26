@@ -18,7 +18,7 @@
       const {error,data}=response;
       if(error?.code==='42501')throw fail('42501','אין הרשאה לעדכן את הדיווח הזה.');
       if(error?.code==='40001')throw fail('40001','הדיווח השתנה. יש לבדוק את הנתונים החדשים לפני האישור או השמירה.');
-      if(error?.code==='P2401')throw fail('P2401','אפשר לדווח רק מסיום המשחק.');
+      if(error?.code==='P2401')throw fail('P2401','אפשר לדווח משריקת הפתיחה.');
       if(error?.code==='P2402')throw fail('P2402','חלפו 24 שעות מסיום המשחק. הדיווח נסגר.');
       if(error?.code==='P2502')throw fail('P2502','לפני האישור יש לשייך את השחקן לקבוצה במסך דיווחי משחק לאישור.');
       if(error?.code==='22023')throw fail('22023','לא ניתן לשמור. בדקו את הנוכחות ואת נתוני המשחק.');
@@ -38,7 +38,7 @@
     const saving=useRef(false);
     const params={p_player:id,p_admin:!!isAdmin,p_access:isAdmin?null:phone};
     useEffect(()=>{
-      let active=true, reportWindows=[];
+      let active=true, reportWindows=[], kickoffTimer;
       setMode('loading');
       async function load(background=false){
         if(saving.current)return;
@@ -47,14 +47,19 @@
           const {data,error}=await db.rpc('league_profile',params);
           if(!active||seq!==generation.current)return;
           if(error||!data||data.id!==id)throw error;
-          // Pick up late attendance marks while the player stays on this screen.
-          // Limit background reads to a participant's actual reporting period.
+          // The server grants reporting access. Recheck at kickoff even when
+          // the profile was opened earlier or the phone clock is inaccurate.
           const received=Date.now();
           reportWindows=(data.history||[]).filter(g=>['registered','waiting','present','absent'].includes(g.state))
             .map(g=>{
               const offset=received-Date.parse(g.report_server_now);
               return [Date.parse(g.report_opens_at)+offset,Date.parse(g.report_closes_at)+offset];
             });
+          clearTimeout(kickoffTimer);
+          const next=Math.min(...reportWindows.map(([start])=>start).filter(start=>start>received));
+          if(Number.isFinite(next))kickoffTimer=setTimeout(()=>{
+            if(!document.hidden)load(true);
+          },Math.min(2147483647,next-received));
           setProfile(data);setMode('ready');
         }catch(e){
           if(!active||seq!==generation.current)return;
@@ -71,7 +76,7 @@
         if(!document.hidden&&(isAdmin||reportWindows.some(([start,end])=>start<=now&&now<end)))load(true);
       },60000);
       return ()=>{
-        active=false;clearInterval(timer);window.removeEventListener('focus',refresh);
+        active=false;clearInterval(timer);clearTimeout(kickoffTimer);window.removeEventListener('focus',refresh);
         document.removeEventListener('visibilitychange',refresh);
       };
     },[id,isAdmin,phone,rev,db]);
@@ -82,7 +87,8 @@
       try {
         const next=await window.LeagueSaveReport(db,params,game,stats);
         setProfile(next);onChange?.(next);
-        showToast?.(isAdmin?'הדיווח אושר':'הדיווח נשמר ונשלח לאישור המנהל');
+        showToast?.(isAdmin?'הדיווח אושר':game.state==='present'?'הדיווח נשמר ונשלח לאישור המנהל':
+          'הנוכחות סומנה והדיווח נשלח לאישור המנהל');
         return true;
       } catch(error) {
         if(error.code==='42501')setMode('denied');

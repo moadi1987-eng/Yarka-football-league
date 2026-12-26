@@ -41,8 +41,8 @@ before(async () => {
   await page.evaluate(() => {
     const root = ReactDOM.createRoot(document.querySelector('main'));
     let seq = 0;
-    window.render = (rows, paging) => {
-      Object.assign(window, { mutations:[], prompts:[], ranges:[], confirmChanges:false, stale:false, changed:0, opened:null });
+    window.render = (rows, paging, options = {}) => {
+      Object.assign(window, { mutations:[], prompts:[], ranges:[], filters:[], summaries:[], confirmChanges:false, stale:false, changed:0, opened:null });
       window.confirm = text => { prompts.push(text); return confirmChanges; };
       const db = { rpc:async (name, args) => {
         if (name === 'admin_match_win_review') return { data:structuredClone(rows) };
@@ -60,15 +60,24 @@ before(async () => {
         }
         return { data:name === 'admin_set_played_team' ? true : { id:args.p_player } };
       }};
-      if (paging) db.rpc = name => ({range: async (first,last) => {
+      if (paging) db.rpc = name => ({
+        ...(paging === 'filtered' && { eq(column,value) {
+          filters.push([column,value]);
+          rows=rows.filter(row=>row[column]===value);
+          return this;
+        } }),
+        range: async (first,last) => {
         ranges.push([name,first,last]);
         const data = structuredClone(paging === 'ignored' ? rows.slice(0,500) : rows.slice(first,last+1));
         if (first && paging === 'changed') data[0].snapshot = 's2';
         return { data };
       }});
-      ReactDOM.flushSync(() => root.render(React.createElement(LeagueMatchReviews, {
-        key:++seq, db, onPlayer:id => { opened = id; }, onApprove:() => { changed++; }, showToast:() => {}
+      const key=++seq;
+      const onSummary = result=>summaries.push(result);
+      window.changeScope = props=>ReactDOM.flushSync(() => root.render(React.createElement(LeagueMatchReviews, {
+        key, db, onPlayer:id => { opened = id; }, onApprove:() => { changed++; }, showToast:() => {}, onSummary, ...props
       })));
+      changeScope(options);
     };
   });
 });
@@ -178,4 +187,69 @@ test('read the full roster in pages, reject duplicate or changed teams instead o
   await page.evaluate(rows => render(rows.slice(0,5),'ok'), rows);
   await page.waitForFunction(() => document.querySelector('.yl-count').textContent==='5');
   assert.deepEqual(await page.evaluate(() => ranges),ranges.slice(0,1));
+});
+
+test('a focused match filters before pagination and never counts reports from another game',async () => {
+  const matches = [row('גיא',1,5),row('גיל',null,2),row('עומר',2,1,{game_id:'g2'}),row('עמית',2,3,{game_id:'g2',approved:true}),
+    row('לב',null,null,{game_id:'g2'})];
+  await page.evaluate(rows=>render(rows,'filtered',{gameId:'g2',openByDefault:true}),matches);
+  await player('עומר').waitFor();
+  assert.deepEqual(await page.evaluate(()=>filters),[['game_id','g2']]);
+  assert.equal(await page.locator('.yl-count').textContent(),'1');
+  assert.equal(await player('גיא').count(),0);
+  await page.waitForFunction(()=>summaries.at(-1)?.gameId==='g2');
+  assert.deepEqual(await page.evaluate(()=>summaries.at(-1)),{
+    gameId:'g2',present:3,reported:2,pending:1,approved:1,unassigned:1
+  });
+});
+
+test('without server filtering the selected game alone supports approval, assignment, and switching',async () => {
+  await page.evaluate(rows=>render(rows,null,{gameId:'g2',openByDefault:true}),[
+    row('דני',1,0),row('יעקב',1,2),row('דני',null,3,{game_id:'g2'})
+  ]);
+  await player('דני').waitFor();
+  assert.equal(await player('יעקב').count(),0);
+  assert.equal(await page.locator('.yl-count').textContent(),'1');
+  await page.evaluate(()=>{confirmChanges=true;});
+  await player('דני').getByRole('combobox').selectOption('1');
+  await team('קבוצה א׳').getByText('דני',{exact:true}).waitFor();
+  await button(/אישור הדיווח/,player('דני')).click();
+  await page.waitForFunction(()=>summaries.at(-1)?.approved===1);
+  assert.equal(await page.locator('.yl-count').textContent(),'0');
+  assert.deepEqual((await writes()).map(([rpc,args])=>[rpc,args.p_game]),[
+    ['admin_set_played_team','g2'],['league_save_report','g2']
+  ]);
+  await page.evaluate(()=>changeScope({gameId:'g1',openByDefault:true}));
+  await player('יעקב').waitFor();
+  assert.equal(await page.locator('.yl-count').textContent(),'2');
+  await page.evaluate(()=>changeScope({gameId:'missing',openByDefault:true}));
+  await page.waitForFunction(()=>summaries.at(-1)?.gameId==='missing');
+  assert.equal(await page.locator('.yl-reviews article').count(),0);
+  assert.equal(await page.locator('.yl-count').textContent(),'0');
+});
+
+test('client filtering paginates through unrelated rows without repeating the first page',async () => {
+  const rows = Array.from({length:501},(_,i) => row('שחקן '+i,1,1,{ game_id:i===500?'g2':'g1' }));
+  await page.evaluate(rows=>render(rows,'ok',{gameId:'g2',openByDefault:true}),rows);
+  await player('שחקן 500').waitFor();
+  assert.equal(await page.locator('.yl-count').textContent(),'1');
+  assert.equal(await page.locator('.yl-reviews article').count(),1);
+  assert.deepEqual(await page.evaluate(()=>ranges),[['admin_match_win_review',0,499],['admin_match_win_review',500,999]]);
+});
+
+test('a delayed request for the old game cannot replace a newly selected game',async () => {
+  await page.evaluate(rows=>{
+    const db={rpc:()=>({eq:(_,id)=>id==='g1'
+      ? new Promise(resolve=>{window.resolveOld=()=>resolve({data:[rows[0]]});})
+      : Promise.resolve({data:[rows[1]]})})};
+    render(rows);
+    changeScope({db,gameId:'g1',openByDefault:true});
+  },[row('דני',1,4),row('רוני',2,2,{game_id:'g2',approved:true})]);
+  await page.waitForFunction(()=>!!window.resolveOld);
+  await page.evaluate(()=>changeScope({gameId:'g2',openByDefault:true}));
+  await player('רוני').waitFor();
+  await page.evaluate(async()=>{ resolveOld(); await new Promise(requestAnimationFrame); });
+  assert.equal(await player('דני').count(),0);
+  assert.equal(await page.locator('.yl-count').textContent(),'0');
+  assert.equal(await page.evaluate(()=>summaries.at(-1)?.gameId),'g2');
 });

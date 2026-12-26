@@ -881,6 +881,12 @@ function openGame(id, admin=false, toCards=false) {
   setEventDetail(null);
   setView('players');
 }
+function manageMatch(id) {
+ if(!user || !id)return;
+ setFocusAlert(null);
+ openGame(id,true);
+ window.scrollTo(0,0);
+}
 const [manage,setManage]=useState(()=>initial?.view==='players' && !!initial.owner);
 const [user, setUser] = useState(null);
 const [registrations, setRegistrations] = useState(() => readRegCache() || []);
@@ -900,7 +906,7 @@ const eventDetail=view==='home' && eventId && registrations.find(r=>r.id===event
 const [notifyDialog, setNotifyDialog] = useState(null);
 const [rejectDialog, setRejectDialog] = useState(null);
 const gameAlerts=['opening','opening_test','promotion','promotion_test','replacement',
- 'signup','bench_signup','withdrawal','bench_withdrawal'];
+ 'signup','bench_signup','withdrawal','bench_withdrawal','attendance_due','confirmation_due'];
 const [focusAlert,setFocusAlert]=useState(()=>initial?.owner && initial.game && gameAlerts.includes(initial.opening)
  ? {kind:initial.opening,target:initial.game,view:'players'} : null);
 function openAlert(item) {
@@ -938,10 +944,6 @@ useEffect(()=>{
   if(!card)return;
   observer.disconnect();
   clearTimeout(timeout);
-  if(signup){
-   const panel=card.querySelector('details.yfm-admin');
-   if(panel)panel.open=true;
-  }
   frame=requestAnimationFrame(()=>{
    card.tabIndex=-1;
    card.focus({preventScroll:true});
@@ -1392,7 +1394,7 @@ view === 'home' && __h(Home, { registrations: registrations, loading: loading, l
 view === 'profile' && __h(PlayersHub, {key:'self-profile',profileOnly:true,manage:false,selectedGame:null,user,settings,showToast,onBack:()=>setView('home'),onRate:openRatings,onGame:openGame}),
 view === 'ratings' && __h(PlayersHub, {onProfile:openProfile,key:'league-ratings',ratingsOnly:true,manage:false,selectedGame:null,user,settings,showToast,onBack:()=>setView('home')}),
 readyForView && view === 'progress' && user && __h(RatingReport,{key:user.id,showToast,onBack:()=>setView('admin')}),
-readyForView && view === 'players' && __h(PlayersHub, { onProfile:openProfile,onProgress:()=>setView('progress'), key:(manage?'manager'+user?.id+(focusAlert?.nonce||''):selectedGame||'enrol'),alertKind:manage?focusAlert?.kind||(playersTab?'player':null):null,selectedGame, manage, user: user, settings: settings, showToast: showToast, onBack: () => setView(manage && user ? 'admin':'home') }),
+readyForView && view === 'players' && __h(PlayersHub, { onProfile:openProfile,onProgress:()=>setView('progress'),onManage:manageMatch, key:(manage?'manager'+user?.id+(selectedGame||'')+(focusAlert?.nonce||''):selectedGame||'enrol'),alertKind:manage?focusAlert?.kind||(playersTab?'player':null):null,selectedGame, manage, user: user, settings: settings, showToast: showToast, onBack: () => setView(manage && user ? 'admin':'home') }),
 view === 'phoneCheck' && __h(PhoneCheckView, { initialPhone: pendingPhone, onBack: () => setView('home'), onCheck: handlePhoneCheck }),
 view === 'memberRegister' && __h(MemberRegisterView, { prefilledPhone: pendingPhone, onBack: switchMember, onSubmit: submitMemberRegistration }),
 view === 'awaitingApproval' && __h(React.Fragment, null,
@@ -1775,6 +1777,7 @@ const blockedMembers = members.filter(m => m.status === 'blocked');
 return (__h("div", { className: "px-4 py-8" },
 __h("h1", { className: "text-5xl font-black text-stone-100 mb-1 font-display" }, "\u05E4\u05D0\u05E0\u05DC \u05E0\u05D9\u05D4\u05D5\u05DC"),
 __h("p", { className: "text-stone-500 mb-6 text-sm" }, "\u05E6\u05E4\u05D4 \u05D5\u05E0\u05D4\u05DC \u05D0\u05EA \u05DB\u05DC \u05D4\u05D1\u05E7\u05E9\u05D5\u05EA \u05D1\u05DE\u05E7\u05D5\u05DD \u05D0\u05D7\u05D3"),
+__h(ManagedGamePicker,{db:supabase,onChoose:id=>{openGame(id,true);window.scrollTo(0,0)}}),
 __h("button", { onClick: onPlayers, className: "w-full mb-6 bg-stone-900/60 border border-lime-500/30 hover:bg-stone-900/80 rounded-lg p-4 flex items-center justify-between text-right" },
 __h("div", null,
 __h("div", { className: "font-bold text-stone-100" }, "\u26BD \u05E9\u05D7\u05E7\u05E0\u05D9\u05DD, \u05D3\u05D9\u05E8\u05D5\u05D2 \u05D5\u05DE\u05E9\u05D7\u05E7\u05D9\u05DD"),
@@ -2245,7 +2248,7 @@ __h("div", { className: "flex items-center gap-2" },
 showRatings && __h("span", { className: `font-num ${p.rated ? 'text-amber-300' : 'text-stone-500'}` }, window.LeagueBalance.formatRating(p.r)))))))));
 })));
 }
-const {GameCard, TeamSplitDialog, invitation, Share} = window.LeagueMatchUI({formatGameDate,buildTeamsShareText,TeamsView,TEAM_STYLES});
+const {GameCard, ManagedGamePicker, MatchManager, TeamSplitDialog, invitation, Share} = window.LeagueMatchUI({formatGameDate,buildTeamsShareText,TeamsView,TEAM_STYLES});
 
 // Fetch the game in the authenticated hub. Never forward alert IDs or cached notification text.
 function OpeningInvite({game,roster,now,test}) {
@@ -2440,7 +2443,7 @@ __h(Section, { title: "\u05E9\u05D7\u05E7\u05E0\u05D9\u05DD \u05DE\u05DE\u05EA\u
 __h(Section, { title: "\u05E9\u05D7\u05E7\u05E0\u05D9\u05DD \u05DE\u05D0\u05D5\u05E9\u05E8\u05D9\u05DD", items: approved, status: "approved" }, approved.map(p => __h(PlayerAdminCard, { key: p.id, player: p, onOpenPlayer, onBlock: onBlock, onDelete: onDelete }))),
 blocked.length > 0 && (__h(Section, { title: "\u05E9\u05D7\u05E7\u05E0\u05D9\u05DD \u05D7\u05E1\u05D5\u05DE\u05D9\u05DD", items: blocked, status: "rejected" }, blocked.map(p => __h(PlayerAdminCard, { key: p.id, player: p, onOpenPlayer, onUnblock: onUnblock, onDelete: onDelete }))))));
 }
-function PlayersHub({ selectedGame, manage, alertKind, user, settings, showToast, onBack, ratingsOnly=false, profileOnly=false, onProgress, onProfile, onGame, onRate }) {
+function PlayersHub({ selectedGame, manage, alertKind, user, settings, showToast, onBack, ratingsOnly=false, profileOnly=false, onProgress, onProfile, onGame, onRate, onManage }) {
 const scope=selectedGame?'game.':'hub.';
 const [playerCard,choosePlayer]=Resume.useState(scope+'player',null);
 const [directoryQuery,setDirectoryQuery]=useState('');
@@ -2831,9 +2834,10 @@ const splitEntry = splitGame ? gameLists.find(x => x.game.id === splitGame.id) :
 const ratingTab=ratingsOnly || tab==='ranking';
 const showRating=()=>{ setTab('ranking');window.scrollTo(0,0); };
 const tabBtn=(id,label)=>__h('button',{onClick:()=>setTab(id),className:'league-tab'+(tab===id?' current':'')},label);
-const promotionAlert=managing && ['promotion','replacement'].includes(alertKind);
-const gameCard=x=>__h(GameCard,{
- key:x.game.id,...x,me,isAdmin:managing,attendanceDb:managing?supabase:null,onOpenPlayer:managing&&!selectedGame?openPlayer:null,reminderDb:managing?null:supabase,busy:busyGame===x.game.id,now,
+const promotionAlert=managing && ['promotion','replacement','confirmation_due'].includes(alertKind);
+const gameCard=x=>__h(managing&&selectedGame?MatchManager:GameCard,{
+ key:x.game.id,...x,me,isAdmin:managing,attendanceDb:managing?supabase:null,onOpenPlayer:managing?openPlayer:null,reminderDb:managing?null:supabase,busy:busyGame===x.game.id,now,
+ onManage:managing&&!selectedGame?onManage:null,alertKind,showToast,onApprove:loadPlayersOnly,
  ratingProgress:managing?ratingProgress:null,onProgress:managing?onProgress:null,
  suppressPoll:managing && !!selectedGame && (promotionAlert || ['opening','opening_test'].includes(alertKind)),
  promotionAlert, playerPhone:managing?null:phone,
@@ -2898,15 +2902,16 @@ const management=()=>__h(React.Fragment,null,
  past.length>0 && __h('details',{className:'league-past',...pastOptions},__h('summary',null,'משחקים קודמים'),past.map(gameCard))));
 if(managing&&!selectedGame&&historyGame)return __h(PlayersHub,{key:'history-'+historyGame,selectedGame:historyGame,manage:true,user,settings,showToast,
  onBack:()=>{setHistoryGame(null);window.scrollTo(0,0)},onProgress});
-if(managing&&!selectedGame&&playerCard)return __h(window.LeagueProfilePanel,{key:user.id+'-'+playerCard,id:playerCard,isAdmin:true,db:supabase,showToast,
- onBack:closePlayer,onGame:id=>{setHistoryGame(id);window.scrollTo(0,0)},onChange:()=>{loadAdminPlayers();loadPlayersOnly()}});
+if(managing&&playerCard)return __h(window.LeagueProfilePanel,{key:user.id+'-'+playerCard,id:playerCard,isAdmin:true,db:supabase,showToast,
+ onBack:closePlayer,onGame:id=>{if(selectedGame){choosePlayer(null);onManage?.(id);}else setHistoryGame(id);window.scrollTo(0,0)},onChange:()=>{loadAdminPlayers();loadPlayersOnly()}});
 if(profileOnly&&me?.status==='approved'&&!missingProfile(me))return __h(window.LeagueProfilePanel,{
  key:me.id,id:me.id,isAdmin:false,db:supabase,phone,onSignOut:signOut,onGame,onRate,showToast,onBack});
 return __h('div',{className:'max-w-2xl mx-auto px-4 py-8'},
  __h('button',{onClick:()=>{if(ratingTab&&!managing&&!ratingsOnly)setTab('games');else onBack()},className:'text-stone-400 mb-6 hover:text-lime-400'},
  ratingsOnly?'← חזרה לדף הבית':ratingTab&&!managing?(selectedGame?'← חזרה למשחק':'← חזרה לרישום'):'← חזרה'),
  __h('h1',{className:'text-5xl font-black font-display text-lime-400 leading-none mb-4'},
- managing?'ניהול משחקים':profileOnly?'הפרופיל שלי':ratingTab?'דירוג שחקנים':selectedGame?'רישום למשחק':'הרשמת שחקן'),
+ managing?(selectedGame?'ניהול משחק':'ניהול משחקים'):profileOnly?'הפרופיל שלי':ratingTab?'דירוג שחקנים':selectedGame?'רישום למשחק':'הרשמת שחקן'),
+ isAdmin && !managing && selected && onManage && __h('button',{type:'button',className:'yfm-manage-link',onClick:()=>onManage(selectedGame)},'ניהול משחק'),
  setupMissing?__h(PlayerSetupNotice,{isAdmin}):__h(React.Fragment,null,
  ratingsOnly && __h('p',{className:'league-rating-intro'},'מדרגים את שחקני הליגה פעם אחת, בלי להירשם למשחק. כל ציון נשמר מיד ואפשר לערוך אותו בהמשך.'),
  !managing && selectedGame && selected && (me?.status!=='approved'||missingProfile(me)) && !ratingTab &&

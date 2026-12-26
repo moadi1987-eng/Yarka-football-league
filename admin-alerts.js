@@ -3,6 +3,7 @@
   'use strict';
   const titles = { member: 'משתמש חדש באתר', player: 'שחקן חדש בליגה', booking: 'בקשה חדשה לשריון המגרש' };
   const gameTitles = {
+    confirmation_due: 'חסר אישור הגעה מהספסל', attendance_due: 'חסרים סימוני נוכחות במשחק',
     signup: 'הרשמה חדשה למשחק', bench_signup: 'הרשמה חדשה לספסל',
     withdrawal: 'ביטול הרשמה למשחק', bench_withdrawal: 'ביטול הרשמה לספסל',
     opening: '⚽ ההרשמה נפתחה', promotion: '⚽ שחקן עלה מהספסל', replacement: '⚽ ביטול הרשמה וכניסת מחליף'

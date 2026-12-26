@@ -1,13 +1,14 @@
-// All game cards share a single paginated review list.
+// The league overview and a focused match use the same paginated review flow.
 (() => {
   'use strict';
   const {createElement:h,useState,useCallback,useEffect,useRef}=window.React;
   const keyOf=row=>row.game_id+'-'+row.player_id;
 
-  async function readReviews(db,rpc,isCurrent){
+  async function readReviews(db,rpc,gameId,isCurrent){
     const size=500, rows=[], players=new Set(), snapshots=new Map();
     while(isCurrent()){
-      const request=db.rpc(rpc);
+      const query=db.rpc(rpc);
+      const request=gameId!=null && typeof query.eq==='function' ? query.eq('game_id',gameId) : query;
       const paged=typeof request.range==='function';
       const {data,error}=await (paged?request.range(rows.length,rows.length+size-1):request);
       if(error || !Array.isArray(data) || (paged && data.length>size))throw new Error('unavailable');
@@ -19,28 +20,28 @@
         snapshots.set(row.game_id,row.snapshot);
         rows.push(row);
       }
-      if(!paged || data.length<size)return rows;
+      // Always advance by raw page size even if the transport ignores filters.
+      if(!paged || data.length<size)return gameId==null?rows:rows.filter(row=>row.game_id===gameId);
     }
   }
 
-  function useManagerList(db,rpc,scope) {
+  function useManagerList(db,rpc,gameId) {
     const [result,setResult]=useState(null);
     const version=useRef(0);
     const refresh=useCallback(async()=>{
-      if(!scope || document.hidden)return;
+      if(document.hidden)return;
       const seq=++version.current;
       let timer,active=true;
       try {
-        const rows=await Promise.race([readReviews(db,rpc,()=>active && seq===version.current),new Promise((_,reject)=>{
+        const rows=await Promise.race([readReviews(db,rpc,gameId,()=>active && seq===version.current),new Promise((_,reject)=>{
           timer=setTimeout(()=>reject(new Error('timeout')),12000);
         })]);
-        if(seq===version.current)setResult({scope,rows});
+        if(seq===version.current)setResult(rows);
       } catch {
-        if(seq===version.current)setResult({scope,rows:false});
+        if(seq===version.current)setResult(false);
       } finally {active=false;clearTimeout(timer);}
-    },[db,rpc,scope]);
+    },[db,rpc,gameId]);
     useEffect(()=>{
-      if(!scope){setResult(null);return;}
       refresh();
       const timer=setInterval(refresh,45000);
       window.addEventListener('focus',refresh);
@@ -53,8 +54,8 @@
         window.removeEventListener('online',refresh);
         document.removeEventListener('visibilitychange',refresh);
       };
-    },[refresh,scope]);
-    return [scope&&result?.scope===scope?result.rows:null,refresh];
+    },[refresh]);
+    return [result,refresh];
   }
 
   const metrics=[['goals','שערים'],['assists','בישולים'],['saves','הצלות']];
@@ -89,7 +90,7 @@
       rows.map(row=>h('article',{key:row.player_id,'data-revision':row.revision},
         h('div',{className:'yl-review-header'},
           h('div',{className:'yl-review-player'},
-            pending(row)?h('strong',null,h('bdi',null,row.full_name)):
+            pending(row)||!onPlayer?h('strong',null,h('bdi',null,row.full_name)):
               h('button',{className:'yl-review-name',type:'button',disabled:!!saving,
                 'aria-label':'בדיקה בפרופיל של '+row.full_name,onClick:()=>onPlayer(row.player_id)},h('bdi',null,row.full_name)),
             h('span',{className:'yl-review-detail'},row.wins==null?'טרם דיווח':
@@ -106,7 +107,7 @@
         pending(row) && h('div',{className:'yl-review-actions'},
           h('button',{type:'button',disabled:!!saving||!team_no,onClick:()=>approve(row)},
             saving===keyOf(row)?'מאשר…':'אישור הדיווח'),
-          h('button',{type:'button',disabled:!!saving,onClick:()=>onPlayer(row.player_id)},'בדיקה בפרופיל')))));
+          onPlayer&&h('button',{type:'button',disabled:!!saving,onClick:()=>onPlayer(row.player_id)},'בדיקה בפרופיל')))));
   }
 
   function GameReview({rows,initialOpen,actions}) {
@@ -120,15 +121,29 @@
       expanded && groups.map(group=>h(TeamReview,{key:group[0].team_no??0,rows:group,actions})));
   }
 
-  window.LeagueMatchReviews=function LeagueMatchReviews({db,onPlayer,onApprove,showToast}) {
-    const [rows,refresh]=useManagerList(db,'admin_match_win_review',true);
-    const [open,setOpen]=useState(false);
+  // An identity change resets rows, errors and expanded groups together. A late
+  // response for a previous game cannot populate the newly selected game.
+  window.LeagueMatchReviews=function LeagueMatchReviews(props) {
+    return h(ReviewPanel,{...props,key:props.gameId??'all'});
+  };
+
+  function ReviewPanel({db,gameId,openByDefault=false,onSummary,onPlayer,onApprove,showToast}) {
+    const [rows,refresh]=useManagerList(db,'admin_match_win_review',gameId);
+    const [open,setOpen]=useState(openByDefault);
     const [saving,setSaving]=useState(null);
     const [error,setError]=useState('');
     const working=useRef(false);
     const id=window.React.useId();
     const ready=Array.isArray(rows);
     const count=ready?rows.filter(pending).length:0;
+    useEffect(()=>{
+      if(!onSummary)return;
+      onSummary(ready?{
+        gameId,present:rows.length,reported:rows.filter(row=>row.wins!=null).length,
+        approved:rows.filter(row=>row.approved===true).length,pending:count,
+        unassigned:rows.filter(row=>row.team_no==null).length
+      }:null);
+    },[onSummary,gameId,rows,ready,count]);
     async function save(key,operation,success){
       if(working.current)return;
       working.current=true;
@@ -190,5 +205,5 @@
         error&&h('p',{role:'alert'},error),
         ready&&open&&byGame(rows).map((game,i)=>h(GameReview,{key:game[0].game_id,rows:game,
           initialOpen:i===0,actions:{saving,approve,assign,onPlayer}}))));
-  };
+  }
 })();

@@ -430,12 +430,20 @@ window.LeagueMatchUI = function (helpers) {
       group(roster, false), (waitlist.length > 0 || shown === 'bench') && group(waitlist, true));
   }
 
-  function Attendance({ gameId, db, onOpenPlayer }) {
+  function Attendance({ gameId, db, onOpenPlayer, focused, onRecorded, remoteRows, refresh }) {
     const [open,setOpen] = window.LeagueResume ? window.LeagueResume.useState('attendance.' + gameId,false) : useState(false);
     const [rows, setRows] = useState(null);
     const [loadError, setLoadError] = useState(false);
     const [attempt, setAttempt] = useState(0);
     useEffect(() => {
+      if (focused) {
+        setLoadError(remoteRows===false);
+        if (Array.isArray(remoteRows)) setRows(current=>{
+          const pending=new Map((current||[]).filter(row=>row.saving || row.retry!==undefined).map(row=>[row.id,row]));
+          return remoteRows.map(row=>pending.get(row.id)||row);
+        });
+        return;
+      }
       if (!open) return;
       let current = true;
       async function load() {
@@ -450,7 +458,7 @@ window.LeagueMatchUI = function (helpers) {
       }
       load();
       return () => { current = false; };
-    }, [open, db, gameId, attempt]);
+    }, [open, focused, db, gameId, attempt, remoteRows]);
 
     async function mark(player, status) {
       if (player.saving || (player.bench && status === 'absent')) return;
@@ -462,6 +470,7 @@ window.LeagueMatchUI = function (helpers) {
         });
         if (error || !data?.ok) throw error;
         update({ attendance: status, saving: false });
+        onRecorded?.();
       } catch {
         update({ saving: false, retry: status });
       }
@@ -490,7 +499,7 @@ window.LeagueMatchUI = function (helpers) {
 
     function content() {
       if (loadError) return h('div', { role: 'alert', className: 'yfm-attendance-error' },
-        'טעינת הנוכחות נכשלה.', action('ניסיון חוזר', () => setAttempt(n => n + 1), false, 'yfm-small'));
+        'טעינת הנוכחות נכשלה.', action('ניסיון חוזר', focused ? refresh : () => setAttempt(n => n + 1), false, 'yfm-small'));
       if (!rows) return h('p', { role: 'status', className: 'yfm-note' }, 'טוען נוכחות…');
       if (!rows.length) return h('p', { className: 'yfm-note' }, 'אין נרשמים למשחק הזה.');
       const roster = rows.filter(p => !p.bench);
@@ -501,7 +510,7 @@ window.LeagueMatchUI = function (helpers) {
         h('div', { className: 'yfm-attendance-count', role: 'status' },
           h('span', null, 'סומנו ' + marked + ' מתוך ' + roster.length + ' בסגל'),
           h('strong', null, 'הגיעו ' + arrived)),
-        h('p', { className: 'yfm-note' }, 'כל סימון נשמר מיד. רק מי שסימנת ״הגיע״ יכול לדווח ולעדכן נתונים במשך 24 שעות מסיום המשחק.'),
+        h('p', { className: 'yfm-note' }, 'שמירת דיווח מסמנת ״הגיע״ אוטומטית. אפשר לדווח מהפתיחה ועד 24 שעות מסיום המשחק. סימון ״לא הגיע״ חוסם דיווח.'),
         roster.map(playerRow),
         bench.length > 0 && h('div', { className: 'yfm-attendance-bench' },
           h('h4', null, 'רשימת המתנה'),
@@ -510,7 +519,7 @@ window.LeagueMatchUI = function (helpers) {
     }
 
     return h('section', { className: 'yfm-attendance' },
-      h('button', { type: 'button', className: 'yfm-btn yfm-attendance-toggle',
+      !focused && h('button', { type: 'button', className: 'yfm-btn yfm-attendance-toggle',
         'aria-expanded': open, disabled: rows?.some(p => p.saving),
         onClick: () => { setRows(null); setLoadError(false); setOpen(!open); } },
         h('svg', { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
@@ -518,7 +527,7 @@ window.LeagueMatchUI = function (helpers) {
           h('rect', { x: 8, y: 2, width: 8, height: 5, rx: 2 }),
           h('path', { d: 'M8 4H5a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-3M8 14l3 3 5-6' })),
         'סימון נוכחות'),
-      open && h('div', { className: 'yfm-attendance-body' }, content()));
+      (open || focused) && h('div', { className: 'yfm-attendance-body' }, content()));
   }
 
   function RegistrationTime({ game, onSchedule, busy }) {
@@ -569,7 +578,7 @@ window.LeagueMatchUI = function (helpers) {
   }
 
   function AdminPanel({ game, roster, waitlist, freePlayers = [], busy, started, locked, scheduled, declinedCount,
-    teamText, suppressPoll, onTeamCount, isPast,
+    teamText, suppressPoll, onTeamCount, isPast, pane,
     lineupDb, onSplit, onClearTeams, onSchedule, onToggleStatus, onEdit, onDelete, onAdminAdd, onAdminRemove }) {
     const [addId, setAddId] = useState('');
     const [removeId, setRemoveId] = useState('');
@@ -592,9 +601,13 @@ window.LeagueMatchUI = function (helpers) {
     const [expanded, setExpanded] = window.LeagueResume
       ? window.LeagueResume.useState('admin.game.' + game.id, false) : useState(false);
     const controls = window.React.useId();
+    const signup = !pane || pane === 'signup';
+    const lineup = !pane || pane === 'lineup';
+    const people = !pane || pane === 'roster';
+    if (pane && !signup && !lineup && !people) return null;
     // Keep the toolbar pinned within this article, independently of the long editing panel.
     return h(window.React.Fragment, null,
-      h('div', { className:'yfm-toolbar yfm-admin' },
+      !pane && h('div', { className:'yfm-toolbar yfm-admin' },
         h('details', { className:'yfm-admin', open: expanded, onToggle:e=>setExpanded(e.currentTarget.open) },
           h('summary', { 'aria-controls':controls, onClick: event => {
             // User-initiated openings of the pinned bar should reveal the panel.
@@ -604,38 +617,174 @@ window.LeagueMatchUI = function (helpers) {
           } }, 'ניהול המשחק')),
         (teamText || poll) && h(WhatsAppLink, { text:teamText || poll,
           label:teamText ? 'שתף קבוצות בוואטסאפ' : 'שלח סקר בוואטסאפ' })),
-      h('div', { id:controls, className: 'yfm-admin-content', hidden:!expanded },
-        poll && h(Share, { key:poll, label:'שלח סקר בוואטסאפ', text:poll, preview:true, copyOnly:!teamText }),
-        declinedCount != null && h('p', { className: 'yfm-note' }, 'סימנו שלא מגיעים · ' + declinedCount),
-        !isPast && onTeamCount && h('label', { className:'yfm-team-count' },
+      h('div', { id:controls, className: 'yfm-admin-content', hidden:!pane && !expanded },
+        signup && poll && h(Share, { key:poll, label:'שלח סקר בוואטסאפ', text:poll, preview:true, copyOnly:!pane && !teamText }),
+        signup && declinedCount != null && h('p', { className: 'yfm-note' }, 'סימנו שלא מגיעים · ' + declinedCount),
+        pane && signup && started && h('p', { className:'yfm-note' }, 'ההרשמה הסתיימה עם תחילת המשחק.'),
+        lineup && !isPast && onTeamCount && h('label', { className:'yfm-team-count' },
           h('input',{type:'checkbox', checked:count===4, disabled:busy||locked,
             'aria-label':'חלוקה ל־4 קבוצות', onChange:e=>onTeamCount(game,e.target.checked?4:3)}),
           h('span',null,h('strong',null,'קבוצה רביעית'),
             h('small',null,locked?'כדי לשנות את מספר הקבוצות יש לבטל את החלוקה.':
               count+' קבוצות · עד '+limit(game)+' שחקנים במשחק הזה'))),
-        locked && teamText && onSplit && action('עריכת חלוקה', () => onSplit(game, 'edit'), busy, 'yfm-primary'),
-        expanded && lineupDb && h(RestoreLineup, {
+        lineup && locked && teamText && onSplit && action('עריכת חלוקה', () => onSplit(game, 'edit'), busy, 'yfm-primary'),
+        lineup && (expanded || pane) && lineupDb && h(RestoreLineup, {
           key:JSON.stringify([game.id, count, names(roster), game.teams]), db:lineupDb, game, onSplit, busy
         }),
-        locked
+        lineup && (locked
           ? action('בטל חלוקה והסר נעילה', () => onClearTeams(game), busy, 'yfm-danger')
-          : action('חלוקה ל־'+count+' קבוצות', () => onSplit(game), busy || roster.length < count, 'yfm-primary'),
-        !locked && roster.length < count && h('p', { className: 'yfm-note' }, 'אפשר לחלק לקבוצות החל מ־'+count+' שחקנים.'),
-        !started && h('div', { className: 'yfm-row' },
+          : action('חלוקה ל־'+count+' קבוצות', () => onSplit(game), busy || roster.length < count, 'yfm-primary')),
+        lineup && !locked && roster.length < count && h('p', { className: 'yfm-note' }, 'אפשר לחלק לקבוצות החל מ־'+count+' שחקנים.'),
+        signup && !started && h('div', { className: 'yfm-row' },
           action(open ? 'סגור רישום' : 'פתח רישום', () => onToggleStatus(game), busy),
           onEdit && action('עריכת מועד המשחק', () => onEdit(game), busy)),
-        !started && onSchedule && h(RegistrationTime, {
+        signup && !started && onSchedule && h(RegistrationTime, {
           key: game.game_date + game.opens_at, game, onSchedule, busy
         }),
-        playerPicker(freePlayers, addId, setAddId, toAdd, 'בחירת שחקן להוספה', 'הוסף',
+        people && playerPicker(freePlayers, addId, setAddId, toAdd, 'בחירת שחקן להוספה', 'הוסף',
           p => onAdminAdd(game, p.id)),
-        playerPicker(all, removeId, setRemoveId, toRemove, 'בחירת שחקן להסרה', 'הסר',
+        people && playerPicker(all, removeId, setRemoveId, toRemove, 'בחירת שחקן להסרה', 'הסר',
           p => onAdminRemove(game, p)),
-        !started && action(game.series_id ? 'ביטול המשחק בתאריך זה' : 'ביטול המשחק',
+        signup && !started && action(game.series_id ? 'ביטול המשחק בתאריך זה' : 'ביטול המשחק',
           () => onDelete(game), busy, 'yfm-danger')));
   }
 
+  // Focus on the match being played, then on today's reports while they are
+  // open. A manager can always pick a different recent or upcoming date.
+  function ManagedGamePicker({ db, onChoose }) {
+    const [items,setItems] = useState(null);
+    const [selection,setSelection] = useState('');
+    const [attempt,setAttempt] = useState(0);
+    useEffect(() => {
+      let current = true;
+      async function load() {
+        try {
+          const {data,error} = await db.from('games')
+            .select('id,game_date,start_time,end_time,field,cancelled,series_paused')
+            .gte('game_date', time.add(time.today(),-30))
+            .order('game_date',{ascending:true}).order('start_time',{ascending:true});
+          if (error || !Array.isArray(data)) throw error;
+          const available = data.filter(g => !g.cancelled && !g.series_paused);
+          const now = Date.now();
+          const recent = available.filter(g => time.starts(g)<=now).reverse();
+          const upcoming = available.filter(g => time.starts(g)>now);
+          const inWindow = recent.find(g => {
+            const end = g.end_time || '00:00';
+            const date = !g.end_time || end.slice(0,5)<g.start_time.slice(0,5) ? time.add(g.game_date,1) : g.game_date;
+            return now < time.starts({game_date:date,start_time:end})+86400000;
+          });
+          if(current){
+            setItems([...upcoming,...recent]);
+            setSelection((inWindow || upcoming[0] || recent[0])?.id || '');
+          }
+        } catch { if(current)setItems(false); }
+      }
+      load();
+      return () => { current=false; };
+    }, [db,attempt]);
+    if (items===false) return action('טעינת המשחקים נכשלה · ניסיון חוזר', () => {
+      setItems(null);setAttempt(n=>n+1);
+    },false);
+    if (!items?.length) return null;
+    return h('section',{className:'yfm-picker','aria-label':'ניהול לפי משחק'},
+      h('label',null,'בחירת משחק',
+        h('select',{value:selection,onChange:e=>setSelection(e.target.value)},items.map(g =>
+          h('option',{key:g.id,value:g.id},[formatGameDate(g.game_date),g.start_time.slice(0,5),g.field].filter(Boolean).join(' · '))))),
+      action('ניהול משחק',()=>onChoose(selection),!selection,'yfm-manage-link'));
+  }
+
+  function RegistrationProgress({game,now}) {
+    const kickoff=time.starts(game);
+    const opens=Date.parse(game.opens_at);
+    const closed=game.status!=='open' || now>=kickoff;
+    const percent=closed ? 100 : !Number.isFinite(opens) || kickoff<=opens ? null
+      : Math.max(0, Math.min(99,Math.floor(100*(now-opens)/(kickoff-opens))));
+    if (percent===null) return h('p',{className:'yfm-note'},'אין שעת פתיחה מתוזמנת');
+    return h('div',{className:'yfm-metric'},
+      h('span',null,closed?'ההרשמה הסתיימה':'זמן ההרשמה שחלף'),
+      h('b',{dir:'ltr'},percent+'%'),
+      h('progress',{value:percent,max:100,'aria-label':'התקדמות ההרשמה'}));
+  }
+
+  function MatchManager(props) {
+    const {game,roster,waitlist,now,alertKind,attendanceDb:db}=props;
+    const started=now>=time.starts(game);
+    const [pane,setPane]=window.LeagueResume.useState('manage-pane.'+game.id,
+      props.promotionAlert || ['signup','bench_signup','withdrawal','bench_withdrawal'].includes(alertKind) ? 'roster'
+      : started ? 'attendance' : game.teams?.length && !alertKind ? 'lineup' : 'signup');
+    const [check,setCheck]=useState(null);
+    const [attempt,setAttempt]=useState(0);
+    const [reviews,setReviews]=useState(null);
+    const [revision,setRevision]=useState(0);
+    const key=JSON.stringify([game.id,started,names(roster),names(waitlist)]);
+    const state=check?.key===key ? check.rows : null;
+    const refresh=()=>setAttempt(v=>v+1);
+    useEffect(()=>{
+      let live=true, seq=0;
+      async function load(){
+        if(document.hidden)return;
+        const request=++seq;
+        let timer;
+        try{
+          const {data,error}=await Promise.race([
+            db.rpc(started?'admin_game_attendance':'admin_game_promotions',{p_game:game.id}),
+            new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error()),12000);})
+          ]);
+          if(error||!Array.isArray(data))throw error;
+          if(live && request===seq)setCheck({key,rows:data});
+        }catch{
+          if(live && request===seq)setCheck({key,rows:false});
+        }finally{clearTimeout(timer);}
+      }
+      load();
+      const interval=setInterval(load,30000);
+      document.addEventListener('visibilitychange',load);
+      window.addEventListener('online',load);
+      window.addEventListener('focus',load);
+      return ()=>{live=false;clearInterval(interval);document.removeEventListener('visibilitychange',load);
+        window.removeEventListener('online',load);window.removeEventListener('focus',load);};
+    },[key,game.id,db,started,attempt]);
+    const known=Array.isArray(state);
+    const marks=new Map((state||[]).map(r=>[started?r.id:r.player_id,r]));
+    const missing=roster.filter(p=>started ? !marks.get(p.id)?.attendance : marks.get(p.id)?.confirmed===false);
+    const total=roster.length;
+    const done=total-missing.length;
+    const percent=total ? Math.round(100*done/total) : 0;
+    const destination=started?'attendance':'roster';
+    const sections=[['signup','הרשמה'],['roster','סגל'],['lineup','קבוצות'],['attendance','נוכחות'],['reports','דיווחים']];
+    const active=sections.some(([id])=>id===pane) ? pane : 'signup';
+    const dashboard=h(window.React.Fragment,null,
+      h('div',{className:'yfm-metrics'},
+        h(RegistrationProgress,{game,now}),
+        state===false ? action('בדיקת האישורים נכשלה · ניסיון חוזר',refresh,false,'yfm-small')
+          : h('div',{className:'yfm-metric'},
+            h('span',null,started?'נוכחות שסומנה בסגל':'אישורי הגעה בסגל'),
+            h('b',{dir:'ltr'},known && total ? percent+'%' : '—'),
+            h('progress',{value:known?percent:0,max:100,'aria-label':started?'נוכחות שסומנה':'אישורי הגעה'}))),
+      known && total>0 && h('div',{className:'yfm-check-summary'},
+        h('span',null,started ? 'סומנו ' : 'אישרו ',done,' מתוך ',total),
+        started && h('span',null,'הגיעו כולל מחליפים · ',state.filter(p=>p.attendance==='present').length)),
+      known && !started && total>0 && h('p',{className:'yfm-note'},'הרשמה ישירה מאשרת הגעה. מי שעלה מהספסל מאשר שוב.'),
+      known && !!missing.length && h('button',{type:'button',className:'yfm-missing',onClick:()=>setPane(destination)},
+        h('strong',null,started?'טרם סומנה נוכחות':'טרם אישרו הגעה',' · ',missing.length),
+        h('span',null,missing.map(p=>p.full_name).join(' · '))),
+      started && reviews && h('button',{type:'button',className:'yfm-report-count',onClick:()=>setPane('reports')},
+        'דיווחו ',reviews.reported,' מתוך ',reviews.present,' · ממתינים לאישור ',reviews.pending,
+        reviews.unassigned>0?' · ללא קבוצה '+reviews.unassigned:''),
+      h('nav',{className:'yfm-panes','aria-label':'פעולות במשחק'},
+        sections.map(([id,label])=>h('button',{type:'button',key:id,'aria-pressed':id===active,onClick:()=>setPane(id)},label))));
+    return h('div',{className:'yfm-focus'},
+      h(GameCard,{...props,pane:active,dashboard,onRecorded:()=>{refresh();setRevision(n=>n+1);},
+        attendanceRows:started ? state : null,refresh}),
+      !started && active==='reports' && h('p',{className:'league-offer'},'דיווחי השחקנים ייפתחו בשריקת הפתיחה.'),
+      started && h('div',{hidden:active!=='reports'},h(window.LeagueMatchReviews,{
+        key:game.id+':'+revision,gameId:game.id,db,onApprove:props.onApprove,onPlayer:props.onOpenPlayer,
+        showToast:props.showToast,openByDefault:true,onSummary:setReviews
+      })));
+  }
+
   function GameCard(props) {
+    const {pane}=props;
     const { game, me, isAdmin, isPast, busy, meDeclined, now = Date.now(), onJoin, onLeave, onDecline, onRate } = props;
     const capacity = limit(game);
     const roster = props.roster.slice(0, capacity);
@@ -673,17 +822,20 @@ window.LeagueMatchUI = function (helpers) {
         h('span', { style: { width: (100 * roster.length / capacity) + '%' } })),
       h(window.LeagueBenchMeter, { count:waitlist.length, capacity }),
       h('div', { role: 'status', className: 'yfm-status' + (open ? ' yfm-open' : '') }, status),
+      isAdmin && props.onManage && action('ניהול משחק', () => props.onManage(game.id), busy, 'yfm-manage-link'),
+      isAdmin && props.dashboard,
       !isAdmin && !started && scheduled &&
         h(window.LeagueReminder, { db: props.reminderDb, game, now }),
       isAdmin && h(AdminPanel, { ...props, roster, waitlist, started, locked:!!teams, scheduled, teamText }),
-      isAdmin && props.attendanceDb && window.LeagueBenchManager && !isPast &&
+      isAdmin && (!pane || pane==='roster') && props.attendanceDb && window.LeagueBenchManager && !isPast &&
         (roster.length > 0 || props.promotionAlert) && h(window.LeagueBenchManager, {
           game, db:props.attendanceDb, roster, started, fromAlert:props.promotionAlert
         }),
       isAdmin && props.promotionAlert && isPast && h('p',{className:'yfm-note'},'המשחק הסתיים. אין צורך באישור הגעה.'),
-      isAdmin && props.attendanceDb && (kickoffReached
+      isAdmin && (!pane || pane==='attendance') && props.attendanceDb && (kickoffReached
         ? h(Attendance, { key: game.id + ':' + names(roster) + ':' + names(waitlist),
-          gameId: game.id, db: props.attendanceDb, onOpenPlayer: props.onOpenPlayer })
+          gameId: game.id, db: props.attendanceDb, onOpenPlayer: props.onOpenPlayer,
+          focused:!!pane, onRecorded:props.onRecorded, remoteRows:props.attendanceRows, refresh:props.refresh })
         : h('p', { className: 'yfm-note' }, 'אפשר לסמן נוכחות מתחילת המשחק.')),
       joined
         ? !isPast && props.reminderDb && props.playerPhone && window.LeagueBenchPlayer
@@ -696,7 +848,7 @@ window.LeagueMatchUI = function (helpers) {
       !isAdmin && !joined && !open && meDeclined && h('p', { className: 'yfm-note' }, 'סימנת שלא תגיע'),
       joined && !place && onRate && h('button', { type: 'button', className: 'yfm-rate', onClick: () => onRate() },
         '★ דירוג שחקנים'),
-      teams && (stale
+      (!pane || pane==='lineup') && teams && (stale
         ? h('p', { className: 'yfm-warning' }, 'רשימת השחקנים השתנתה. הקבוצות יופיעו לאחר חלוקה מחדש.')
         : h('section', { className: 'yfm-published' },
           h('h4', null, 'הקבוצות למשחק'),
@@ -705,8 +857,8 @@ window.LeagueMatchUI = function (helpers) {
           window.LeagueTeamPitch
             ? h(window.LeagueTeamPitch, { teams, teamStats:stats, isAdmin:!!isAdmin })
             : h(TeamsView, { teams, showRatings: false }),
-          h(Share, { key: teamText, text: teamText, label: 'שתף קבוצות בוואטסאפ', copyOnly:isAdmin }))),
-      isAdmin ? h(ManagerRoster, { game, roster, waitlist, ratingProgress:props.ratingProgress,
+          h(Share, { key: teamText, text: teamText, label: 'שתף קבוצות בוואטסאפ', copyOnly:isAdmin && !pane }))),
+      isAdmin ? (!pane || pane==='roster') && h(ManagerRoster, { game, roster, waitlist, ratingProgress:props.ratingProgress,
         onProgress:props.onProgress, onOpenPlayer:props.onOpenPlayer }) :
         h(window.React.Fragment, null, h(PlayerList, { players: roster, me }),
           waitlist.length > 0 && h(PlayerList, { players: waitlist, me, waiting: true })));
@@ -863,5 +1015,5 @@ window.LeagueMatchUI = function (helpers) {
             save, cannotSave, 'yfm-primary'))));
   }
 
-  return { GameCard, TeamSplitDialog, invitation, Share };
+  return { GameCard, ManagedGamePicker, MatchManager, TeamSplitDialog, invitation, Share };
 };

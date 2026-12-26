@@ -129,6 +129,16 @@ Deno.test("uses real Web Push request generation and includes only the event id 
   }
 });
 
+Deno.test("manager check-in reminders send only a short lived event ID and kind", async () => {
+  for (const kind of ["attendance_due", "confirmation_due"]) {
+    const { handler, calls, payloads } = fixture([row(endpoint, kind)]);
+    const result = await handler(post());
+    check(result.status === 204 && calls.length === 2, "expected one reminder");
+    check(payloads[0] === JSON.stringify({id,kind}), "private information in notification");
+    check(calls[1].headers.get("TTL") === "600" && calls[1].headers.get("Urgency") === "high", "delivery window");
+  }
+});
+
 Deno.test("roster and bench alerts use compatible manager kinds and no player details", async () => {
   for (const activity of ["signup", "bench_signup", "withdrawal", "bench_withdrawal", "replacement"]) {
     const { handler, calls, payloads } = fixture([

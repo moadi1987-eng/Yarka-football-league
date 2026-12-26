@@ -6,6 +6,10 @@ A Hebrew, right-to-left site for court reservations and futsal attendance. Verce
 
 The home card reads `league_next_match()` for the next active fixture, approved signup count and server time. Before opening, its link goes to game details and reminders. The counter caps the active roster at the game limit and shows the bench separately. League signup, ratings, profiles and court booking remain independent.
 
+Choose a date and ניהול משחק at the top of the manager panel. The five sections keep registration, roster and substitutes, teams, attendance and reports scoped to this match. The first meter shows time elapsed since registration opened, reaching 100% when closed manually or at kickoff. Reopening returns to the scheduled timeline. The second meter counts direct signups as confirmed and waits for promoted substitutes to reconfirm. From kickoff it counts roster players marked present or absent, with substitute arrivals in the separate arrival total.
+
+Managers receive a private alert at closing for unanswered promotions and another 15 minutes after kickoff for missing roster marks. Each alert type is recorded at most once per match and manager. The dashboard lists outstanding names. Waiting substitutes never count as missing. Apply the kickoff reporting migration before the attendance alerts migration and deploy the matching push handler.
+
 Use the admin panel to edit a weekly series. Each series has a default local opening time on the day before a game. Each dated game has its own controls under ניהול המשחק. The WhatsApp action prepares a message with a direct link. The organizer chooses the group and confirms sending.
 
 A daily database job extends a six-week schedule. Each new game defaults to three teams of up to six players. Under ניהול המשחק, select קבוצה רביעית and confirm to raise the limit to 24 for that date. This promotes up to six waiting players in signup order and sends the usual invitations. Switching back to 18 returns the later signups to the bench. Unlock a published lineup before changing the setting. Removing a player promotes the next substitute and invalidates a changed lineup.
@@ -48,9 +52,9 @@ Use סימון נוכחות at kickoff or later to mark a registered player pres
 
 ## Match reports
 
-Open הפרופיל שלי → משחקים קודמים → דיווח נתוני משחק. Players marked הגיע by the manager, including substitutes who played, may submit or edit one report per match. Enter goals, assists, saves and wins, each from 0 through 99. All players can enter saves.
+Open הפרופיל שלי → פתוח לדיווח → דיווח נתוני משחק. Registered players, including substitutes who played, may submit or edit one report per match. Saving an eligible report marks an unmarked player present in the same transaction. A manager's explicit absence blocks the report. Enter goals, assists, saves and wins, each from 0 through 99. All players can enter saves.
 
-The player window opens at the scheduled match end in Israel and closes exactly 24 elapsed hours later. For example, a Wednesday match ending at 22:00 normally closes on Thursday at 22:00. Marking attendance later does not extend the window. The server enforces both boundaries on every submission, including edits. Legacy fixtures without an end time use midnight at the end of the match date. The profile displays the deadline in Israel time and checks for attendance changes while the window is open.
+The player window opens at the scheduled kickoff in Israel and closes exactly 24 elapsed hours after the scheduled end. For example, a Wednesday match from 20:00 to 22:00 opens for reporting at 20:00 and normally closes Thursday at 22:00. The server enforces both boundaries on every submission, including edits. Legacy fixtures without an end time use midnight at the end of the match date. The profile displays the deadline in Israel time and refreshes at kickoff.
 
 After the cutoff, pending and approved reports remain visible. The manager can still approve or correct them. Career totals and rating bonuses continue to include eligible approved reports.
 

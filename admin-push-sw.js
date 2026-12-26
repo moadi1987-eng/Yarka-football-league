@@ -5,6 +5,8 @@ const messages = new Map([
   ['member', 'התקבלה בקשת הצטרפות חדשה'],
   ['booking', 'התקבלה בקשה חדשה להזמנת המגרש'],
   ['signup', 'הרשמה חדשה למשחק'],
+  ['confirmation_due', 'ההרשמה נסגרה ויש מחליפים שעדיין לא אישרו הגעה. לחצו לבדיקת הסגל.'],
+  ['attendance_due', 'המשחק התחיל ועדיין חסרים סימוני נוכחות בסגל. לחצו להשלמה.'],
   ['promotion', '⚽ שחקן עלה מהספסל לסגל. לחצו להכנת הודעה אישית בוואטסאפ.'],
   ['bench', '⚽ התפנה מקום ונכנסת לסגל! לחצו לאישור הגעה למשחק.'],
   ['opening', '⚽ ההרשמה נפתחה! לחצו להכנת הודעה לקבוצה בוואטסאפ.'],
@@ -12,6 +14,8 @@ const messages = new Map([
 ]);
 
 const actions = new Map([
+  ['confirmation_due', { action: 'review-roster', title: 'בדיקת הסגל' }],
+  ['attendance_due', { action: 'mark-attendance', title: 'סימון נוכחות' }],
   ['opening', { action: 'share-opening', title: 'הכנת הודעה לוואטסאפ' }],
   ['promotion', { action: 'share-promotion', title: 'הכנת הודעה לוואטסאפ' }],
   ['bench', { action: 'review-place', title: 'לאישור הגעה' }]

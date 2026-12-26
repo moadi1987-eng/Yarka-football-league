@@ -145,6 +145,9 @@
 .yfp-progress progress::-webkit-progress-value { background: #a3e635; border-radius: 6px; }
 .yfp-empty { color: var(--yfp-muted); }
 .yfp-games { padding-bottom: 9px; }
+.yfp-open-reports { border-color: #658936; background: #191f13; }
+.yfp-open-reports h3 { color: var(--yfp-accent); }
+.yfp-report-checkin { margin-bottom: 10px; }
 .yfp-games > p { margin-block: 10px; }
 .yfp-games li + li { border-top: 1px solid var(--yfp-line); }
 .yfp-game {

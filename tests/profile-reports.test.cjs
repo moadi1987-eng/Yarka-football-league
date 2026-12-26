@@ -35,7 +35,7 @@ before(async () => {
     await page.addScriptTag({ path: path.join(path.dirname(require.resolve(lib)), 'umd', lib + '.production.min.js') });
   }
   for (const css of ['league.css', 'player-profile.css']) await page.addStyleTag({ path: local(css) });
-  for (const js of ['balance.js', 'player-profile.js']) await page.addScriptTag({ path: local(js) });
+  for (const js of ['balance.js', 'player-profile.js', 'profile-access.js']) await page.addScriptTag({ path: local(js) });
   await page.evaluate(() => {
     const root = ReactDOM.createRoot(document.querySelector('main'));
     window.draw = (history, isAdmin, id) => {
@@ -49,7 +49,7 @@ before(async () => {
           if (window.failure) throw Error('שמירת הנתונים נכשלה');
           if (window.pause) await new Promise(resolve => { window.resume = resolve; });
           const report = { ...stats, approved: isAdmin, revision: (game.report?.revision ?? 0) + 1 };
-          draw(history.map(g => g.game_id === game.game_id ? { ...g, report } : g), isAdmin, id);
+          draw(history.map(g => g.game_id === game.game_id ? { ...g, report, state: 'present' } : g), isAdmin, id);
           return true;
         }
       };
@@ -189,7 +189,7 @@ test('match controls fit, use independent touch targets and preserve keyboard ac
 });
 
 const windowFor = (n, now, changes = {}) => game(n, {
-  report_opens_at: '2026-01-0' + n + 'T20:00:00Z',
+  report_opens_at: '2026-01-0' + n + 'T18:00:00Z',
   report_closes_at: '2026-01-0' + (n + 1) + 'T20:00:00Z',
   report_server_now: now, can_report: false, ...changes
 });
@@ -300,17 +300,76 @@ test('a missing wins value cannot silently zero the team, and unassigned players
   assert.equal(await button('בדיקת דיווח').count(), 1);
 });
 
-test('server time opens the form at the end of play and retires an open editor at exactly 24 hours', async () => {
+test('a valid first report records attendance only on save and stays pending, including a playing substitute', async () => {
+  for (const state of ['registered','waiting']) {
+    const g = windowFor(1,'2026-01-01T18:05:00Z',{ state, place:state==='waiting'?1:0, can_report:true });
+    await render([g], false, state);
+    const section = page.locator('.yfp-open-reports');
+    assert.match(await section.innerText(), /הדיווח יסמן|נוכחות.*אוטומטית/);
+    assert.ok(await section.evaluate(el=>el.getBoundingClientRect().top < innerHeight));
+    await button('דיווח נתוני משחק').click();
+    await button('ביטול').click();
+    assert.deepEqual(await page.locator('.yfp-counts strong').allTextContents(),['0','0','0']);
+    await button('דיווח נתוני משחק').click();
+    await page.getByLabel('ניצחונות', {exact:true}).fill('0');
+    await button('שמירת דיווח').click();
+    await button('עריכת דיווח').waitFor();
+    assert.deepEqual(await page.locator('.yfp-counts strong').allTextContents(),['1','0','0']);
+    assert.match(await section.innerText(), /ממתין לאישור/);
+    assert.deepEqual(await totals(), ['—','—','—','—']);
+  }
+});
+
+test('an unmarked player can resubmit a pending report unchanged to restore attendance', async () => {
+  await render([game(2,{ state:'registered', report:{...report,approved:false} })]);
+  await button('עריכת דיווח').click();
+  assert.ok(await button('שמירת דיווח').isEnabled());
+  await button('שמירת דיווח').click();
+  assert.deepEqual(await writes(),[['g2',2,sample]]);
+});
+
+test('a denied report or explicit absence cannot be bypassed and a manager cannot auto-mark a player', async () => {
+  const states=['absent','declined','cancelled','registered','waiting','present'];
+  await render(states.map(state=>windowFor(1,'2026-01-01T18:05:00Z',
+    {state,game_id:state,can_report:['absent','declined','cancelled'].includes(state)})));
+  assert.equal(await page.locator('.yfp-report-edit').count(),0);
+  await render([game(1,{state:'registered'}),game(2,{state:'waiting'})],true);
+  assert.equal(await page.locator('.yfp-report-edit').count(),0);
+});
+
+test('a profile already open before kickoff rechecks eligibility at server kickoff on a misconfigured phone', async () => {
   await page.clock.pauseAt(new Date('2035-01-11T10:00:00Z'));
-  await render([windowFor(1, '2026-01-01T19:59:59Z', { report })]);
+  await page.evaluate(g=>{
+    const root=ReactDOM.createRoot(document.querySelector('main').appendChild(document.createElement('aside')));
+    const start=Date.now();
+    const db={rpc:async name=>{
+      if(name!=='league_profile') throw Error(name);
+      const elapsed=Date.now()-start,started=elapsed>=1000;
+      const game={...g,started,can_report:started,
+        report_server_now:new Date(Date.parse(g.report_server_now)+elapsed).toISOString()};
+      return {data:{id:'kickoff',full_name:'שחקן בדיקה',status:'approved',history:[game]}};
+    }};
+    ReactDOM.flushSync(()=>root.render(React.createElement(LeagueProfilePanel,{db,id:'kickoff'})));
+    window.unmountPanel=()=>{root.unmount();document.querySelector('aside').remove();};
+  },windowFor(1,'2026-01-01T17:59:59Z',{state:'registered'}));
+  try {
+    await page.locator('aside .yfp-next').waitFor();
+    await page.clock.runFor(999);
+    assert.equal(await page.locator('aside .yfp-report-edit').count(),0);
+    await page.clock.runFor(1);
+    await page.locator('aside .yfp-report-edit').waitFor();
+    assert.equal(await page.locator('aside .yfp-next').count(),0);
+  } finally { await page.evaluate(()=>unmountPanel()); }
+});
+
+test('a two-hour game stays editable from kickoff until 24 hours after its end', async () => {
+  await page.clock.pauseAt(new Date('2035-01-12T10:00:00Z'));
+  await render([windowFor(1, '2026-01-01T18:00:00Z', { report, can_report:true })]);
   const editor = page.locator('.yfp-report-edit');
-  assert.equal(await editor.count(), 0);
-  assert.match(await page.locator('.yfp-report').innerText(), /ייפתח.*22:00/);
-  await page.clock.runFor(1000);
   await editor.waitFor();
   await editor.evaluate(el => el.click());
   await goals().waitFor();
-  await page.clock.fastForward(24*60*60*1000-1);
+  await page.clock.fastForward(26*60*60*1000-1);
   assert.equal(await page.locator('.yfp-report-form').count(), 1);
   await page.clock.runFor(1);
   await page.locator('.yfp-report-form').waitFor({state:'hidden'});

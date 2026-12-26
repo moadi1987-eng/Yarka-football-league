@@ -405,7 +405,9 @@
     let next = Infinity;
     const windows = new Map();
     for (const game of games) {
-      if (game.state !== 'present') continue;
+      const present = game.state === 'present';
+      const participant = game.state === 'registered' || game.state === 'waiting';
+      if (!present && (isAdmin || !participant || !game.can_report)) continue;
       const opens = Date.parse(game.report_opens_at), closes = Date.parse(game.report_closes_at);
       if (isAdmin) {
         windows.set(game, { editable: true });
@@ -413,11 +415,13 @@
         if (now < opens) {
           windows.set(game, { label: 'הדיווח ייפתח ב־', at: game.report_opens_at });
           next = Math.min(next, opens);
-        } else if (now < closes) {
+        } else if (now < closes && game.can_report === true) {
           windows.set(game, { editable: true, label: 'אפשר לדווח ולערוך עד ', at: game.report_closes_at });
           next = Math.min(next, closes);
-        } else {
+        } else if (now >= closes) {
           windows.set(game, { label: 'הדיווח נסגר ב־', at: game.report_closes_at });
+        } else if (present) {
+          windows.set(game, { editable: false });
         }
       } else if (game.can_report === true) {
         windows.set(game, { editable: true });
@@ -461,7 +465,7 @@
         isAdmin ? 'לדיווחים' : 'לדיווח', icon('open'))),
       h(Metrics, { stats, totals: true }),
       !isAdmin && h('p', { className: 'yfp-note' },
-        'לאחר שהמנהל מסמן שהגעת, אפשר לדווח ולערוך נתונים במשך 24 שעות מסיום המשחק. השעות לפי שעון ישראל.'),
+        'אפשר לדווח משריקת הפתיחה ועד 24 שעות מסיום המשחק, לפי שעון ישראל. נתונים אישיים ייכללו בסיכום ובדירוג אחרי אישור המנהל.'),
       h('details', { className: 'yfp-bonus' },
         h('summary', null, 'תוספת לדירוג · עד 0.10 כוכב'),
         h('p', { className: 'yfp-info' }, 'כל מי שסומן שהגיע ושויך לקבוצה מקבל את מספר הניצחונות הנמוך ביותר מבין הדיווחים המאושרים בקבוצה, גם בלי דיווח אישי.'),
@@ -482,7 +486,7 @@
     }, []);
     const [values, setValues] = useState(() => Object.fromEntries(metrics.map(([key]) =>
       [key, String(initial.report?.[key] ?? (key === 'wins' ? '' : 0))])));
-    const unchanged = initial.report && (!isAdmin || initial.report.approved) &&
+    const unchanged = initial.report && (isAdmin ? initial.report.approved : game.state === 'present') &&
       metrics.every(([key]) => values[key] === String(initial.report[key]));
     const [error, setError] = useState(null);
     const [saving, setSaving] = useState(false);
@@ -559,6 +563,8 @@
     return h('div', { className: 'yfp-report' },
       access.at && h('p', { className: 'yfp-report-time', role: 'status', 'data-open': !!access.editable },
         access.label, h('time', { dateTime: access.at, dir: 'ltr' }, reportTime.format(new Date(access.at)))),
+      !isAdmin && access.editable && game.state !== 'present' && h('p', { className: 'yfp-info yfp-report-checkin' },
+        'דווחו רק אם שיחקתם. שמירת הדיווח תסמן נוכחות אוטומטית.'),
       needsTeam && h('p', { className: 'yfp-info' }, 'לפני האישור יש לבחור קבוצה במסך ״דיווחי משחק לאישור״.'),
       open && access.editable && !needsTeam ? h(ReportForm, { game, isAdmin, onSaveReport, close: () => { focus.current = true; setOpen(false); } })
         : h(window.React.Fragment, null,
@@ -595,9 +601,9 @@
       onGame && icon('open'));
   }
 
-  function Games({ title, games, onGame, isAdmin, onSaveReport, historyId, windows }) {
+  function Games({ title, games, onGame, isAdmin, onSaveReport, historyId, windows, activeReports }) {
     const [expanded,setExpanded] = window.LeagueResume ? window.LeagueResume.useState('profile.'+title,false) : useState(false);
-    return h('section', { className: 'yfp-card yfp-games' },
+    return h('section', { className: 'yfp-card yfp-games' + (activeReports ? ' yfp-open-reports' : '') },
       h('h3', historyId ? { id: historyId, tabIndex: -1 } : null, title, ' ', h('span', { className: 'yfp-info' }, '(' + games.length + ')')),
       games.length ? h('ul', null, (expanded ? games : games.slice(0, 5)).map(game =>
         h('li', { key: game.game_id }, h(Game, { game, onGame }),
@@ -623,6 +629,8 @@
     const upcoming = games.filter(game => !game.started);
     const past = games.filter(game => game.started).reverse();
     const windows = useReportWindows(past, isAdmin);
+    const open = !isAdmin && onSaveReport ? past.filter(game => windows.get(game)?.editable) : [];
+    const archive = open.length ? past.filter(game => !windows.get(game)?.editable) : past;
     const next = upcoming.find(game => game.state === 'registered' || game.state === 'waiting');
     const others = upcoming.filter(game => game !== next);
     return h('section', { className: 'yfp-profile', dir: 'rtl', 'aria-label': isAdmin ? 'כרטיס שחקן' : 'הפרופיל שלי' },
@@ -632,6 +640,8 @@
           h('button', { type: 'button', ref: edit, className: 'yfp-action yfp-accent',
             onClick: () => setEditing(true) }, icon('edit'), 'עריכת פרופיל')),
         h(Identity, { profile, isAdmin }),
+        open.length > 0 && h(Games, { title: 'פתוח לדיווח', activeReports: true, games: open,
+          onGame, isAdmin, onSaveReport, historyId, windows }),
         !isAdmin && profile.status === 'approved' && props.onPreferences && h(Teammates, {
           onPreferences: props.onPreferences, onPreferenceMatch: props.onPreferenceMatch }),
         isAdmin && h(ManagerRating, { profile }),
@@ -641,7 +651,8 @@
         h(Attendance, { history }),
         h(Progress, { profile, isAdmin, onRate: props.onRate }),
         others.length > 0 && h(Games, { title: next ? 'משחקים קרובים נוספים' : 'משחקים קרובים', games: others, onGame }),
-        h(Games, { title: 'משחקים קודמים', games: past, onGame, isAdmin, onSaveReport, historyId, windows })));
+        h(Games, { title: 'משחקים קודמים', games: archive, onGame, isAdmin, onSaveReport,
+          historyId: open.length ? undefined : historyId, windows })));
   }
 
   // A different player or permission level must start with a fresh editor.

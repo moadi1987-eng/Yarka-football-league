@@ -591,5 +591,142 @@ test('per-game reports in private player history', async t => {
         assert.equal((await ratings())[1],3.04);
       });
     });
+
+    await t.test('reporting from kickoff confirms an unmarked signup in the same transaction',async t=>{
+      const live=id(60),startedToday=id(61),expired=id(62),next=id(63);
+      const record=async(n,match=live)=>entry(await rpc('league_profile',id(n),contact(n),false),match);
+      const checkRoster=async(match=live)=>{
+        await role(manager);
+        const data=await rows('select * from admin_game_attendance($1)',[match]);
+        await role();
+        return data.map(row=>row.attendance);
+      };
+      await db.exec('reset role');
+      await db.exec(migration('20261225110000_kickoff_reports'));
+      await db.exec(`
+        insert into players(id,full_name,phone,status) select
+          ('20000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'Player '||n,'052'||lpad(n::text,7,'0'),'approved'
+          from generate_series(71,79) n;
+        with fixtures(id,elapsed) as (values ('${live}'::uuid,interval '1 hour'),
+          ('${startedToday}'::uuid,interval '5 hours'),('${expired}'::uuid,interval '27 hours'),
+          ('${next}'::uuid,interval '-1 hour')),
+        times as (select id,(statement_timestamp() at time zone 'Asia/Jerusalem')-elapsed as kickoff from fixtures)
+        insert into games(id,game_date,start_time,end_time,max_players,status)
+          select id,kickoff::date,to_char(kickoff,'HH24:MI'),to_char(kickoff+interval '2 hours','HH24:MI'),6,'closed'
+          from times;
+        insert into game_signups(game_id,player_id)
+          select g.id,p.id from games g cross join players p where g.id between '${live}' and '${next}'
+          and p.id between '${id(71)}' and '${id(78)}' order by g.id,p.id;
+        insert into league_declines(game_id,player_id) values ('${live}','${id(79)}');
+      `);
+      await rows('update games set teams=$1 where id=$2',[JSON.stringify(lineup([[71,72],[73,74],[75,76]])),live]);
+
+      await t.test('the opening instant moves to kickoff while the closing instant remains exclusive',async()=>{
+        await db.exec("set time zone 'Asia/Jerusalem'");
+        const windows=await rows(`
+          with periods as (select id,league_report_window(g) w from games g where id between $1 and $2)
+          select to_char(lower(w) at time zone 'UTC','YYYY-MM-DD HH24:MI') as opens,
+            to_char(upper(w) at time zone 'UTC','YYYY-MM-DD HH24:MI') as closes,
+            array[w @> (lower(w)-interval '1 microsecond'),w @> lower(w),
+                  w @> (upper(w)-interval '1 microsecond'),w @> upper(w)] as boundaries
+          from periods order by id
+        `,[id(30),id(33)]);
+        assert.deepEqual(windows.map(w=>[w.opens,w.closes]),[
+          ['2026-03-26 18:00','2026-03-27 20:00'],
+          ['2026-10-24 05:00','2026-10-25 07:00'],
+          ['2026-12-23 21:00','2026-12-24 23:00'],
+          ['2026-12-23 18:00','2026-12-24 22:00']
+        ]);
+        for(const w of windows)assert.deepEqual(w.boundaries,[false,true,true,false]);
+        await db.exec("set time zone 'Pacific/Honolulu'");
+      });
+
+      await t.test('reads, stale writes, invalid input, explicit absence and unavailable matches cannot mark presence',async()=>{
+        await role();
+        const member=await record(71),bench=await record(77),declined=await record(79);
+        assert.deepEqual([member.can_report,member.state,member.report],[true,'registered',null]);
+        assert.deepEqual([bench.can_report,bench.state,bench.place],[true,'waiting',1]);
+        assert.deepEqual([declined.can_report,declined.state],[false,'declined']);
+        assert.ok(Date.parse(member.report_opens_at)<Date.parse(member.report_server_now));
+        assert.equal((await record(71,next)).can_report,false);
+        assert.equal((await record(71,expired)).can_report,false);
+        await assert.rejects(submit(79,stats,0,live),invalid);
+        await assert.rejects(submit(71,stats,0,next),{code:'P2401'});
+        await assert.rejects(submit(71,stats,0,expired),{code:'P2402'});
+        await assert.rejects(submit(71,{...stats,approved:true},0,live),invalid);
+        await assert.rejects(submit(71,stats,1,live),stale);
+        await assert.rejects(rpc('league_save_report',id(71),contact(72),false,live,stats,0),denied);
+        await assert.rejects(approve(71,stats,0,live),denied);
+        await role(manager);
+        await assert.rejects(approve(71,stats,0,live),invalid);
+        for(const flag of ['cancelled','series_paused']){
+          await db.exec(`reset role;update games set ${flag}=true where id='${live}'`);
+          await role();
+          await assert.rejects(submit(71,stats,0,live),invalid);
+          assert.equal(await record(71),undefined);
+          await db.exec(`reset role;update games set ${flag}=false where id='${live}'`);
+        }
+        for(const match of [live,expired,next])assert.deepEqual(await checkRoster(match),Array(8).fill(null));
+        await role(manager);
+        await mark(live,id(74),'absent');
+        await role();
+        assert.equal((await record(74)).can_report,false);
+        await assert.rejects(submit(74,stats,0,live),invalid);
+        assert.equal((await checkRoster())[3],'absent');
+      });
+
+      await t.test('the first report creates attendance and picks the original team without approving personal stats',async()=>{
+        await role();
+        const created=entry(await submit(71,stats,0,live),live);
+        assert.deepEqual([created.state,created.team_no,created.team,created.report],
+          ['present',1,'Team 1',{...stats,revision:1,approved:false}]);
+        assert.equal((await checkRoster())[0],'present');
+        await assert.rejects(submit(71,stats,0,live),stale);
+        await role(manager);
+        const report=(await list(live))[0];
+        assert.deepEqual([report.player_id,report.approved,report.team_no],[id(71),false,1]);
+        await approve(71,stats,1,live);
+        await role();
+        assert.equal((await record(71)).team_wins,3);
+        const edited=entry(await submit(71,{...stats,goals:2},2,live),live);
+        assert.deepEqual([edited.report.approved,edited.report.revision,edited.team_no],[false,3,1]);
+        assert.equal((await record(72)).team_wins,null);
+        const after=entry(await submit(71,stats,0,startedToday),startedToday);
+        assert.deepEqual([after.state,after.report.revision],['present',1]);
+      });
+
+      await t.test('substitute self-reports need team assignment before approval and leave the queue unchanged',async()=>{
+        await role();
+        const created=entry(await submit(77,stats,0,live),live);
+        assert.deepEqual([created.state,created.place,created.team_no,created.report.approved],['present',1,null,false]);
+        assert.equal((await record(78)).place,2);
+        await role(manager);
+        await assert.rejects(approve(77,stats,1,live),unassigned);
+        await move(77,2,(await list(live))[0].snapshot,live);
+        const assigned=(await list(live)).find(p=>p.player_id===id(77));
+        assert.equal(assigned.team_no,2);
+        await approve(77,stats,assigned.revision,live);
+        await role();
+        assert.equal((await record(77)).team_wins,3);
+      });
+
+      await t.test('manager absence wins over a late edit, clearing it allows resubmission of the revised draft',async()=>{
+        await role(manager);
+        await mark(live,id(71),'absent');
+        await role();
+        const blocked=await record(71);
+        assert.deepEqual([blocked.can_report,blocked.report,blocked.state],[false,null,'absent']);
+        await assert.rejects(submit(71,stats,3,live),invalid);
+        await role(manager);
+        await mark(live,id(71),null);
+        await role();
+        const draft=await record(71);
+        assert.deepEqual([draft.can_report,draft.report.revision,draft.report.approved,draft.state],[true,4,false,'registered']);
+        await assert.rejects(submit(71,stats,3,live),stale);
+        assert.equal((await checkRoster())[0],null);
+        const again=entry(await submit(71,{...stats,goals:2},4,live),live);
+        assert.deepEqual([again.state,again.report.approved,again.report.revision],['present',false,5]);
+      });
+    });
   });
 });

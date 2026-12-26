@@ -32,6 +32,18 @@ async rpc(name,args){
    return {data:{id:'demo',due_at:new Date(Date.now()+20000).toISOString(),state:'scheduled'}};
  }
  if(name==='admin_game_promotions')return state.admin?{data:state.promotions||[]}:{error:{code:'42501'}};
+ if(name==='admin_game_attendance'||name==='admin_set_attendance'){
+   if(!state.admin)return {error:{code:'42501'}};
+   const marks=(state.marks??={})[args.p_game]??={};
+   const game=db.games.find(g=>g.id===args.p_game);
+   const registered=db.game_signups.filter(s=>s.game_id===game.id);
+   if(name==='admin_set_attendance'){
+     marks[args.p_player]=args.p_status;
+     return {data:{ok:true}};
+   }
+   return {data:registered.map(({player_id:id},i)=>({id,full_name:players.find(p=>p.id===id).full_name,
+     bench:i>=game.max_players,attendance:marks[id]??null}))};
+ }
  if(name==='league_my_promotion')return {data:state.promotion||null};
  if(name==='league_answer_promotion'){
    if(!state.promotion || args.p_promotion!==state.promotion.id || args.p_phone!=='0501234567' || args.p_game!==event.id)
@@ -72,10 +84,10 @@ async rpc(name,args){
    if(name==='league_save_report'){
      state.lastSave=args;
      const g=state.history?.find(t=>t.game_id===args.p_game);
-     if(!g||g.state!=='present')return {error:{code:'22023'}};
+     if(!g||!['registered','waiting','present'].includes(g.state)||(args.p_admin&&g.state!=='present'))return {error:{code:'22023'}};
      if(!args.p_admin&&!g.can_report)return {error:{code:'P2402',message:'private-error'}};
      if(args.p_revision!==(g.report?.revision||0))return {error:{code:'40001'}};
-     g.report={...args.p_stats,approved:args.p_admin,revision:args.p_revision+1};
+     g.state='present';g.report={...args.p_stats,approved:args.p_admin,revision:args.p_revision+1};
    }
    const profile={...players.find(t=>t.id===args.p_player),created_at:'2026-05-03',age:29,phone:'0501234567',history:structuredClone(state.history||[]),peer_count:14,rated_count:2,...state.patch};
    if(!args.p_admin){delete profile.rating;delete profile.ratings_count;}
@@ -467,7 +479,8 @@ test('admin receives and opens registrations once, real-time across screens, and
  await p.locator('#league-player-p1').waitFor();await p.waitForFunction(()=>scenario.alerts[0].read_at);
  await receive('signup',mainId,'alert2');
  await pop.waitFor();assert.match(await pop.innerText(),/20:00/);await click('פתיחת ההתראה');
- await p.locator('.yfm-admin[open]').first().waitFor();
+ await p.locator('.yfm-panes [aria-pressed=true]').filter({hasText:'סגל'}).waitFor();
+ await p.locator('#game-'+mainId+' .yfm-participants').first().waitFor();
  await receive('member','m1','alert3');await pop.waitFor();await click('פתיחת ההתראה');
  await p.locator('#league-member-m1').waitFor();
  await receive('booking','r1','alert4');await pop.waitFor();await click('סגירת ההתראה');
@@ -975,6 +988,82 @@ test('a late attendance mark unlocks reporting on the open profile, then the ser
  assert.equal(await p.evaluate(()=>scenario.history[0].report),null);
  assert.doesNotMatch(await p.locator('body').innerText(),/private-error/);
  assert.deepEqual(errors,[]);
+});
+
+test('a registered player can report at kickoff before attendance and the report still needs review',async t=>{
+ const [p,click]=await reloadPage(t);
+ await p.evaluate(()=>{scenario.history=[{game_id:'live',game_date:'2026-12-26',start_time:'08:00',end_time:'10:00',
+   started:true,state:'registered',can_report:true,report:null,report_server_now:'2026-12-26T06:00:01Z',
+   report_opens_at:'2026-12-26T06:00:00Z',report_closes_at:'2026-12-27T08:00:00Z'}]});
+ await click(/הפרופיל שלי/);
+ await p.locator('#player-phone-input').fill('0501234567');await click(/המשך/);
+ await click(/דיווח נתוני משחק/);
+ assert.equal(await p.evaluate(()=>scenario.history[0].state),'registered');
+ await click(/^הוספת שער$/);await click(/^הוספת ניצחון$/);
+ await click(/^שמירת דיווח$/);
+ await p.getByText('ממתין לאישור',{exact:true}).first().waitFor();
+ assert.deepEqual(await p.evaluate(()=>[scenario.history[0].state,scenario.history[0].report.approved]),['present',false]);
+ assert.equal(await p.locator('.yfm-picker,.yfm-panes,.yl-reviews').count(),0);
+});
+
+test('check-in reminders open the correct manager section and never carry manager permissions to a new tab',async t=>{
+ const [p]=await reloadPage(t,true);
+ await p.waitForFunction(()=>!!scenario.callbacks.admin_alerts);
+ for(const [kind,label] of [['confirmation_due','סגל'],['attendance_due','נוכחות']]){
+   await p.evaluate(({kind,id})=>{
+     if(kind==='attendance_due')Object.assign(testdb.games[0],{game_date:'2020-01-01'});
+     scenario.alerts.unshift({id:kind,kind,target_id:id,game_date:testdb.games[0].game_date,
+       start_time:'20:00',created_at:new Date().toISOString()});
+     scenario.callbacks.admin_alerts({eventType:'INSERT',new:scenario.alerts[0]});
+   },{kind,id:mainId});
+   const toast=p.locator('.yfa-toast');
+   await toast.getByRole('button',{name:'פתיחת ההתראה'}).click();
+   await p.locator('#game-'+mainId+' .yfm-panes [aria-pressed=true]').filter({hasText:label}).waitFor();
+   assert.equal(await p.locator('[data-game-id]').count(),1);
+   await toast.waitFor({state:'hidden'});
+ }
+ const other=await p.context().newPage();
+ await routeFixture(other);
+ await other.goto(p.url());
+ await other.locator('#player-phone-input').waitFor();
+ assert.equal(await other.locator('.yfm-panes,.yfm-attendance-body,.yfm-manage-link').count(),0);
+});
+
+test('the focused game manager separates elapsed time, promotion confirmations, attendance and approvals',async t=>{
+ const [p,click]=await reloadPage(t,true);
+ await p.setViewportSize({width:350,height:800});
+ await p.clock.install({time:new Date('2026-12-25T18:00:00Z')});
+ await p.evaluate(()=>{
+   const game=testdb.games[0];
+   Object.assign(game,{game_date:'2026-12-26',start_time:'08:00',end_time:'10:00',opens_at:'2026-12-25T06:00:00Z'});
+   scenario.promotions=[{id:'promoted',player_id:'p1',full_name:'שחקן 2',confirmed:false}];
+   scenario.history=[{game_id:'other',game_date:'2026-12-23',start_time:'20:00',report:{wins:7,approved:false,revision:1}}];
+ });
+ await click(/ניהול$/);await click(/^ניהול משחק$/);
+ await p.locator('.yfm-panes').waitFor();
+ assert.equal(await p.locator('article[data-game-id]').count(),1);
+ assert.equal(await p.locator('.league-tabs,.ys-panel,.yl-reviews').count(),0);
+ const metrics=p.locator('.yfm-metrics');
+ await metrics.getByText('50%',{exact:true}).waitFor();
+ await metrics.getByText('92%',{exact:true}).waitFor();
+ assert.match(await p.locator('.yfm-missing').innerText(),/שחקן 2/);
+ await p.locator('.yfm-missing').click();
+ await p.locator('.yfb-panel').waitFor();
+ await click(/^קבוצות$/);
+ await p.getByRole('button',{name:/חלוקה ל־3/}).waitFor();
+ await click(/^הרשמה$/);await click(/^סגור רישום$/);
+ await metrics.getByText('100%',{exact:true}).waitFor();
+ await click(/^פתח רישום$/);await metrics.getByText('50%',{exact:true}).waitFor();
+ await p.clock.fastForward(12*3600000+15000);
+ await p.locator('.yfm-missing').getByText(/טרם סומנה נוכחות/).waitFor();
+ await p.locator('.yfm-missing').click();
+ await p.getByRole('group',{name:'שחקן 1',exact:true}).getByRole('button',{name:'הגיע',exact:true}).click();
+ await metrics.getByText('8%',{exact:true}).waitFor();
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await click(/^דיווחים$/);
+ await p.getByText('אין דיווחים שממתינים לאישור.').waitFor();
+ assert.equal(await p.locator('.yl-review-game').count(),0);
+ assert.equal(await p.evaluate(()=>Object.keys(scenario.marks).length),1);
 });
 
 test('match report goes from a private player profile to manager review, with stale approval blocked',async t=>{
