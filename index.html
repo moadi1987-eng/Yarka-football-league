@@ -376,6 +376,8 @@ img,video{max-width:100%;height:auto}
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link rel="stylesheet" href="/schedule.css">
 <link rel="stylesheet" href="/match-ui.css">
+<link rel="stylesheet" href="/manager-tasks.css">
+<link rel="stylesheet" href="/match-digest.css">
 <link rel="stylesheet" href="/bench.css">
 <link rel="stylesheet" href="/rating-input.css">
 <link rel="stylesheet" href="/league.css">
@@ -411,6 +413,8 @@ img,video{max-width:100%;height:auto}
 <script defer src="/player-profile.js"></script>
 <script defer src="/profile-access.js"></script>
 <script defer src="/match-reviews.js"></script>
+<script defer src="/manager-tasks.js"></script>
+<script defer src="/match-digest.js"></script>
 </head>
 <body class="pitch-bg">
 <div id="root"><div class="min-h-screen relative"><header class="border-b border-lime-500/10"><div class="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between"><div class="cursor-pointer flex items-center gap-2"><div class="w-9 h-9 rounded-full bg-lime-400 flex items-center justify-center text-stone-950 text-xl">⚽</div><div><h1 class="text-2xl font-black leading-none font-display text-stone-100">ירכא ליג</h1><p class="text-[10px] text-lime-400 uppercase tracking-widest">YARKA LEAGUE</p></div></div><button class="text-stone-500 hover:text-lime-400 text-sm">🛡️ מנהלים</button></div></header><main class="max-w-5xl mx-auto">
@@ -881,9 +885,9 @@ function openGame(id, admin=false, toCards=false) {
   setEventDetail(null);
   setView('players');
 }
-function manageMatch(id) {
+function manageMatch(id,pane) {
  if(!user)return;
- setFocusAlert(null);
+ setFocusAlert(id && pane ? {kind:'task_'+pane,target:id,view:'players',nonce:Date.now()} : null);
  openGame(id,true);
  window.scrollTo(0,0);
 }
@@ -906,7 +910,8 @@ const eventDetail=view==='home' && eventId && registrations.find(r=>r.id===event
 const [notifyDialog, setNotifyDialog] = useState(null);
 const [rejectDialog, setRejectDialog] = useState(null);
 const gameAlerts=['opening','opening_test','promotion','promotion_test','replacement',
- 'signup','bench_signup','withdrawal','bench_withdrawal','attendance_due','confirmation_due'];
+ 'signup','bench_signup','withdrawal','bench_withdrawal','attendance_due','confirmation_due',
+ 'task_lineup','task_roster','task_attendance','task_reports'];
 const [focusAlert,setFocusAlert]=useState(()=>initial?.owner && initial.game && gameAlerts.includes(initial.opening)
  ? {kind:initial.opening,target:initial.game,view:'players'} : null);
 function openAlert(item) {
@@ -1403,7 +1408,7 @@ __h("button", { type: "button", onClick: switchMember, className: "block mx-auto
 view === 'booking' && wantBooking && __h('p',{className:'league-offer',role:'status'},'טוען את אפשרויות ההזמנה…'),
 view === 'booking' && !wantBooking && __h(RegisterForm, { onSwitchMember: switchMember, registrations: registrations, settings: settings, member: currentMember, onBack: () => { setView('home'); setCurrentMember(null); }, onSubmit: submitRegistration }),
 view === 'adminLogin' && __h(AdminLogin, { onBack: () => setView('home'), onLogin: login }),
-readyForView && view === 'admin' && user && __h(AdminPanel, { key:focusAlert?.nonce||'admin', focusAlert, pending: pending, approved: approved, rejected: rejected, archived: archived, members: members, settings: settings, autoApprove: autoApprove, onToggleAutoApprove: toggleAutoApprove, onApprove: smartApprove, onReject: (r) => setRejectDialog(r), onDelete: deleteRegistration, onEdit: (r) => setApprovalDialog(r), onResetWeek: resetWeek, onApproveMember: approveMember, onBlockMember: blockMember, onUnblockMember: unblockMember, onDeleteMember: deleteMember, onSaveSetting: saveSetting, onPlayers: () => manageMatch(null), onCards:()=>openGame(null,true,true), onProgress:()=>setView("progress"), showToast, onChanged: () => loadData(true), onManage:manageMatch }))),
+readyForView && view === 'admin' && user && __h(AdminPanel, { key:focusAlert?.nonce||'admin', focusAlert, onRequest:openAlert, pending: pending, approved: approved, rejected: rejected, archived: archived, members: members, settings: settings, autoApprove: autoApprove, onToggleAutoApprove: toggleAutoApprove, onApprove: smartApprove, onReject: (r) => setRejectDialog(r), onDelete: deleteRegistration, onEdit: (r) => setApprovalDialog(r), onResetWeek: resetWeek, onApproveMember: approveMember, onBlockMember: blockMember, onUnblockMember: unblockMember, onDeleteMember: deleteMember, onSaveSetting: saveSetting, onPlayers: () => manageMatch(null), onCards:()=>openGame(null,true,true), onProgress:()=>setView("progress"), showToast, onChanged: () => loadData(true), onManage:manageMatch }))),
 __h("footer", { className: "border-t border-stone-800 mt-16 py-6 text-center text-xs text-stone-600" }, "\u26BD ירכא ליג")));
 }
 function Header({ user, alerts, onHome, onAdmin, onLogout }) {
@@ -1785,7 +1790,7 @@ return __h('section',{className:'yfa-group'},
  __h('div',{id:'admin-group-'+id,hidden:!open,className:'yfa-group-body space-y-3'},
   open && (items?.length===0 ? __h('p',{className:'text-stone-400 text-center'},'אין כרגע') : children)));
 }
-function AdminPanel({ showToast, onChanged, onProgress, onCards, onManage, focusAlert, pending, approved, rejected, archived, members, settings, autoApprove, onToggleAutoApprove, onApprove, onReject, onDelete, onEdit, onResetWeek, onApproveMember, onBlockMember, onUnblockMember, onDeleteMember, onSaveSetting, onPlayers }) {
+function AdminPanel({ showToast, onChanged, onProgress, onCards, onManage, onRequest, focusAlert, pending, approved, rejected, archived, members, settings, autoApprove, onToggleAutoApprove, onApprove, onReject, onDelete, onEdit, onResetWeek, onApproveMember, onBlockMember, onUnblockMember, onDeleteMember, onSaveSetting, onPlayers }) {
 const [revision,refreshGames]=useState(0);
 const [now,setNow]=useState(Date.now);
 useEffect(()=>{
@@ -1806,6 +1811,8 @@ const approvedMembers = members.filter(m => m.status === 'approved');
 const blockedMembers = members.filter(m => m.status === 'blocked');
 return (__h("div", { className: "yfa-dashboard px-4 py-8" },
 __h("h1", { className: "text-5xl font-black text-stone-100 mb-4 font-display" }, "פאנל ניהול"),
+window.LeagueTaskCenter && __h(window.LeagueTaskCenter,{db:supabase,onManage,onRequest,
+ revision:[revision,pending.length,pendingMembers.length].join('/')}),
 __h(ManagedGamePicker,{db:supabase,onChoose:onManage,onAllGames:onPlayers,revision,now}),
 __h(SchedulePanel,{showToast,onChanged:()=>{refreshGames(n=>n+1);return onChanged()}}),
 __h(AdminGroup,{id:'players',title:'שחקנים ודירוגים'},
@@ -2749,8 +2756,9 @@ async function changeLineup(game, action, expected, teams) {
  if(busyGame)return false;
  setBusyGame(game.id);
  try {
-   const {data,error}=await supabase.rpc('admin_change_lineup',{
-     p_game:game.id,p_action:action,p_expected:expected,p_teams:teams
+   const version=action==='restore' && teams?.version_id!=null;
+   const {data,error}=await supabase.rpc(version?'admin_restore_lineup_version':'admin_change_lineup',{
+     p_game:game.id,...(version?{}:{p_action:action}),p_expected:expected,p_teams:teams
    });
    if(error || data!==true){
      showToast(['40001','22023','P0001'].includes(error?.code)&&/[א-ת]/.test(error.message)
@@ -2855,6 +2863,7 @@ const promotionAlert=managing && ['promotion','replacement','confirmation_due'].
 const gameCard=x=>__h(managing&&selectedGame?MatchManager:GameCard,{
  key:x.game.id,...x,me,isAdmin:managing,attendanceDb:managing?supabase:null,onOpenPlayer:managing?openPlayer:null,reminderDb:managing?null:supabase,busy:busyGame===x.game.id,now,
  onManage:managing&&!selectedGame?onManage:null,alertKind,showToast,onApprove:loadPlayersOnly,
+ initialPane:alertKind?.startsWith('task_')?alertKind.slice(5):null,
  ratingProgress:managing?ratingProgress:null,onProgress:managing?onProgress:null,
  suppressPoll:managing && !!selectedGame && (promotionAlert || ['opening','opening_test'].includes(alertKind)),
  promotionAlert, playerPhone:managing?null:phone,
@@ -2946,7 +2955,7 @@ return __h('div',{className:'max-w-2xl mx-auto px-4 py-8'},
  managing&&selectedGame&&selected&&alertKind==='promotion_test'?__h(window.LeagueBenchTest,{game:selected.game}):
  managing&&selectedGame?(selected?__h(React.Fragment,null,
   (alertKind==='opening'||alertKind==='opening_test')&&__h(OpeningInvite,{game:selected.game,roster:selected.roster,now,test:alertKind==='opening_test'}),
-  gameCard(selected)):blank('המשחק אינו זמין')):managing?management():
+  gameCard(selected),window.LeagueMatchDigest && __h(window.LeagueMatchDigest,{game:selected.game,db:supabase,now})):blank('המשחק אינו זמין')):managing?management():
  missingProfile(me)?null:
  ratingTab && me?.status==='approved'?__h('div',{className:'mt-6'},ranking(),__h('button',{className:'league-muted',onClick:ratingsOnly?onBack:()=>setTab('games')},selectedGame?'סיום וחזרה למשחק':'סיום הדירוג')):
  selectedGame?selected?me?.status==='approved' && __h('div',{className:'mt-4'},gameCard(selected),

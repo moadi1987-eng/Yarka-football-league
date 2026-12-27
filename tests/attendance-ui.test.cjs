@@ -34,6 +34,13 @@ before(async () => {
         return response;
       }
       if (name === 'admin_game_attendance') return { data: structuredClone(list), error: null };
+      if (name === 'admin_mark_roster_present') {
+        const rows = list.filter(p => !p.bench && !p.attendance);
+        if (JSON.stringify(rows.map(p => p.id)) !== JSON.stringify(args.p_expected))
+          return { data: null, error: { code: '40001', message: 'private-roster-state' } };
+        for (const p of rows) p.attendance = 'present';
+        return { data: { marked: rows.length }, error: null };
+      }
       if (name === 'admin_set_attendance') {
         list.find(p => p.id === args.p_player).attendance = args.p_status;
         return { data: { ok: true }, error: null };
@@ -69,6 +76,7 @@ const row = name => page.getByRole('group', { name, exact: true });
 const choice = (player, name) => row(player).getByRole('button', { name, exact: true });
 const calls = () => page.evaluate(() => window.calls);
 const retry = () => page.getByRole('button', { name: 'ניסיון חוזר' });
+const bulk = () => page.getByRole('button', { name: 'סמן שכולם הגיעו', exact: true });
 
 test('the match invitation retains its game title alongside the league name', async () => {
   await page.evaluate(() => render({ now: Date.parse('2026-12-23T16:00:00Z'), game: { title: 'קטרגל וחברים', status: 'open' } }));
@@ -80,8 +88,10 @@ test('the match invitation retains its game title alongside the league name', as
 
 test('only managers can open attendance, lazily from kickoff in Israel even on a closed game', async () => {
   await page.evaluate(() => render({ isAdmin: false }));
+  assert.equal(await bulk().count(), 0);
   assert.doesNotMatch(await page.locator('article').innerText(), /נוכחות/);
   await page.evaluate(() => render({ now: Date.parse('2026-12-23T17:59:59Z') }));
+  assert.equal(await bulk().count(), 0);
   assert.equal(await toggle().count(), 0);
   assert.match(await page.locator('article').innerText(), /נוכחות.*תחילת המשחק/);
   await page.evaluate(() => render());
@@ -122,6 +132,78 @@ test('past games persist each change and count marked starters separately from w
     [...document.querySelectorAll('[role=group] button')].every(b => b.clientHeight >= 42 && b.scrollWidth <= b.clientWidth)));
 });
 
+test('bulk check-in marks only remaining starters in queue order and keeps each mark editable', async () => {
+  await page.evaluate(() => {
+    list.unshift({id:'p9',full_name:'מוחמד',bench:false,attendance:null},
+      {id:'p5',full_name:'ראמי',bench:false,attendance:'present'});
+    list.push({id:'p6',full_name:'זיד',bench:true,attendance:'present'});
+    render({isPast:true});
+  });
+  await toggle().click();
+  await bulk().waitFor();
+  assert.match(await page.locator('.yfm-bulk').innerText(), /טרם סומנו \(2\)/);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await bulk().click();
+  assert.deepEqual(await calls(), [
+    ['admin_game_attendance', {p_game:'a1'}],
+    ['admin_mark_roster_present', {p_game:'a1',p_expected:['p9','p1']}]
+  ]);
+  assert.equal(await bulk().count(), 0);
+  const progress = page.getByRole('status').filter({hasText:/סומנו/});
+  assert.match(await progress.innerText(), /סומנו 4 מתוך 4.*הגיעו 4/s);
+  for (const name of ['מוחמד','נועם','ראמי','זיד'])
+    assert.equal(await choice(name,'הגיע').getAttribute('aria-pressed'), 'true');
+  assert.equal(await choice('שחקן עם שם ארוך במיוחד','לא הגיע').getAttribute('aria-pressed'), 'true');
+  assert.equal(await choice('יוסף','ללא סימון').getAttribute('aria-pressed'), 'true');
+  await choice('נועם','לא הגיע').click();
+  assert.deepEqual((await calls()).at(-1), ['admin_set_attendance',{p_game:'a1',p_player:'p1',p_status:'absent'}]);
+  assert.match(await progress.innerText(), /סומנו 4 מתוך 4.*הגיעו 3/s);
+  assert.equal(await bulk().count(), 0);
+  await choice('מוחמד','ללא סימון').click();
+  await bulk().click();
+  assert.deepEqual((await calls()).at(-1), ['admin_mark_roster_present',{p_game:'a1',p_expected:['p9']}]);
+  assert.equal(await choice('נועם','לא הגיע').getAttribute('aria-pressed'), 'true');
+});
+
+test('a stale bulk request reloads the server marks and never claims the absent player arrived', async () => {
+  await page.evaluate(() => render());
+  await toggle().click();
+  await bulk().waitFor();
+  await page.evaluate(() => { list[0].attendance = 'absent'; });
+  await bulk().click();
+  const alert = page.getByRole('alert');
+  assert.match(await alert.innerText(), /הרשימה השתנתה/);
+  assert.doesNotMatch(await alert.innerText(), /private-roster-state/);
+  assert.deepEqual(await calls(), [
+    ['admin_game_attendance', {p_game:'a1'}],
+    ['admin_mark_roster_present', {p_game:'a1',p_expected:['p1']}],
+    ['admin_game_attendance', {p_game:'a1'}]
+  ]);
+  assert.equal(await choice('נועם','לא הגיע').getAttribute('aria-pressed'), 'true');
+  assert.match(await page.locator('.yfm-attendance-count').innerText(), /הגיעו 0/);
+  assert.equal(await bulk().count(), 0);
+});
+
+test('the focused attendance pane waits for the exact write count and refreshes after a partial response', async () => {
+  await page.evaluate(() => {
+    window.recorded = window.refreshed = 0;
+    render({pane:'attendance',attendanceRows:structuredClone(list),onRecorded:()=>recorded++,refresh:()=>refreshed++});
+    window.nextResponse = new Promise(resolve => { window.finish = resolve; });
+  });
+  await bulk().click();
+  assert.ok(await choice('נועם','לא הגיע').isDisabled());
+  assert.equal(await choice('נועם','ללא סימון').getAttribute('aria-pressed'), 'true');
+  assert.match(await page.locator('.yfm-attendance-count').innerText(), /הגיעו 0/);
+  await page.evaluate(() => finish({data:{marked:0},error:null}));
+  await page.getByRole('alert').waitFor();
+  assert.deepEqual(await page.evaluate(() => [recorded,refreshed]), [0,1]);
+  assert.equal(await choice('נועם','ללא סימון').getAttribute('aria-pressed'), 'true');
+  await bulk().click();
+  assert.deepEqual(await page.evaluate(() => [recorded,refreshed]), [1,1]);
+  assert.equal(await choice('נועם','הגיע').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.getByRole('alert').count(), 0);
+});
+
 test('failed loads and saves can be retried without a false success or disclosure of server errors', async () => {
   await page.evaluate(() => { window.nextResponse = { data: null, error: { message: 'private-error' } }; render(); });
   await toggle().click();
@@ -144,6 +226,7 @@ test('pending saves lock only the affected row and cannot overwrite another play
   await page.evaluate(() => { window.nextResponse = new Promise(resolve => { window.finish = resolve; }); });
   await choice('נועם', 'הגיע').click();
   assert.ok(await choice('נועם', 'לא הגיע').isDisabled());
+  assert.ok(await bulk().isDisabled());
   await choice('יוסף', 'הגיע').click();
   await page.evaluate(() => finish({ data: { ok: true }, error: null }));
   await page.getByRole('status').filter({ hasText: /הגיעו 2/ }).waitFor();

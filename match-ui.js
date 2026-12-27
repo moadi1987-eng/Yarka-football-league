@@ -431,6 +431,9 @@ window.LeagueMatchUI = function (helpers) {
   }
 
   function Attendance({ gameId, db, onOpenPlayer, focused, onRecorded, remoteRows, refresh }) {
+    const [markingAll, setMarkingAll] = useState(false);
+    const [bulkError, setBulkError] = useState('');
+    const writingAll = useRef(false);
     const [open,setOpen] = window.LeagueResume ? window.LeagueResume.useState('attendance.' + gameId,false) : useState(false);
     const [rows, setRows] = useState(null);
     const [loadError, setLoadError] = useState(false);
@@ -460,8 +463,32 @@ window.LeagueMatchUI = function (helpers) {
       return () => { current = false; };
     }, [open, focused, db, gameId, attempt, remoteRows]);
 
+    async function markAll() {
+      if (writingAll.current || !rows || rows.some(p=>p.saving || p.retry!==undefined)) return;
+      const expected=rows.filter(p=>!p.bench && !p.attendance).map(p=>p.id);
+      if (!expected.length) return;
+      writingAll.current=true;
+      setMarkingAll(true);
+      setBulkError('');
+      try {
+        const {data,error}=await db.rpc('admin_mark_roster_present',{p_game:gameId,p_expected:expected});
+        if (error || data?.marked!==expected.length) throw error;
+        setRows(current=>current.map(p=>expected.includes(p.id) && !p.attendance && !p.bench
+          ? {...p,attendance:'present',retry:undefined} : p));
+        onRecorded?.();
+      } catch (e) {
+        setBulkError(e?.code==='40001' ? 'הרשימה השתנתה. בדקו את הסימונים ונסו שוב.'
+          : 'לא ניתן לוודא שהנוכחות נשמרה. בדקו את הרשימה המעודכנת.');
+        if (focused) refresh?.(); else setAttempt(n=>n+1);
+      } finally {
+        writingAll.current=false;
+        setMarkingAll(false);
+      }
+    }
+
     async function mark(player, status) {
-      if (player.saving || (player.bench && status === 'absent')) return;
+      if (writingAll.current || player.saving || (player.bench && status === 'absent')) return;
+      setBulkError('');
       const update = changes => setRows(list => list.map(p => p.id === player.id ? { ...p, ...changes } : p));
       update({ saving: true, retry: undefined });
       try {
@@ -481,7 +508,7 @@ window.LeagueMatchUI = function (helpers) {
         const selected = p.attendance === status;
         return h('button', {
           type: 'button', className: 'yfm-btn', 'data-mark': status || 'unmarked',
-          'aria-pressed': selected, disabled: p.saving,
+          'aria-pressed': selected, disabled: markingAll || p.saving,
           onClick: () => { if (!selected) mark(p, status); }
         }, selected && h('span', { 'aria-hidden': true }, '✓'), label);
       }
@@ -510,6 +537,12 @@ window.LeagueMatchUI = function (helpers) {
         h('div', { className: 'yfm-attendance-count', role: 'status' },
           h('span', null, 'סומנו ' + marked + ' מתוך ' + roster.length + ' בסגל'),
           h('strong', null, 'הגיעו ' + arrived)),
+        marked<roster.length && h('div',{className:'yfm-bulk'},
+          action(markingAll?'שומר נוכחות…':'סמן שכולם הגיעו',markAll,
+            markingAll || rows.some(p=>p.saving || p.retry!==undefined),'yfm-primary'),
+          rows.some(p=>p.retry!==undefined) && h('p',{className:'yfm-note'},'לפני הסימון הקבוצתי יש להשלים את הסימון שלא נשמר.'),
+          h('p',{className:'yfm-note'},'יסומנו רק שחקני הסגל שטרם סומנו ('+(roster.length-marked)+'). הספסל והסימונים הקיימים יישארו ללא שינוי.')),
+        bulkError && h('p',{role:'alert',className:'yfm-attendance-error'},bulkError),
         h('p', { className: 'yfm-note' }, 'שמירת דיווח מסמנת ״הגיע״ אוטומטית. אפשר לדווח מהפתיחה ועד 24 שעות מסיום המשחק. סימון ״לא הגיע״ חוסם דיווח.'),
         roster.map(playerRow),
         bench.length > 0 && h('div', { className: 'yfm-attendance-bench' },
@@ -520,7 +553,7 @@ window.LeagueMatchUI = function (helpers) {
 
     return h('section', { className: 'yfm-attendance' },
       !focused && h('button', { type: 'button', className: 'yfm-btn yfm-attendance-toggle',
-        'aria-expanded': open, disabled: rows?.some(p => p.saving),
+        'aria-expanded': open, disabled: markingAll || rows?.some(p => p.saving),
         onClick: () => { setRows(null); setLoadError(false); setOpen(!open); } },
         h('svg', { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
           strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
@@ -546,10 +579,55 @@ window.LeagueMatchUI = function (helpers) {
         : game.opens_at ? 'מועד הפתיחה שנשמר הוא ' + opening(game) : 'אין מגבלת פתיחה. ההרשמה פתוחה כעת.'));
   }
 
+  // Fetch older draws only while the manager has this game's history open.
+  function LineupVersions({ db, game, onSplit, busy }) {
+    const [versions,setVersions]=useState(null);
+    const [attempt,setAttempt]=useState(0);
+    useEffect(()=>{
+      let active=true;
+      async function load(){
+        try {
+          const {data,error}=await db.rpc('admin_lineup_versions',{p_game:game.id});
+          if (error || !Array.isArray(data)) throw error;
+          if (active) setVersions(data);
+        } catch {
+          if (active) setVersions(false);
+        }
+      }
+      load();
+      return ()=>{active=false;};
+    },[db,game.id,attempt]);
+    if (versions===false) return action('טעינת הגרסאות נכשלה · נסו שוב',()=>{
+      setVersions(null);
+      setAttempt(n=>n+1);
+    },busy);
+    if (!versions?.length) return h('p',{className:'yfm-note',role:'status'},
+      versions?'אין חלוקות קודמות להצגה.':'טוען גרסאות…');
+    return h('div',{className:'yfm-versions'},
+      h('p',{className:'yfm-note'},'נשמרות עד 10 גרסאות למשחק. רק אישור השחזור ישנה את החלוקה שפורסמה.'),
+      versions.map(({version_id,head_id,saved_at,teams,can_restore})=>{
+        const pair=openingPair(teams);
+        const date=saved_at && time.today(Date.parse(saved_at)).split('-').reverse().join('/');
+        return h('section',{className:'yfm-version',key:version_id,'data-version':version_id},
+          h('div',null,h('strong',null,'גרסה ',version_id),
+            date && h('time',{dateTime:saved_at,dir:'ltr'},date,' · ',time.hm(saved_at))),
+          h('p',{className:'yfm-note'},teams.length,' קבוצות',
+            pair && ' · בפתיחה '+pair.map(i=>teams[i].name).join(' מול ')),
+          can_restore
+            ? action('תצוגה לפני שחזור',()=>onSplit(game,'restore',{version_id,head_id,teams}),busy,'yfm-restore')
+            : h(window.React.Fragment,null,
+              h('p',{className:'yfm-warning'},'הסגל או מספר הקבוצות השתנו. הגרסה זמינה לצפייה בלבד.'),
+              h('details',null,h('summary',null,'הצגת ההרכב השמור'),
+                teams.map((side,i)=>h('p',{key:i},h('strong',null,side.name),' · ',
+                  side.players.map(p=>p.name).join(' · '))))));
+      }));
+  }
+
   // Only an expanded manager panel reads the private backup. Remount when the
   // published teams or the active roster change, so a late response cannot replace it.
   function RestoreLineup({ db, game, onSplit, busy }) {
     const [history, setHistory] = useState(null);
+    const [expanded,setExpanded] = useState(false);
     const [attempt, setAttempt] = useState(0);
     useEffect(() => {
       let active = true;
@@ -565,16 +643,19 @@ window.LeagueMatchUI = function (helpers) {
       load();
       return () => { active = false; };
     }, [db, game.id, attempt]);
-    if (history?.failed) return action('בדיקת השחזור נכשלה · נסו שוב', () => {
+    const latest = history?.failed ? action('בדיקת השחזור נכשלה · נסו שוב', () => {
       setHistory(null);
       setAttempt(n => n + 1);
-    }, busy);
-    if (!history?.teams?.length) return history && game.teams?.length
-      ? h('p', { className:'yfm-note' }, 'עריכה או ביטול ישמרו את החלוקה הנוכחית לשחזור.')
-      : null;
-    if (!history.can_restore) return h('p', { className:'yfm-note' },
-      'החלוקה האחרונה שמורה, אך הסגל או מספר הקבוצות השתנו. אפשר לשחזר רק כשהם תואמים.');
-    return action('שחזור החלוקה האחרונה', () => onSplit(game, 'restore', history.teams), busy, 'yfm-restore');
+    }, busy)
+      : !history?.teams?.length ? null
+      : !history.can_restore ? h('p', { className:'yfm-note' },
+          'החלוקה האחרונה שמורה, אך הסגל או מספר הקבוצות השתנו. אפשר לשחזר רק כשהם תואמים.')
+      : action('שחזור החלוקה האחרונה', () => onSplit(game, 'restore', history.teams), busy, 'yfm-restore');
+    if (!game.teams?.length && !latest) return null;
+    return h(window.React.Fragment,null,latest,
+      h('details',{className:'yfm-history',onToggle:e=>setExpanded(e.currentTarget.open)},
+        h('summary',null,'היסטוריית חלוקות'),
+        expanded && h(LineupVersions,{db,game,onSplit,busy})));
   }
 
   function AdminPanel({ game, roster, waitlist, freePlayers = [], busy, started, locked, scheduled, declinedCount,
@@ -741,9 +822,9 @@ window.LeagueMatchUI = function (helpers) {
   function MatchManager(props) {
     const {game,roster,waitlist,now,alertKind,attendanceDb:db}=props;
     const started=now>=time.starts(game);
-    const [pane,setPane]=window.LeagueResume.useState('manage-pane.'+game.id,
+    const [pane,setPane]=window.LeagueResume.useState('manage-pane.'+game.id, props.initialPane || (
       props.promotionAlert || ['signup','bench_signup','withdrawal','bench_withdrawal'].includes(alertKind) ? 'roster'
-      : started ? 'attendance' : game.teams?.length && !alertKind ? 'lineup' : 'signup');
+      : started ? 'attendance' : game.teams?.length && !alertKind ? 'lineup' : 'signup'));
     const [check,setCheck]=useState(null);
     const [attempt,setAttempt]=useState(0);
     const [reviews,setReviews]=useState(null);
@@ -786,6 +867,7 @@ window.LeagueMatchUI = function (helpers) {
     const sections=[['signup','הרשמה'],['roster','סגל'],['lineup','קבוצות'],['attendance','נוכחות'],['reports','דיווחים']];
     const active=sections.some(([id])=>id===pane) ? pane : 'signup';
     const dashboard=h(window.React.Fragment,null,
+      window.LeagueGameProgress && h(window.LeagueGameProgress,{gameId:game.id,db,revision,reviews,game,onPane:setPane}),
       h('div',{className:'yfm-metrics'},
         h(RegistrationProgress,{game,now}),
         state===false ? action('בדיקת האישורים נכשלה · ניסיון חוזר',refresh,false,'yfm-small')
@@ -905,7 +987,7 @@ window.LeagueMatchUI = function (helpers) {
     const saved = editing || restoring;
     const version = JSON.stringify([game.id,count, active.map(p => [p.id, p.full_name, p.rating, p.ratings_count, p.age])]);
     const createPreview = () => {
-      if (saved) return { version, teams:balance.previewLineup(restoring ? previous : expected, active, count) };
+      if (saved) return { version, teams:balance.previewLineup(restoring ? previous?.teams ?? previous : expected, active, count) };
       const choices = balance.drawOptions(active, count, !!preferenceDb);
       return { version, teams: choices[0] || [], choices: choices.length > 1 ? choices : null };
     };
@@ -1000,7 +1082,8 @@ window.LeagueMatchUI = function (helpers) {
       h('header', { className: 'yfm-header' },
         h('div', null,
           h('h3', { id: 'yfm-split-title', className: 'font-display' },
-            editing ? 'עריכת חלוקה' : restoring ? 'שחזור החלוקה האחרונה' : 'חלוקה ל־'+count+' קבוצות'),
+            editing ? 'עריכת חלוקה' : restoring && previous?.version_id ? 'שחזור גרסה '+previous.version_id
+              : restoring ? 'שחזור החלוקה האחרונה' : 'חלוקה ל־'+count+' קבוצות'),
           h('p', { className: 'yfm-note' }, formatGameDate(game.game_date), ' · ', active.length, ' שחקנים')),
         h('button', { className: 'yfm-close', type: 'button', 'aria-label': 'סגירה', onClick: onClose, disabled: saving }, '×')),
       h('div', { className: 'yfm-preview' },

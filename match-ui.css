@@ -15,6 +15,8 @@
 }
 .yfm-card { padding: clamp(14px, 4vw, 22px); scroll-margin-top: 24px; }
 .yfm-card.yfm-joined { border-color: #6d8a3b; }
+.yfm-bulk { display: grid; gap: 6px; margin-block: 12px; }
+.yfm-bulk .yfm-btn { width: 100%; }
 .yfm-card :focus-visible, .yfm-dialog :focus-visible { outline: 2px solid var(--yfm-lime); outline-offset: 2px; }
 .yfm-header, .yfm-answer, .yfm-row { display: flex; gap: 9px; align-items: center; }
 .yfm-header, .yfm-answer { justify-content: space-between; }
@@ -116,6 +118,18 @@
 .yfm-whatsapp svg { flex: none; }
 .yfm-danger { color: #fca5a5; background: transparent; border-color: #71423e; }
 .yfm-restore { color: #b9deff; background: #112c41; border-color: #356385; font-weight: 700; }
+.yfm-history {
+  padding-inline: 12px; border: 1px solid #39564c; border-radius: 10px;
+  color: #e1f2e9; background: #13231e;
+}
+.yfm-history summary { cursor: pointer; padding-block: 11px; min-height: 44px; font-weight: 700; }
+.yfm-history[open] { padding-bottom: 12px; }
+.yfm-versions, .yfm-version { display: grid; gap: 8px; grid-template-columns: minmax(0,1fr); }
+.yfm-version { border-top: 1px solid #365449; padding-top: 10px; }
+.yfm-version > div { display: flex; flex-wrap: wrap; gap: 4px; justify-content: space-between; }
+.yfm-version time { font-size: .86rem; color: #bbd2ca; font-variant-numeric: tabular-nums; }
+.yfm-version .yfm-note { color: #bbd2ca; }
+.yfm-version details p { margin-bottom: 6px; font-size: .9rem; }
 .yfm-picker {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 16px; margin-bottom: 16px;
   background: #141e18; border: 1px solid #456646; border-radius: 14px; text-align: start;

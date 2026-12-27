@@ -353,15 +353,46 @@
       rated && !mobile && h('p', { className: 'yfp-error' }, 'כדי לשלוח דירוג יש לעדכן מספר נייד ישראלי תקין'));
   }
 
-  function Attendance({ history }) {
-    const count = state => history.filter(game => game.state === state).length;
+  // The profile RPC supplies one outcome per game. Rejoining clears a withdrawal.
+  // Waiting-list exits and unmarked games must not become no-shows.
+  function reliabilityOutcome(game) {
+    if (!game.started || game.cancelled || game.series_paused) return false;
+    if (game.state !== 'present' && (game.place > 0 || !['absent','cancelled'].includes(game.state))) return false;
+    const server = Date.parse(game.report_server_now);
+    const end = window.LeagueTime?.ends?.(game) ?? Date.parse(game.report_closes_at) - 86400000;
+    return (Number.isFinite(server) ? server : Date.now()) >= end;
+  }
+
+  function Attendance({ history, isAdmin, onGame }) {
+    const outcomes = isAdmin ? history.filter(reliabilityOutcome) : history;
+    const count = state => outcomes.filter(game => game.state === state).length;
     const present = count('present'), absent = count('absent'), cancelled = count('cancelled');
     const marked = present + absent;
+    const item = (value, label) => h('div', null, h('strong', null, value), h('span', null, label));
+    if (isAdmin) {
+      const incidents = outcomes.filter(game => game.state !== 'present');
+      return h('section', { className: 'yfp-card yfp-attendance yfp-reliability', 'aria-label': 'מדד אמינות' },
+        h('div', { className: 'yfp-row' },
+          h('div', null, h('h3', null, 'מדד אמינות'), h('p', { className: 'yfp-info' }, 'למנהל בלבד')),
+          h('strong', { className: 'yfp-reliability-score', dir:'ltr' },
+            marked ? Math.round(present / marked * 100) + '%' : '—')),
+        h('p', { className: 'yfp-note' }, marked
+          ? 'הגיע ל־' + present + ' מתוך ' + marked + ' משחקים שהסתיימו וסומנה בהם נוכחות.'
+          : 'אין עדיין משחקים שהסתיימו וסומנה בהם נוכחות.'),
+        h('div', { className: 'yfp-counts' },
+          item(present,'הגיע'), item(absent,'לא הגיע'), item(cancelled,'ביטולים והסרות מהסגל')),
+        h('p', { className: 'yfp-note' }, 'ביטולים והסרות נספרים בנפרד. המתנה על הספסל אינה נספרת. המדד אינו משפיע על הדירוג או על החלוקה.'),
+        incidents.length > 0 && h('details', { className: 'yfp-bonus' },
+          h('summary', null, 'פירוט היעדרויות וביטולים (' + incidents.length + ')'),
+          cancelled > 0 && h('p', { className: 'yfp-info' },
+            'ביטול או הסרה מהסגל ב־', cancelled, ' מתוך ', marked + cancelled, ' משחקים עם תוצאה ידועה (',
+            h('bdi', { dir:'ltr' }, Math.round(cancelled / (marked + cancelled) * 100) + '%'), ').'),
+          h('ul', null, incidents.map(game => h('li', { key:game.game_id }, h(Game, { game, onGame, isAdmin }))))));
+    }
     const rate = (label, number, total) => h('div', { className: 'yfp-ratio' },
       h('div', { className: 'yfp-row' }, h('span', null, label),
         h('bdi', { dir: 'ltr' }, total ? Math.round(number / total * 100) + '%' : '—')),
       h('p', { className: 'yfp-info' }, total ? number + ' מתוך ' + total : 'אין נתונים'));
-    const item = (value, label) => h('div', null, h('strong', null, value), h('span', null, label));
     return h('section', { className: 'yfp-card yfp-attendance' }, h('h3', null, 'נוכחות במשחקים'),
       h('div', { className: 'yfp-counts' }, item(present, 'הגיע'), item(absent, 'לא הגיע'), item(cancelled, 'ביטל')),
       h('div', { className: 'yfp-rates' },
@@ -581,11 +612,12 @@
               review ? 'בדיקת דיווח' : report ? 'עריכת דיווח' : 'דיווח נתוני משחק'))));
   }
 
-  function Game({ game, onGame, next }) {
+  function Game({ game, onGame, next, isAdmin }) {
     const { game_date, start_time, end_time, state, place, team, field, started } = game;
     const bench = state === 'waiting' || (state === 'registered' && place > 0);
     const unmarked = started && state === 'registered' && !bench;
-    const label = bench ? 'בהמתנה' + (place ? ' · מקום ' + place : '') :
+    const label = isAdmin && state === 'cancelled' ? (place > 0 ? 'יציאה מההמתנה' : 'ביטול או הסרה מהסגל') :
+      bench ? 'בהמתנה' + (place ? ' · מקום ' + place : '') :
       states[state] || (started ? 'לא סומנה נוכחות' : 'בסגל');
     const time = [start_time, end_time].filter(Boolean).map(t => t.slice(0, 5)).join('–');
     return h(onGame ? 'button' : 'div', {
@@ -606,7 +638,7 @@
     return h('section', { className: 'yfp-card yfp-games' + (activeReports ? ' yfp-open-reports' : '') },
       h('h3', historyId ? { id: historyId, tabIndex: -1 } : null, title, ' ', h('span', { className: 'yfp-info' }, '(' + games.length + ')')),
       games.length ? h('ul', null, (expanded ? games : games.slice(0, 5)).map(game =>
-        h('li', { key: game.game_id }, h(Game, { game, onGame }),
+        h('li', { key: game.game_id }, h(Game, { game, onGame, isAdmin }),
           windows?.has(game) && h(GameReport, { game, isAdmin, onSaveReport, access: windows.get(game) }))))
         : h('p', { className: 'yfp-info' }, 'אין עדיין משחקים קודמים'),
       games.length > 5 && h('button', { type: 'button', className: 'yfp-action yfp-more',
@@ -648,9 +680,9 @@
         next ? h(Game, { game: next, next: true, onGame })
           : h('p', { className: 'yfp-card yfp-empty' }, icon('calendar'), 'אין הרשמה למשחק קרוב'),
         (onSaveReport || windows.size > 0) && h(Totals, { games: past, isAdmin, historyId, windows }),
-        h(Attendance, { history }),
+        h(Attendance, { history: isAdmin ? past : history, isAdmin, onGame }),
         h(Progress, { profile, isAdmin, onRate: props.onRate }),
-        others.length > 0 && h(Games, { title: next ? 'משחקים קרובים נוספים' : 'משחקים קרובים', games: others, onGame }),
+        others.length > 0 && h(Games, { title: next ? 'משחקים קרובים נוספים' : 'משחקים קרובים', games: others, onGame, isAdmin }),
         h(Games, { title: 'משחקים קודמים', games: archive, onGame, isAdmin, onSaveReport,
           historyId: open.length ? undefined : historyId, windows })));
   }

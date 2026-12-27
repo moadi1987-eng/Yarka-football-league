@@ -32,11 +32,27 @@ async rpc(name,args){
    return {data:{id:'demo',due_at:new Date(Date.now()+20000).toISOString(),state:'scheduled'}};
  }
  if(name==='admin_game_promotions')return state.admin?{data:state.promotions||[]}:{error:{code:'42501'}};
- if(name==='admin_game_attendance'||name==='admin_set_attendance'){
+ if(name==='admin_match_tasks'){
+   if(!state.admin)return {error:{code:'42501'}};
+   if(state.tasksFailed)return {error:{code:'503'}};
+   const matches=(state.tasks||[]).filter(g=>!args.p_game||args.p_game===g.id);
+   return {data:structuredClone({matches,requests:state.requests||[]})};
+ }
+ if(name==='admin_snapshot_status')return {data:{latest:'2026-12-27T01:20:00Z',fresh:true}};
+ if(name==='admin_match_digest')return {data:state.digest};
+ if(name==='admin_game_attendance'||name==='admin_set_attendance'||name==='admin_mark_roster_present'){
    if(!state.admin)return {error:{code:'42501'}};
    const marks=(state.marks??={})[args.p_game]??={};
    const game=db.games.find(g=>g.id===args.p_game);
    const registered=db.game_signups.filter(s=>s.game_id===game.id);
+   if(name==='admin_mark_roster_present'){
+     state.bulk=args;
+     for(const id of args.p_expected)marks[id]='present';
+     const info=state.tasks.find(g=>g.id===game.id);
+     info.unmarked=0;
+     info.present+=args.p_expected.length;
+     return {data:{marked:args.p_expected.length}};
+   }
    if(name==='admin_set_attendance'){
      marks[args.p_player]=args.p_status;
      return {data:{ok:true}};
@@ -125,6 +141,15 @@ async rpc(name,args){
    if(args.p_selected)state.preferred=args.p_selected;
    return {data:{choices:players.filter(p=>p.id!==state.member.id).map(({id,full_name})=>({id,full_name})),
      selected:state.preferred||[]}};
+ }
+ if(name==='admin_lineup_versions')return {data:state.versions||[]};
+ if(name==='admin_restore_lineup_version'){
+   const g=db.games.find(g=>g.id===args.p_game);
+   const saved=state.versions.find(v=>v.version_id===args.p_teams.version_id);
+   if(!saved || !saved.can_restore || args.p_teams.head_id!==saved.head_id)return {error:{code:'40001'}};
+   state.restore=args;
+   g.teams=structuredClone(saved.teams);
+   return {data:true};
  }
  if(name==='admin_previous_lineup'||name==='admin_change_lineup'){
    if(!state.admin)return {error:{code:'42501'}};
@@ -1394,6 +1419,73 @@ test('a manager can edit or restore a published lineup on a phone without redraw
  assert.equal(await p.evaluate(()=>scenario.lineupChoices),undefined);
  assert.equal(await card.locator('.yfm-reserves li').count(),2);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+});
+
+test('manager tasks route to the correct match, bulk attendance updates progress and the WhatsApp summary is opt-in',async t=>{
+ const [p,click]=await reloadPage(t,true);
+ await p.setViewportSize({width:340,height:780});
+ await p.clock.setFixedTime(new Date('2026-12-27T13:00:00Z'));
+ await p.evaluate(()=>{
+   const g=testdb.games[0];
+   Object.assign(g,{game_date:'2026-12-26',start_time:'08:00',end_time:'10:00',max_players:10,status:'closed'});
+   scenario.tasks=[{...g,drawn:true,opened:true,closed:true,started:true,ended:true,expired:true,
+     confirmations:0,roster:10,unmarked:8,present:1,unassigned:0,pending:1,reported:1}];
+   scenario.marks={[g.id]:{p0:'absent',p1:'present'}};
+   const category={total:3,best:2,leaders:['שחקן 2']};
+   scenario.digest={game_date:g.game_date,start_time:'08:00',present:9,unmarked:0,unassigned:0,pending:0,approved:1,
+     stats:{goals:category,assists:category,saves:category},wins:[2,1,3]};
+ });
+ await click(/ניהול$/);await click(/מרכז המשימות/);
+ const tasks=p.locator('.yt-center');
+ await tasks.getByText(/גיבוי נתוני הליגה/).waitFor();
+ assert.equal(await tasks.locator('.yt-action').count(),2);
+ await tasks.getByRole('button',{name:/דיווחים לאישור/}).click();
+ await p.locator('#game-'+mainId+' .yfm-panes [aria-pressed=true]').filter({hasText:'דיווחים'}).waitFor();
+ await click(/ניהול$/);await click(/מרכז המשימות/);
+ await tasks.getByRole('button',{name:/נוכחות שטרם סומנה/}).click();
+ const current=p.locator('#game-'+mainId);
+ await current.locator('.yt-progress').getByText('60%').waitFor();
+ await click(/^סמן שכולם הגיעו$/);
+ await current.locator('.yt-progress').getByText('80%').waitFor();
+ assert.deepEqual(await p.evaluate(()=>scenario.bulk),{p_game:mainId,p_expected:['p2','p3','p4','p5','p6','p7','p8','p9']});
+ assert.equal(await p.evaluate(id=>scenario.marks[id].p0,mainId),'absent');
+ assert.equal(await p.evaluate(id=>scenario.marks[id].p10,mainId),undefined);
+ await p.evaluate(()=>{scenario.tasks[0].pending=0});
+ await current.locator('.yt-progress summary').click();
+ await click(/רענון התקדמות/);
+ await current.locator('.yt-progress').getByText('100%').waitFor();
+ await click(/סיכום המשחק לוואטסאפ/);
+ const text=await p.locator('.ymd textarea').inputValue();
+ assert.match(text,/ניצחונות לפי קבוצה/);
+ assert.match(text,/מובילים לפי תחום/);
+ assert.doesNotMatch(text,/0501234567|דירוג|אמינות/);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+});
+
+test('manager can recover an older archived lineup after preview without changing signups',async t=>{
+ const [p,click]=await reloadPage(t,true);
+ const previous=await p.evaluate(()=>{
+   const g=testdb.games[0],players=testdb.players.slice(0,12);
+   const draw=()=>['א׳','ב׳','ג׳'].map((letter,i)=>({name:'קבוצה '+letter,
+     players:players.slice(4*i,4*i+4).map(p=>({id:p.id,name:p.full_name})),...(i===1?{}:{opens_match:true})}));
+   g.teams=draw();
+   const original=draw();
+   [original[0].players[0],original[2].players[0]]=[original[2].players[0],original[0].players[0]];
+   scenario.versions=[{head_id:4,version_id:1,can_restore:true,saved_at:null,teams:original}];
+   return original;
+ });
+ await click(/ניהול$/);await click(/^ניהול משחק$/);
+ await p.locator('.yfm-history > summary').click();
+ await click(/תצוגה לפני שחזור/);
+ const dialog=p.getByRole('dialog');
+ await dialog.getByText('שחזור גרסה 1').waitFor();
+ assert.equal(await p.evaluate(()=>scenario.restore),undefined);
+ await click(/אישור השחזור/);await dialog.waitFor({state:'hidden'});
+ const restored=await p.evaluate(()=>scenario.restore);
+ assert.equal(restored.p_game,mainId);
+ assert.deepEqual(restored.p_teams,{version_id:1,head_id:4,teams:previous});
+ assert.deepEqual(await p.evaluate(()=>testdb.games[0].teams),previous);
+ assert.equal(await p.evaluate(()=>testdb.game_signups.length),12);
 });
 
 test('a private choice from the player profile reaches the draw only as an anonymous tiebreaker',async t=>{

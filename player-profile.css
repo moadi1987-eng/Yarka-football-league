@@ -124,6 +124,11 @@
 .yfp-counts { margin: 14px 0; color: var(--yfp-muted); }
 .yfp-counts strong { display: block; font-size: 26px; font-weight: 900; line-height: 1.2; color: #fafaf9; }
 .yfp-counts div:first-child strong { color: var(--yfp-accent); }
+.yfp-reliability-score { color: var(--yfp-accent); font-size: 28px; font-weight: 900; }
+.yfp-reliability .yfp-counts { grid-template-columns: 1fr 1fr 1.5fr; font-size: 14px; }
+.yfp-reliability .yfp-counts > div { padding-inline: 5px; }
+.yfp-reliability li + li { border-top: 1px solid var(--yfp-line); }
+.yfp-reliability .yfp-status[data-state="cancelled"] { color: #fde68a; background: #403317; }
 .yfp-rates { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 9px; }
 .yfp-ratio { background: #10110f; padding: 10px 13px; border-radius: 10px; font-weight: 700; }
 .yfp-ratio bdi { font-size: 18px; }

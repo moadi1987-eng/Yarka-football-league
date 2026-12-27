@@ -4,6 +4,14 @@ A Hebrew, right-to-left site for court reservations and futsal attendance. Verce
 
 ## Match operations
 
+Open מרכז המשימות at the top of ניהול for outstanding approvals, substitute confirmations, lineups ready to draw, missing attendance, team assignments and unapproved reports. Each row links to the relevant section. The badge counts task groups and each row shows its own workload. The queue checks 30 days back and 35 days ahead, including older matches with pending reports. It refreshes once a minute while visible and on focus, reconnection or manual refresh.
+
+השלמת ניהול המשחק awards 20% each for opening, closing, the lineup or actual assignments, marking the roster, and finishing reviews. The final step requires the 24-hour reporting window to have expired, all roster attendance marked, every attendee assigned and all submitted eligible reports approved. Optional missing submissions do not block completion. Subsequent corrections can reopen tasks.
+
+From kickoff, נוכחות → סמן שכולם הגיעו records only the unmarked starting roster in one transaction. Existing marks and waiting substitutes are preserved. If the roster changed, check the refreshed list before retrying. Individual corrections remain available. The manager-only מדד אמינות uses attendance among completed games with a recorded outcome. Roster withdrawals and manager removals are shown together and separately from the attendance percentage. It has no impact on ratings or team balance.
+
+After the scheduled finish, open סיכום המשחק לוואטסאפ below the match to preview approved goals, assists, saves, leaders including ties, and team wins. The preview identifies partial data. The site rechecks the data before sharing or copying. The manager chooses a group and confirms sending in WhatsApp.
+
 Under ניהול, open בחירת משחק to see dates from newest to oldest. Finished games turn light green at the scheduled end in Israel time. The default selects a live game, then a game still within its 24-hour reporting window, then the nearest upcoming date. A manually selected date and expanded groups survive a reload. Opening a booking or member alert expands the relevant group.
 
 כל המשחקים והוספת משחק opens the overview, including creation, league-wide approvals, ratings and players. The overview starts with the two closest fixtures in descending order. Expand future dates above them or previous games below. Recurring settings are under משחקים קבועים.
@@ -26,7 +34,23 @@ Once each team can have at least one player, the manager can preview and share a
 
 Under ניהול המשחק, open עריכת חלוקה to swap two players on different teams. ביטול החלפה reverses the last swap. Closing discards the draft. שמירת השינויים publishes the changes without drawing new teams or changing the opener, registration or bench order.
 
-Each match retains one previous published lineup from the first edit or removal after the lineup history migration. Choose שחזור החלוקה האחרונה to preview that version, then אישור השחזור to republish it. A restore over a published draw keeps the replaced version for undo. The active players and team count must still match. Both edit and restore reject stale changes from another device. Recorded attendance assignments remain separate. Deploy `20261225100000_lineup_history.sql` before the matching UI.
+Each match retains up to ten previous published lineups. Open קבוצות → היסטוריית חלוקות to preview an older version or use שחזור החלוקה האחרונה for the latest one. אישור השחזור republishes the selected version and saves the displaced draw. A version with a different roster or team count is view-only. Concurrent edits are rejected. The migration imports the previous undo point when available. Recorded attendance assignments remain separate.
+
+### Daily league data recovery
+
+Apply the four 20261227 migrations in filename order after the attendance alerts migration. The last migration takes the first snapshot and schedules `yarka-private-snapshot` daily at 01:20 UTC via pg_cron. It keeps 30 days of snapshots in the same Supabase project. Check the latest capture in מרכז המשימות. A gap of more than 26 hours is flagged. The snapshot includes 18 application tables. Auth accounts, device tokens, admin permissions and schema definitions are outside its scope. Keep a separate off-project backup for project-wide loss.
+
+Use a privileged database session to stage an older snapshot. The example verifies row counts and discards temporary tables without changing live data.
+
+```sql
+begin;
+select id,saved_at from league_safety.snapshots order by saved_at desc;
+select * from league_safety.stage((select max(id) from league_safety.snapshots));
+select count(*) from pg_temp.restore_games;
+rollback;
+```
+
+For recovery, select the snapshot ID taken before the incident and compare the relevant rows in the same transaction. Use the manager tools to restore a lineup when possible. Review foreign keys, trigger side effects and identity sequences before selectively restoring other rows. Replaying every table into the live schema can create duplicate alerts or trigger lineup changes.
 
 Each new draw selects two different teams at random to play first. All three possible pairings have equal chances with three teams, as do all six with four. The preview, public card, WhatsApp text and image show the same opening match. Swapping players keeps the opening pair. ערבב מחדש draws again. Saving stores `opens_match: true` on those two teams in the existing lineup. Reopening a saved lineup never rerolls the pair. Older lineups without an opening draw stay unchanged.
 

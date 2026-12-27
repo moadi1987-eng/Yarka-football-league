@@ -22,7 +22,7 @@ const swap = (teams,a=0,b=1) => {
 };
 const json = value => value === null ? null : JSON.stringify(value);
 
-test('manager edits and single-step lineup recovery', async t => {
+test('manager edits and lineup recovery', async t => {
   const db = new PGlite();
   t.after(()=>db.close());
   // Keep expected SQL errors from aborting the rest of the same scenario.
@@ -44,6 +44,9 @@ test('manager edits and single-step lineup recovery', async t => {
   const queue = game => rows('select * from game_signups where game_id=$1 order by queue_no',[game]);
   const publish = (game,teams) => db.query('update games set teams=$2 where id=$1 and teams is null',[game,json(teams)]);
   const previous = game => scalar('admin_previous_lineup($1)',[game]);
+  const versions = game => scalar('admin_lineup_versions($1)',[game]);
+  const restore = (game,expected,version) =>
+    scalar('admin_restore_lineup_version($1,$2,$3)',[game,json(expected),json(version)]);
   const change = (game,action,expected,teams=null) =>
     scalar('admin_change_lineup($1,$2,$3,$4)',[game,action,json(expected),json(teams)]);
   const original = draw([6,6,6]), edited = swap(original);
@@ -86,6 +89,11 @@ test('manager edits and single-step lineup recovery', async t => {
   await db.exec(`alter default privileges grant all on tables to anon,authenticated;
     alter default privileges grant all on functions to anon,authenticated;`);
   await db.exec(sql('20261225100000_lineup_history'));
+  // Simulate a last-undo point already present before the multi-version release.
+  const legacyGame = id(103);
+  await db.query('insert into games(id,max_players) values($1,18)', [legacyGame]);
+  await db.query('insert into league_lineup_history(game_id,teams) values ($1,$2)',[legacyGame,json(edited)]);
+  await db.exec(sql('20261227120000_lineup_versions'));
 
   const check = (name,run) => t.test(name, async () => {
     await db.exec('begin');
@@ -112,6 +120,55 @@ test('manager edits and single-step lineup recovery', async t => {
     assert.deepEqual(await queue(game),before);
   });
 
+  await check('one-step history migrates without fabricated dates or an unsafe restore',async () => {
+    assert.deepEqual(await versions(game),[]);
+    assert.deepEqual(await versions(legacyGame),[
+      {version_id:1,head_id:1,saved_at:null,teams:edited,can_restore:false}
+    ]);
+    assert.deepEqual(await previous(legacyGame),{teams:edited,can_restore:false});
+  });
+
+  await check('the ten most recent snapshots are per game, ordered, restorable and undoable',async () => {
+    const before=await queue(game);
+    const draws=[original];
+    for(let i=0;i<12;i++) {
+      const next=structuredClone(draws[i]);
+      const a=next[0].players,b=next[i<6?1:2].players;
+      [a[i%6],b[i%6]]=[b[i%6],a[i%6]];
+      await change(game,'edit',draws[i],next);
+      draws.push(next);
+    }
+    const list=await versions(game);
+    assert.deepEqual(list.map(v=>v.version_id),[12,11,10,9,8,7,6,5,4,3]);
+    assert.deepEqual(list.map(v=>v.teams),draws.slice(2,12).reverse());
+    assert.ok(list.every(v=>v.head_id===12 && v.can_restore && Number.isFinite(Date.parse(v.saved_at))));
+    assert.deepEqual(await versions(other),[]);
+    assert.equal(await restore(game,draws[12],list.at(-1)),true);
+    assert.deepEqual(await current(game),draws[2]);
+    assert.deepEqual((await previous(game)).teams,draws[12]);
+    assert.deepEqual((await versions(game))[0].teams,draws[12]);
+    await change(game,'restore',draws[2],draws[12]);
+    assert.deepEqual(await current(game),draws[12]);
+    assert.deepEqual(await queue(game),before);
+  });
+
+  await check('stale devices, changed previews, concurrent clears and mismatched game IDs fail safely',async () => {
+    await change(game,'edit',original,edited);
+    const [old]=await versions(game);
+    await assert.rejects(restore(game,null,old),stale);
+    await assert.rejects(restore(game,edited,{...old,teams:swap(original,0,2)}),stale);
+    await assert.rejects(restore(game,edited,{...old,version_id:99}),stale);
+    await assert.rejects(restore(other,null,old),stale);
+    await change(game,'clear',edited);
+    await assert.rejects(restore(game,null,old),stale);
+    assert.equal(await current(game),null);
+    const [,first]=await versions(game);
+    await restore(game,null,first);
+    assert.deepEqual(await current(game),original);
+    assert.deepEqual((await versions(game)).map(v=>v.teams),[edited]);
+    await assert.rejects(restore(game,original,first),invalid);
+  });
+
   await check('a first publication, clear and recovery work for unequal four-team sizes',async () => {
     const fourTeams = draw([6,6,5,5]), next = swap(fourTeams,0,3);
     await publish(other,fourTeams);
@@ -136,17 +193,23 @@ test('manager edits and single-step lineup recovery', async t => {
     await publish(other,raw);
     await db.query('update games set teams=null where id=$1',[other]);
     assert.deepEqual(await previous(other),{teams:legacy,can_restore:true});
+    assert.deepEqual((await versions(other))[0].teams,legacy);
     await change(other,'restore',null,legacy);
     assert.deepEqual(await current(other),legacy);
   });
 
   await check('only a manager can read or use history, nobody can modify the backup directly',async () => {
     await change(game,'clear',original);
+    const [saved]=await versions(game);
     for (const [n,userRole] of [[99,'anon'],[0,'authenticated'],[1,'authenticated'],[99,'authenticated']]) {
       await role(n,userRole);
       await assert.rejects(rows('select * from league_lineup_history'),denied);
       await assert.rejects(rows('delete from league_lineup_history'),denied);
+      await assert.rejects(rows('select * from league_lineup_versions'),denied);
+      await assert.rejects(rows('delete from league_lineup_versions'),denied);
       if (n!==99 || userRole==='anon') {
+        await assert.rejects(versions(game),denied);
+        await assert.rejects(restore(game,null,saved),denied);
         await assert.rejects(previous(game),denied);
         await assert.rejects(change(game,'restore',null,original),denied);
         await assert.rejects(rows('update games set teams=$2 where id=$1',[game,json(original)]),denied);
@@ -195,6 +258,9 @@ test('manager edits and single-step lineup recovery', async t => {
     assert.equal(after.at(-1).player_id,id(19));
     assert.equal(await current(game),null);
     assert.deepEqual(await previous(game),{teams:original,can_restore:false});
+    const [mismatch]=await versions(game);
+    assert.equal(mismatch.can_restore,false);
+    await assert.rejects(restore(game,null,{...mismatch,can_restore:true}),invalid);
     await assert.rejects(change(game,'restore',null,original),invalid);
     assert.equal(await current(game),null);
     assert.deepEqual(await queue(game),after);
@@ -206,6 +272,7 @@ test('manager edits and single-step lineup recovery', async t => {
       await db.exec(`reset role; update games set max_players=${size} where id='${game}'`);
       await role();
       assert.equal((await previous(game)).can_restore,size===18);
+      assert.equal((await versions(game))[0].can_restore,size===18);
       if (size===24) await assert.rejects(change(game,'restore',null,original),invalid);
     }
     assert.equal(await change(game,'restore',null,original),true);
@@ -234,6 +301,8 @@ test('manager edits and single-step lineup recovery', async t => {
       await role();
       await assert.rejects(change(game,'edit',original,edited),invalid);
       await assert.rejects(change(game,'clear',original),invalid);
+      await assert.rejects(versions(game),invalid);
+      await assert.rejects(restore(game,original,{}),invalid);
       assert.deepEqual(await current(game),original);
     }
   });
