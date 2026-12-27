@@ -173,3 +173,118 @@ test('official wins and report audit share an authorized match snapshot',async t
     }finally{await db.exec('rollback');}
   });
 });
+
+test('manager completion is private and only covers the current version of each inbox row',async t=>{
+  const db=new PGlite();
+  t.after(()=>db.close());
+  await setup(db);
+  await db.exec(sql('20261227153000_task_completion'));
+  const second=id(97),future=id(105);
+  await db.exec(`
+    insert into auth.users values ('${second}',now(),null,false);
+    insert into league_rating_admins values ('${second}');
+    insert into members values ('${id(50)}','pending'),('${id(51)}','pending');
+    insert into registrations values ('${id(52)}','pending');
+    insert into players(id,full_name,status) values ('${id(53)}','New player','pending');
+    insert into games(id,game_date,start_time,end_time,max_players,status)
+      values ('${future}',current_date+3,'08:00','10:00',3,'open');
+    insert into game_signups(game_id,player_id) select '${future}',id from players where status='approved' order by id;
+    insert into league_promotions values ('${id(54)}','${future}','${id(1)}',null);
+    delete from league_attendance where game_id='${game}' and player_id='${id(4)}';
+    update league_attendance set team_no=null where game_id='${game}' and player_id='${id(3)}';
+  `);
+  const role=(user=manager)=>db.exec(`reset role;set request.jwt.claim.sub='${user}';set role ${user?'authenticated':'anon'}`);
+  const scalar=async(expr,args=[])=>(await db.query('select '+expr+' as result',args)).rows[0].result;
+  const feed=()=>scalar('admin_match_tasks()');
+  const focus=()=>scalar('admin_match_tasks($1)',[game]);
+  const task=async(kind,gameId=null)=>(await feed()).tasks.find(v=>v.kind===kind && v.game_id===gameId);
+  const save=({game_id,kind,version},done=true)=>scalar('admin_set_task_done($1,$2,$3,$4)',[game_id,kind,version,done]);
+  const change=async stmt=>{await db.exec('reset role;'+stmt);await role()};
+
+  await t.test('anonymous users and ordinary players cannot read or acknowledge tasks',async()=>{
+    for(const user of ['',id(98),manager]){
+      await role(user);
+      await assert.rejects(scalar('league_task_feed(null)'),denied);
+      await assert.rejects(db.query('select * from league_task_completions'),denied);
+      await assert.rejects(db.query('delete from league_task_completions'),denied);
+      if(user===manager)continue;
+      await assert.rejects(feed(),denied);
+      await assert.rejects(save({game_id:null,kind:'member',version:'invalid'}),denied);
+    }
+  });
+
+  await t.test('all nine kinds can be completed without changing approvals, requests, or progress',async()=>{
+    await scalar('admin_update_rounds($1,0,\'add\',$2)',[game,{a:1,b:2,ga:2,gb:0,winner:1}]);
+    const before=await feed();
+    assert.deepEqual(new Set(before.tasks.map(v=>v.kind)),new Set([
+      'booking','member','player','confirmations','lineup','unmarked','unassigned','pending','results_pending'
+    ]));
+    assert.ok(before.tasks.every(v=>!v.done && v.version && 'game_id' in v));
+    for(const entry of before.tasks)assert.equal(await save(entry),true);
+    const after=await feed();
+    assert.deepEqual(after.matches,before.matches);
+    assert.deepEqual(after.requests,before.requests);
+    assert.deepEqual(after.tasks,before.tasks.map(v=>({...v,done:true})));
+    assert.equal('tasks' in await focus(),false);
+    await role(second);
+    assert.deepEqual((await feed()).tasks,before.tasks);
+    await role();
+    assert.deepEqual((await feed()).tasks,after.tasks);
+  });
+
+  await t.test('retries and reopening affect only the selected row, including a null game key',async()=>{
+    const member=await task('member'), report=await task('pending',prior);
+    for(const entry of [member,report]){
+      for(const next of [true,false,false,true]){
+        assert.equal(await save(entry,next),true);
+        assert.equal((await task(entry.kind,entry.game_id)).done,next);
+        assert.equal((await task('pending',oldPending)).done,true);
+      }
+    }
+    await assert.rejects(save({...member,kind:'booking'}),stale);
+    await assert.rejects(save({...report,game_id:oldPending}),stale);
+    await assert.rejects(save({...report,version:null}),stale);
+    await assert.rejects(save(report,null),{code:'22023'});
+  });
+
+  await t.test('equal totals cannot conceal a replacement request or corrected report',async()=>{
+    const before=await feed(),member=await task('member'),report=await task('pending',prior);
+    await change(`
+      update members set status='approved' where id='${id(51)}';
+      insert into members values ('${id(55)}','pending');
+      update league_match_reports set goals=4,revision=revision+1 where game_id='${prior}' and not approved;
+    `);
+    const after=await feed();
+    assert.deepEqual(after.requests,before.requests);
+    assert.deepEqual(after.matches,before.matches);
+    assert.deepEqual(after.tasks.filter(v=>!v.done).map(v=>v.kind).sort(),['member','pending']);
+    await assert.rejects(save(report),stale);
+    await assert.rejects(save(member,false),stale);
+    await save(await task('member'));
+    await save(await task('pending',prior));
+    assert.ok((await feed()).tasks.every(v=>v.done));
+  });
+
+  await t.test('roster rotation, draft scores and disappearing tasks invalidate stale actions',async()=>{
+    const lineup=await task('lineup',future),promo=await task('confirmations',future),sheet=await task('results_pending',game);
+    await change(`
+      update game_signups set queue_no=default where game_id='${future}' and player_id='${id(2)}';
+      update league_promotions set confirmed_at=now() where game_id='${future}';
+    `);
+    await scalar('admin_update_rounds($1,1,\'add\',$2)',[game,{a:1,b:3,ga:1,gb:0,winner:1}]);
+    assert.equal((await task('lineup',future)).done,false);
+    assert.equal(await task('confirmations',future),undefined);
+    assert.equal((await task('results_pending',game)).done,false);
+    for(const entry of [lineup,promo,sheet])await assert.rejects(save(entry),stale);
+  });
+
+  await t.test('cancelling a published draw resurfaces the task even with an identical roster',async()=>{
+    const entry=await task('lineup',future),teams=[1,3,4].map(n=>({players:[{id:id(n)}]}));
+    await save(entry);
+    await change(`update games set teams='${JSON.stringify(teams)}' where id='${future}'`);
+    assert.equal(await task('lineup',future),undefined);
+    await change(`update games set teams=null where id='${future}'`);
+    assert.equal((await task('lineup',future)).done,false);
+    await assert.rejects(save(entry),stale);
+  });
+});

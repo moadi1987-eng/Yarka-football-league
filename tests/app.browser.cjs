@@ -36,7 +36,17 @@ async rpc(name,args){
    if(!state.admin)return {error:{code:'42501'}};
    if(state.tasksFailed)return {error:{code:'503'}};
    const matches=(state.tasks||[]).filter(g=>!args.p_game||args.p_game===g.id);
-   return {data:structuredClone({matches,requests:state.requests||[]})};
+   return {data:structuredClone(args.p_game?{matches}:{matches,requests:state.requests||[],tasks:state.taskRows||[]})};
+ }
+ if(name==='admin_set_task_done'){
+   if(!state.admin)return {error:{code:'42501'}};
+   (state.taskWrites??=[]).push(structuredClone(args));
+   if(state.taskWriteFails)return {error:{code:'503'}};
+   const task=state.taskRows?.find(r=>r.kind===args.p_kind&&r.game_id===args.p_game);
+   if(!task||task.version!==args.p_version)return {error:{code:'40001'}};
+   task.done=args.p_done;
+   sessionStorage.setItem('mock-task-rows',JSON.stringify(state.taskRows));
+   return {data:true};
  }
  if(name==='admin_snapshot_status')return {data:{latest:'2026-12-27T01:20:00Z',fresh:true}};
  if(name==='admin_match_digest')return {data:state.digest};
@@ -1481,6 +1491,94 @@ test('a manager can edit or restore a published lineup on a phone without redraw
  assert.equal(await p.evaluate(()=>scenario.lineupChoices),undefined);
  assert.equal(await card.locator('.yfm-reserves li').count(),2);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+});
+
+test('manager task completion persists across reload, reopens on demand and leaves match data alone',async t=>{
+ const [p,click]=await reloadPage(t,true);
+ await p.setViewportSize({width:320,height:750});
+ await p.clock.setFixedTime(new Date('2026-12-27T13:00:00Z'));
+ await p.addInitScript(()=>{
+   window.benchFixture=(state,db)=>{
+     const game=db.games[0];
+     Object.assign(game,{game_date:'2026-12-26',start_time:'08:00',end_time:'10:00',status:'closed'});
+     state.tasks=[{...game,drawn:true,opened:true,closed:true,started:true,ended:true,expired:true,
+       roster:12,unmarked:8,present:4,unassigned:0,pending:2,reported:2}];
+     state.taskRows=JSON.parse(sessionStorage.getItem('mock-task-rows'))||[
+       {kind:'unmarked',game_id:game.id,version:'a'.repeat(32),done:false},
+       {kind:'pending',game_id:game.id,version:'b'.repeat(32),done:false}
+     ];
+   };
+ });
+ await p.reload();
+ await click(/ניהול$/);await click(/מרכז המשימות/);
+ const tasks=p.locator('.yt-center'),finished=tasks.locator('.yt-completed');
+ const finish=tasks.locator('.yt-item[data-kind=pending] .yt-finish').filter({hasText:'סיום משימה'});
+ await finish.waitFor();
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await finish.click();
+ await finished.locator('summary').filter({hasText:/משימות שהסתיימו/}).waitFor();
+ await tasks.getByText('משימה אחת',{exact:true}).waitFor();
+ assert.deepEqual(await p.evaluate(()=>scenario.taskWrites),[
+   {p_game:mainId,p_kind:'pending',p_version:'b'.repeat(32),p_done:true}
+ ]);
+ assert.deepEqual(await p.evaluate(()=>[scenario.tasks[0].pending,scenario.tasks[0].unmarked,!!scenario.bulk,
+   scenario.updates.length,scenario.writes.length,!!scenario.checked]),[2,8,false,0,0,false]);
+ await tasks.locator('.yt-set').getByText('60%',{exact:true}).first().waitFor();
+ await p.reload();
+ await tasks.getByText('משימה אחת',{exact:true}).waitFor();
+ await finished.locator('summary').click();
+ const undo=finished.locator('.yt-item[data-kind=pending] .yt-finish').filter({hasText:'פתיחה מחדש'});
+ await undo.waitFor();
+ assert.equal(await p.evaluate(()=>scenario.taskWrites?.length||0),0);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await undo.click();
+ await finish.waitFor();
+ await tasks.getByText('2 משימות',{exact:true}).waitFor();
+ assert.deepEqual(await p.evaluate(()=>scenario.taskWrites),[
+   {p_game:mainId,p_kind:'pending',p_version:'b'.repeat(32),p_done:false}
+ ]);
+ await tasks.locator('.yt-item[data-kind=unmarked] .yt-action').click();
+ await p.locator('#game-'+mainId+' .yfm-panes [aria-pressed=true]').filter({hasText:'נוכחות'}).waitFor();
+});
+
+test('manager task completion rejects stale versions and failed writes and resurfaces replacement requests',async t=>{
+ const [p,click]=await reloadPage(t,true);
+ await p.evaluate(()=>{
+   scenario.requests=[{kind:'player',total:1,target:'p1'}];
+   scenario.taskRows=[{kind:'player',game_id:null,version:'a'.repeat(32),done:false}];
+ });
+ await click(/ניהול$/);await click(/מרכז המשימות/);
+ const tasks=p.locator('.yt-center');
+ const finish=tasks.locator('.yt-item[data-kind=player] .yt-finish').filter({hasText:'סיום משימה'});
+ await finish.waitFor();
+ await p.evaluate(()=>{scenario.taskWriteFails=true});
+ await finish.click();
+ await tasks.getByRole('alert').filter({hasText:/לא התקבל אישור/}).waitFor();
+ assert.equal(await p.evaluate(()=>scenario.taskRows[0].done),false);
+ await p.evaluate(()=>{
+   scenario.taskWriteFails=false;
+   scenario.requests[0].target='p2';
+   scenario.taskRows[0].version='b'.repeat(32);
+ });
+ await finish.click();
+ await tasks.getByRole('alert').filter({hasText:/פרטי המשימה השתנו/}).waitFor();
+ assert.equal(await p.evaluate(()=>scenario.taskWrites[1].p_version),'a'.repeat(32));
+ assert.equal(await p.evaluate(()=>scenario.taskRows[0].done),false);
+ await click(/רענון משימות/);
+ await finish.click();
+ await tasks.locator('.yt-completed summary').waitFor();
+ await tasks.getByText('אין משימות פתוחות',{exact:true}).waitFor();
+ assert.deepEqual(await p.evaluate(()=>scenario.taskWrites[2]),
+   {p_game:null,p_kind:'player',p_version:'b'.repeat(32),p_done:true});
+ await p.evaluate(()=>{
+   scenario.requests[0].target='p3';
+   Object.assign(scenario.taskRows[0],{version:'c'.repeat(32),done:false});
+ });
+ await click(/רענון משימות/);
+ await finish.waitFor();
+ await tasks.getByText('משימה אחת',{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>scenario.taskWrites.length),3);
+ assert.equal(await p.evaluate(()=>scenario.updates.length+scenario.writes.length),0);
 });
 
 test('manager tasks route to the correct match, bulk attendance updates progress and the WhatsApp summary is opt-in',async t=>{

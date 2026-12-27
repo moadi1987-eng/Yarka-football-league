@@ -6,6 +6,10 @@ A Hebrew, right-to-left site for court reservations and futsal attendance. Verce
 
 Open מרכז המשימות at the top of ניהול for outstanding approvals, substitute confirmations, lineups ready to draw, missing attendance, team assignments and unapproved reports. Each row links to the relevant section. The badge counts task groups and each row shows its own workload. The queue checks 30 days back and 35 days ahead, including older matches with pending reports. It refreshes once a minute while visible and on focus, reconnection or manual refresh.
 
+Use סיום משימה to mark the whole current row complete for your manager account across devices. Find it under משימות שהסתיימו and select פתיחה מחדש to undo. Once the underlying work is resolved the row disappears from both lists. New or changed work can reopen the row even when the count is unchanged. The badge counts only open rows. Completion leaves approvals, reports, attendance, notifications and game progress unchanged.
+
+Apply `20261227153000_task_completion.sql` after the round operations migration and before publishing the task buttons. Personal task markers live outside the league data snapshots.
+
 השלמת ניהול המשחק awards 20% each for opening, closing, the lineup or actual assignments, marking the roster, and finishing reviews. The final step requires the 24-hour reporting window to have expired, all roster attendance marked, every attendee assigned and all submitted eligible reports approved. Optional missing submissions do not block completion. Subsequent corrections can reopen tasks.
 
 From kickoff, נוכחות → סמן שכולם הגיעו records only the unmarked starting roster in one transaction. Existing marks and waiting substitutes are preserved. If the roster changed, check the refreshed list before retrying. Individual corrections remain available. The manager-only מדד אמינות uses attendance among completed games with a recorded outcome. Roster withdrawals and manager removals are shown together and separately from the attendance percentage. It has no impact on ratings or team balance.
