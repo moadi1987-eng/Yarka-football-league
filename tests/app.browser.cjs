@@ -86,8 +86,30 @@ async rpc(name,args){
    state.teamPeerCalls=(state.teamPeerCalls||0)+1;
    return {error:{message:'Team sharing must not depend on a second rating source'}};
  }
+ if(name==='admin_rounds'){
+   state.roundReads=(state.roundReads||0)+1;
+   return {data:{game_id:args.p_game,team_count:3,rounds:[],queue:[1,2,3],revision:0,finalized:false,started:true,ended:true}};
+ }
+ if(name==='admin_report_context'){
+   if(!state.admin)return {error:{code:'42501'}};
+   const rows=(await this.rpc('admin_match_win_review')).data.filter(r=>r.game_id===args.p_game);
+   return {data:{rows,team_count:3,rounds:[],finalized:false,history:{},elapsed_minutes:120,duration_minutes:120,
+     unmarked:state.reviewRows?0:2,token:['v',1],...state.auditData}};
+ }
+ if(name==='admin_checked_report'){
+   if(!state.admin)return {error:{code:'42501'}};
+   state.checked=args;
+   if(state.reviewRows){
+     const row=state.reviewRows.find(r=>r.player_id===args.p_player && r.game_id===args.p_game);
+     row.approved=true;row.revision++;
+     return {data:{id:args.p_player}};
+   }
+   const {p_token,...rest}=args;
+   return this.rpc('league_save_report',{...rest,p_admin:true,p_access:null});
+ }
  if(name==='admin_match_win_review'){
    if(!state.admin)return {error:{code:'42501'}};
+   if(state.reviewRows)return {data:structuredClone(state.reviewRows)};
    const g=state.history?.[0];
    return {data:g?.report?[{player_id:state.member.id,full_name:state.member.full_name,...g,...g.report,
      team_no:1,team_count:3,conflict:false,team_wins:g.report.wins,approved_wins:g.report.approved?g.report.wins:null,
@@ -840,6 +862,46 @@ async function reloadPage(t,manager=false){
  await p.goto(base);await p.waitForFunction(()=>!!window.scenario?.userEvent);
  return [p,pattern=>p.getByRole('button',{name:pattern}).first().click()];
 }
+
+test('automatic report audit needs no live scores and checks again before accepting an anomaly',async t=>{
+ const [p,click]=await reloadPage(t,true);
+ await p.setViewportSize({width:340,height:820});
+ await p.clock.setFixedTime(new Date('2026-12-26T13:00:00Z'));
+ await p.evaluate(()=>{
+   const g=testdb.games[0];testdb.games=[g];
+   Object.assign(g,{game_date:'2026-12-26',start_time:'08:00',end_time:'10:00',status:'closed'});
+   scenario.reviewRows=testdb.players.slice(0,12).map((r,i)=>({
+     player_id:r.id,full_name:r.full_name,game_id:g.id,game_date:g.game_date,start_time:g.start_time,
+     team_no:Math.floor(i/4)+1,team_count:3,conflict:false,team_wins:1,approved_wins:null,
+     goals:i===0?7:0,assists:0,wins:1,saves:i===0?11:0,revision:1,snapshot:'test',approved:false
+   }));
+   scenario.auditData={history:{p0:{n:5,saves:1}}};
+ });
+ await click(/ניהול$/);await click(/^ניהול משחק$/);await click(/^דיווחים$/);
+ await p.locator('.yl-audit').getByText(/אומדן של 3/).waitFor();
+ const team=p.locator('.yl-review-team[data-team="1"]');
+ await p.locator('.yl-check-links').getByRole('button',{name:/קבוצה ג.*לא נמצאה סתירה/}).click();
+ assert.equal(await p.evaluate(()=>document.activeElement.dataset.team),'3');
+ await p.locator('.yl-check-links').getByRole('button',{name:/קבוצה א.*סתירה בנתונים/}).click();
+ assert.equal(await p.evaluate(()=>document.activeElement.dataset.team),'1');
+ await team.locator('.yl-check[data-level=error]').first().waitFor();
+ await team.getByText(/גבוה מהרגיל.*הצלות/).waitFor();
+ assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ const approve=team.getByRole('button',{name:'אישור הדיווח'}).first();
+ const warnings=[];
+ p.once('dialog',d=>{warnings.push(d.message());return d.dismiss()});
+ await approve.click();
+ await p.locator('.yl-reviews [role=alert]').filter({hasText:/ללא שינוי/}).waitFor();
+ assert.match(warnings[0],/הצלות/);assert.match(warnings[0],/דווחו 7/);
+ assert.equal(await p.evaluate(()=>!!scenario.checked),false);
+ p.once('dialog',d=>d.accept());await approve.click();
+ await p.waitForFunction(()=>scenario.reviewRows[0].approved);
+ assert.deepEqual(await p.evaluate(()=>scenario.checked.p_token),['v',1]);
+ assert.equal(await p.evaluate(()=>scenario.roundReads||0),0);
+ await p.locator('.yrb-optional > summary').click();
+ await p.waitForFunction(()=>scenario.roundReads===1);
+ await p.locator('.yrb-standings').waitFor();
+});
 
 test('manager date list runs newest to oldest, marks only finished games and keeps all tools accessible',async t=>{
  const [p,click]=await reloadPage(t,true);

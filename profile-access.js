@@ -11,8 +11,13 @@
     const fail=(code,message)=>Object.assign(new Error(message),{code});
     let timer;
     try {
+      const checked=params.p_admin && window.LeagueReportAudit;
+      if(params.p_admin && !checked && document.querySelector('script[src="/report-audit.js"]'))
+        throw fail('audit','בדיקת הדיווחים לא נטענה. רעננו את העמוד.');
+      const args=checked?await checked.prepare(db,params.p_player,game,stats):
+        {...params,p_game:game.game_id,p_revision:game.report?.revision??0,p_stats:stats};
       const response=await Promise.race([
-        db.rpc('league_save_report',{...params,p_game:game.game_id,p_revision:game.report?.revision??0,p_stats:stats}),
+        db.rpc(checked?'admin_checked_report':'league_save_report',args),
         new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error()),15000);})
       ]);
       const {error,data}=response;
@@ -25,7 +30,7 @@
       if(error||data?.id!==params.p_player)throw new Error();
       return data;
     } catch(error) {
-      if(['40001','22023','42501','P2401','P2402','P2502'].includes(error?.code))throw error;
+      if(['audit','cancelled','40001','22023','42501','P2401','P2402','P2502'].includes(error?.code))throw error;
       throw fail('network','לא התקבל אישור שמירה. רעננו את הדיווחים ובדקו את הנתונים.');
     } finally { clearTimeout(timer); }
   };

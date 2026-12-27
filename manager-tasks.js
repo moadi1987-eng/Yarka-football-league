@@ -47,7 +47,7 @@
     // A closed report window with zero submissions needs no invented scores.
     const marked=g.started && !g.unmarked;
     const assigned=g.drawn || (marked && !g.unassigned);
-    const reviewed=g.expired && marked && !g.unassigned && !g.pending;
+    const reviewed=g.expired && marked && !g.unassigned && !g.pending && !g.results_pending;
     const steps=[
       ['signup','פתיחת ההרשמה',g.opened],
       ['signup','סגירת ההרשמה',g.closed],
@@ -68,6 +68,7 @@
       if(g.unmarked)rows.push(['attendance','נוכחות שטרם סומנה',g.unmarked]);
       if(g.unassigned)rows.push(['reports','שחקנים ללא שיוך לקבוצה',g.unassigned]);
       if(g.pending)rows.push(['reports','דיווחים לאישור',g.pending]);
+      if(g.ended && g.results_pending)rows.push(['reports','לוח תוצאות שטרם אושר',1]);
     }
     return rows;
   }
@@ -143,6 +144,7 @@
       g.started && !g.expired && h('p',null,'אפשר לדווח עד ',clock(g.deadline),' לפי שעון ישראל.'),
       g.unassigned>0 && h('p',null,'שחקנים לשיוך לקבוצה · ',g.unassigned),
       g.pending>0 && h('p',null,'דיווחים לאישור · ',g.pending),
+      g.results_pending && h('p',null,'לוח התוצאות הידני עדיין בטיוטה.'),
       h('button',{type:'button',onClick:retry},'רענון התקדמות'));
   };
 })();

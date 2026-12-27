@@ -829,6 +829,7 @@ window.LeagueMatchUI = function (helpers) {
     const [attempt,setAttempt]=useState(0);
     const [reviews,setReviews]=useState(null);
     const [revision,setRevision]=useState(0);
+    const [board,setBoard]=useState(false);
     const key=JSON.stringify([game.id,started,names(roster),names(waitlist)]);
     const state=check?.key===key ? check.rows : null;
     const refresh=()=>setAttempt(v=>v+1);
@@ -894,7 +895,11 @@ window.LeagueMatchUI = function (helpers) {
       started && h('div',{hidden:active!=='reports'},h(window.LeagueMatchReviews,{
         key:game.id+':'+revision,gameId:game.id,db,onApprove:props.onApprove,onPlayer:props.onOpenPlayer,
         showToast:props.showToast,openByDefault:true,onSummary:setReviews
-      })));
+      }),window.LeagueRoundBoard && h('details',{className:'yrb-optional',onToggle:e=>setBoard(e.currentTarget.open)},
+        h('summary',null,'תיעוד משחקונים ידני (רשות)'),
+        h('p',{className:'yfm-note'},'הבדיקה האוטומטית פועלת לפי דיווחי השחקנים. אפשר לדלג על הלוח הזה.'),
+        board && active==='reports' && h(window.LeagueRoundBoard,{game,db,now,
+          onChanged:()=>{setRevision(n=>n+1);props.onApprove?.();}}))));
   }
 
   function GameCard(props) {

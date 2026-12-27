@@ -9,8 +9,23 @@ window.LeagueMatchDigest = (() => {
     .replace(/(?:\+?\d[ .()–-]*){8,}|\S+@\S+|(?:https?:\/\/|www\.)\S+/gi,' ')
     .replace(/\s+/g,' ').trim() || 'שחקן';
 
+  function officialGoals(scores,wins){
+    // One winner and two participants per round, including scoreless shootouts.
+    if(!Array.isArray(scores) || scores.length!==wins.length || !wins.every(count))throw Error();
+    const rounds=wins.reduce((total,n)=>total+n,0);
+    let games=0,goals=0;
+    scores.forEach((s,i)=>{
+      if(!count(s.played) || !count(s.goals) || s.played>rounds || wins[i]>s.played ||
+          s.goals>s.played+wins[i])throw Error();
+      games+=s.played;
+      goals+=s.goals;
+    });
+    if(!rounds || games!==rounds*2 || goals>rounds*3)throw Error();
+    return goals;
+  }
+
   function preview(data) {
-    const {game_date,start_time,present,unmarked,unassigned,pending,approved,stats,wins}=data;
+    const {game_date,start_time,present,unmarked,unassigned,pending,approved,stats,wins,official,draft}=data;
     if (![present,unmarked,unassigned,pending,approved].every(count) || approved+pending>present ||
         !/^\d{4}-\d\d-\d\d$/.test(game_date) || !/^\d\d:\d\d$/.test(start_time) ||
         !Array.isArray(wins) || ![3,4].includes(wins.length) || !wins.every(n=>n===null || count(n))) throw Error();
@@ -19,25 +34,38 @@ window.LeagueMatchDigest = (() => {
     if (unassigned) notes.push('ללא שיוך לקבוצה · '+unassigned);
     if (pending) notes.push('דיווחים לאישור · '+pending);
     if (present>pending+approved) notes.push('שחקנים שהגיעו וטרם דיווחו · '+(present-pending-approved));
-    if (!approved) return {notes,text:''};
-    if (wins.includes(null)) notes.push('חסרים נתוני ניצחונות לחלק מהקבוצות');
+    if (official!=null && draft) throw Error();
+    const ledgerGoals=official==null?null:officialGoals(official,wins);
+    if (approved && wins.includes(null)) notes.push('חסרים נתוני ניצחונות לחלק מהקבוצות');
+    // Keep unapproved score sheets and internal discrepancies out of the message.
+    const title=official?'תוצאות רשמיות':notes.length?'סיכום ביניים':'סיכום המשחק';
+    if (draft) notes.push('לוח התוצאות טרם אושר. הסיכום מבוסס על דיווחים מאושרים בלבד.');
+    if (!approved && !official) return {notes,text:''};
     const leaders=[],totals=[];
-    for (const [key,label] of categories) {
+    if (official) totals.push('⚽ שערים · '+ledgerGoals);
+    for (const [key,label] of approved?categories:[]) {
       const {total,best,leaders:names}=stats[key];
       if (!count(total) || !count(best) || best>total || !Array.isArray(names) || (best>0)!==(names.length>0)) throw Error();
-      totals.push(label+' · '+total);
+      if (official && key==='goals') {
+        if (total!==ledgerGoals) notes.push('שערים בדיווחים שאושרו · '+total+' לעומת '+ledgerGoals+' בלוח הרשמי');
+      } else {
+        totals.push(label+' · '+total);
+        if (official && key==='assists' && total>ledgerGoals) notes.push('מספר הבישולים שאושרו גבוה ממספר השערים בלוח הרשמי.');
+      }
       if (best) leaders.push(label+' · '+names.map(safeName).join(', ')+' ('+best+')');
     }
     const date=game_date.split('-').reverse().join('/');
     const lines=[
-      '⚽ *ירכא ליג · '+(notes.length?'סיכום ביניים':'סיכום המשחק')+'*',
+      '⚽ *ירכא ליג · '+title+'*',
       '📅 '+date+'  🕒 '+start_time,
-      '', '🏆 *ניצחונות לפי קבוצה*',
-      ...wins.map((n,i)=>teams[i]+' · '+(n===null?'טרם נקבע':n)),
+      '', official?'🏆 *תוצאות לפי קבוצה*':'🏆 *ניצחונות לפי קבוצה*',
+      ...wins.map((n,i)=>teams[i]+' · '+(official?
+        'ניצחונות '+n+' · שערים '+official[i].goals+' · משחקונים '+official[i].played:n===null?'טרם נקבע':n)),
       '', '📊 *נתוני המשחק*', ...totals
     ];
     if (leaders.length) lines.push('', '⭐ *מובילים לפי תחום*', ...leaders);
-    lines.push('', 'לפי הדיווחים שאושרו עד כה.');
+    if (!official) lines.push('', 'לפי הדיווחים שאושרו עד כה.');
+    else if (approved) lines.push('', 'התוצאות והשערים לפי הלוח הרשמי. הנתונים האישיים לפי הדיווחים שאושרו עד כה.');
     return {notes,text:lines.join('\n')};
   }
 
@@ -65,7 +93,7 @@ window.LeagueMatchDigest = (() => {
         const next=preview(data);
         setReport(next);
         if (!action || !next.text) return;
-        if (next.text!==report.text) {
+        if (next.text!==report.text || next.notes.join('|')!==report.notes.join('|')) {
           setMessage('הנתונים השתנו. בדקו את הסיכום המעודכן ולחצו שוב.');
           return;
         }
@@ -104,7 +132,7 @@ window.LeagueMatchDigest = (() => {
     },[]);
     const button=(name,action)=>h('button',{type:'button',disabled:busy,onClick:()=>check(action)},name);
     return h('div',{className:'ymd-body'},
-      report?.notes.length>0 && h('p',{className:'ymd-warning'},'הסיכום חלקי. ',report.notes.join(' • ')),
+      report?.notes.length>0 && h('p',{className:'ymd-warning'},'לבדיקת המנהל · ',report.notes.join(' • ')),
       report && !report.text && h('p',null,'עדיין אין דיווחים מאושרים למשחק הזה.'),
       report?.text && h(window.React.Fragment,null,
         h('textarea',{ref:field,readOnly:true,value:report.text,'aria-label':'תצוגה מקדימה של סיכום המשחק'}),

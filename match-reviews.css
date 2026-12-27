@@ -21,6 +21,23 @@
 .yl-review-summary b{color:#fff}
 .yl-review-warning{color:#ffd095;font-size:.88rem}
 .yl-review-team>p{margin-bottom:6px}
+.yl-audit,.yl-team-check,.yl-check{font-size:.87rem;line-height:1.45;overflow-wrap:anywhere}
+.yl-audit{margin:0 0 12px;padding:12px;border-radius:10px;background:#192820;color:#cad9ce}
+.yl-audit>strong{font-size:1rem;color:#defbaa}
+.yl-audit>p{margin-top:4px}
+.yl-team-check{color:#cad5cd;margin-bottom:8px}
+.yl-check-values{display:flex;flex-wrap:wrap;gap:5px 14px;color:white;font-variant-numeric:tabular-nums}
+.yl-check{--flag:#b3ec90;margin:7px 0;padding:6px 10px;border-inline-start:3px solid var(--flag);border-radius:5px;background:#1b2f21}
+.yl-check[data-level=partial]{--flag:#b7d6ef;background:#162739}
+.yl-check[data-level=warning]{--flag:#ffda8a;background:#342916}
+.yl-check[data-level=error]{--flag:#ffafa5;background:#381e1d}
+.yl-check strong{color:var(--flag)}
+.yl-check p{color:#f3f4ee;margin:2px 0}
+.yl-check strong::before{content:'●';margin-inline-end:6px;font-size:.78em}
+.yl-check-links{display:grid;gap:5px;margin-top:9px}
+.yl-reviews .yl-check-links button{display:flex;gap:6px;align-items:center;justify-content:space-between;flex-wrap:wrap;font-size:.84rem;color:#fff;padding:6px 9px;margin:0}
+.yl-check-links strong{margin-inline-start:auto}
+.yl-review-team{scroll-margin-top:20px}
 .yl-review-body article{border-top:1px solid #394131;padding:9px 0}
 .yl-review-player{flex:1 1 100px;overflow-wrap:anywhere}
 .yl-review-player .yl-review-detail{display:flex;flex-wrap:wrap;column-gap:10px}

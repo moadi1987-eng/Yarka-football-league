@@ -61,10 +61,16 @@ test('finished game drafts refresh before sharing and never forward private fiel
   assert.doesNotMatch(text,/סודי|9111111|0525671234|3\.5|נוכחות|דיווחים לאישור/);
   assert.match(await page.locator('.ymd-warning').innerText(),/דיווחים לאישור · 1/);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.evaluate(()=>{result.data.draft=true;});
+  await copy.click();
+  await page.getByText(/הנתונים השתנו/).waitFor();
+  assert.equal(await page.evaluate(()=>copied),'');
+  assert.match(await page.locator('.ymd-warning').innerText(),/לוח התוצאות טרם אושר/);
+  assert.equal(await draft.inputValue(),text);
   await copy.click();
   assert.equal(await page.evaluate(()=>copied),text);
   await page.evaluate(()=>{
-    Object.assign(result.data,{wins:[1,0,3,2],present:6,unmarked:0,pending:0});
+    Object.assign(result.data,{wins:[1,0,3,2],present:6,unmarked:0,pending:0,draft:false});
   });
   await share.click();
   await page.getByText(/הנתונים השתנו/).waitFor();
@@ -79,7 +85,7 @@ test('finished game drafts refresh before sharing and never forward private fiel
   assert.equal(wa.origin,'https://api.whatsapp.com');
   assert.deepEqual([...wa.searchParams.entries()],[['text',updated]]);
   assert.match(links[0].rel,/noreferrer/);
-  assert.equal(await page.evaluate(()=>calls.length),4);
+  assert.equal(await page.evaluate(()=>calls.length),5);
   await page.evaluate(()=>{result={error:{message:'private'}};});
   await copy.click();
   await page.getByText(/לא ניתן לאמת/).waitFor();
@@ -93,6 +99,42 @@ test('finished game drafts refresh before sharing and never forward private fiel
   await refresh.click();
   await page.getByText(/עדיין אין דיווחים/).waitFor();
   assert.equal(await share.count(),0);
+  await page.evaluate(()=>{
+    // A won a 0–0 shootout against B, then lost 1–2 to C.
+    Object.assign(result.data,{wins:[1,0,1],official:[
+      {goals:1,played:2},{goals:0,played:1},{goals:2,played:1}
+    ]});
+  });
+  await refresh.click();
+  const onlyBoard=await draft.inputValue();
+  assert.match(onlyBoard,/תוצאות רשמיות/);
+  assert.match(onlyBoard,/קבוצה א׳ · ניצחונות 1 · שערים 1 · משחקונים 2/);
+  assert.match(onlyBoard,/קבוצה ב׳ · ניצחונות 0 · שערים 0 · משחקונים 1/);
+  assert.match(onlyBoard,/שערים · 3/);
+  assert.doesNotMatch(onlyBoard,/בישולים|הצלות|מובילים|דיווח|לבדיקת המנהל/);
+  await copy.click();
+  assert.equal(await page.evaluate(()=>copied),onlyBoard);
+  await page.evaluate(()=>{
+    Object.assign(result.data,{approved:1,stats:{
+      goals:{total:2,best:2,leaders:['נועם']},assists:{total:1,best:1,leaders:['נועם']},
+      saves:{total:4,best:4,leaders:['נועם']}
+    }});
+  });
+  await refresh.click();
+  await page.getByText(/לעומת 3 בלוח הרשמי/).waitFor();
+  const boardWithLeaders=await draft.inputValue();
+  assert.match(boardWithLeaders,/שערים · 3/);
+  assert.match(boardWithLeaders,/שערים · נועם \(2\)/);
+  assert.match(boardWithLeaders,/בישולים · 1/);
+  assert.match(boardWithLeaders,/הצלות · 4/);
+  assert.doesNotMatch(boardWithLeaders,/לעומת|לבדיקת המנהל|דיווחים לאישור/);
+  await share.click();
+  assert.equal(new URL(await page.evaluate(()=>links.at(-1).href)).searchParams.get('text'),boardWithLeaders);
+  await page.evaluate(()=>{result.data.official[1].goals=2;});
+  await share.click();
+  await page.getByText(/לא ניתן לאמת/).waitFor();
+  assert.equal(await page.evaluate(()=>links.length),2);
+  assert.equal(await draft.count(),0);
   await page.evaluate(()=>{
     result=()=>new Promise(resolve=>{window.complete=resolve;});
   });

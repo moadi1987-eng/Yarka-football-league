@@ -74,18 +74,49 @@
       || b[0].game_date.localeCompare(a[0].game_date) || b[0].start_time.localeCompare(a[0].start_time));
   }
 
-  function TeamReview({rows,actions}) {
+  const checkState=result=>result.level==='ok' && result.incomplete?'partial':result.level;
+  const checkLabels={error:'סתירה בנתונים',warning:'דורש בדיקה',partial:'נתונים חלקיים',ok:'לא נמצאה סתירה'};
+  function CheckNotes({result,summary=false}){
+    if(!result)return null;
+    const state=checkState(result);
+    if(!summary && state==='ok')return null;
+    return h('div',{className:'yl-check','data-level':state},
+      h('strong',null,checkLabels[state]),result.messages.map((message,i)=>h('p',{key:i},message)));
+  }
+
+  function TeamLinks({groups,audit}){
+    return h('nav',{className:'yl-check-links','aria-label':'מעבר לבדיקת קבוצה'},groups.map(group=>{
+      const id=group[0].team_no??0;
+      const level=audit.byTeam[id]?checkState(audit.byTeam[id]):'partial';
+      return h('button',{key:id,type:'button',className:'yl-check','data-level':level,onClick:e=>{
+        const target=e.currentTarget.closest('.yl-review-game').querySelector('[data-team="'+id+'"]');
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'start'});
+      }},h('span',null,teams[id]),h('strong',null,checkLabels[level]),h('span',{'aria-hidden':true},'↓'));
+    }));
+  }
+
+  function TeamReview({rows,actions,audit}) {
     const {saving,approve,assign,onPlayer}=actions;
     const {team_no,team_count,team_wins,approved_wins,conflict}=rows[0];
+    const check=audit?.byTeam[team_no??0];
     const name=teams[team_no??0];
     const count=rows.filter(row=>row.wins!=null).length;
-    return h('section',{className:'yl-review-team','aria-label':name,'data-team':team_no??0},
+    return h('section',{className:'yl-review-team',tabIndex:-1,'aria-label':name,'data-team':team_no??0},
       h('div',{className:'yl-review-header'},h('strong',null,name),
         h('span',null,'דיווחו ',count,' מתוך ',rows.length)),
+      check && team_no!=null && h('div',{className:'yl-team-check'},
+        h('div',{className:'yl-check-values'},
+          h('span',null,'שערים ',h('b',null,check.goals??'—')),
+          h('span',null,'בישולים ',h('b',null,check.assists??'—')),
+          h('span',null,'ניצחונות ',h('b',null,check.officialWins??team_wins??'—'))),
+        check.officialWins!=null ? h('p',null,'בלוח המאושר · ',check.officialGoals,' שערים · ',winCount(check.officialWins))
+          : check.maxGoals!=null && h('p',null,'לפי אומדן התור · עד ',check.maxPlayed,' משחקונים ועד ',check.maxGoals,' שערים'),
+        h(CheckNotes,{result:check,summary:true})),
       !team_no ? h('p',{className:'yl-review-warning'},'לפני האישור יש לבחור באיזו קבוצה שיחק כל שחקן.')
-        : count>0 && h('div',{className:'yl-review-summary'},
-          conflict && h('strong',{className:'yl-review-warning'},'דיווחים שונים'),
-          h('span',null,'הדיווח הנמוך ביותר ',h('b',null,team_wins)),
+        : (count>0 || approved_wins!=null) && h('div',{className:'yl-review-summary'},
+          conflict && !check && h('strong',{className:'yl-review-warning'},'דיווחים שונים'),
+          team_wins!=null && h('span',null,'הדיווח הנמוך ביותר ',h('b',null,team_wins)),
           h('span',null,'לדירוג של כולם ',h('b',null,approved_wins??'אין אישורים עדיין'))),
       rows.map(row=>h('article',{key:row.player_id,'data-revision':row.revision},
         h('div',{className:'yl-review-header'},
@@ -102,8 +133,9 @@
             onChange:e=>assign(row,Number(e.target.value))},
             !team_no&&h('option',{value:'',disabled:true},'בחירת קבוצה'),
             teams.slice(1,team_count+1).map((label,i)=>h('option',{key:i,value:i+1},label)))),
-        pending(row) && h('dl',null,metrics.map(([key,label])=>h('div',{key},
+        (pending(row)||row.approved) && h('dl',null,metrics.map(([key,label])=>h('div',{key},
           h('dt',null,label),h('dd',null,row[key])))),
+        row.wins!=null && h(CheckNotes,{result:audit?.byPlayer[row.player_id]}),
         pending(row) && h('div',{className:'yl-review-actions'},
           h('button',{type:'button',disabled:!!saving||!team_no,onClick:()=>approve(row)},
             saving===keyOf(row)?'מאשר…':'אישור הדיווח'),
@@ -112,13 +144,39 @@
 
   function GameReview({rows,initialOpen,actions}) {
     const [expanded,setExpanded]=useState(initialOpen);
-    const count=rows.filter(pending).length;
-    const groups=[null,1,2,3,4].map(no=>rows.filter(row=>row.team_no===no)).filter(group=>group.length);
+    const [state,setState]=useState(null);
+    const [attempt,retry]=useState(0);
+    const gameId=rows[0].game_id;
+    const source=actions.source;
+    useEffect(()=>{
+      if(!expanded || !window.LeagueReportAudit)return;
+      let live=true;
+      window.LeagueReportAudit.read(actions.db,gameId).then(context=>{
+        const result=window.LeagueReportChecks.check(context.rows,context);
+        if(live)setState({result,context,source});
+      }).catch(()=>{if(live)setState({failed:true,source});});
+      return ()=>{live=false;};
+    },[expanded,gameId,actions.db,source,attempt]);
+    const fresh=state?.source===source || (rows[0].snapshot && state?.context?.rows[0]?.snapshot===rows[0].snapshot);
+    const audit=fresh?state.result:null;
+    const current=fresh && state.context ? state.context.rows : rows;
+    const count=current.filter(pending).length;
+    const groups=[null,1,2,3,4].map(no=>current.filter(row=>row.team_no===no)).filter(group=>group.length);
     return h('div',{className:'yl-review-game'},
       h('button',{className:'yl-review-toggle',type:'button','aria-expanded':expanded,onClick:()=>setExpanded(!expanded)},
         h('bdi',{dir:'ltr'},date(rows[0])),h('span',null,count?count+' לאישור':'אין ממתינים'),
         h('span',{'aria-hidden':true},expanded?'⌃':'⌄')),
-      expanded && groups.map(group=>h(TeamReview,{key:group[0].team_no??0,rows:group,actions})));
+      expanded && window.LeagueReportAudit && h('div',{className:'yl-audit'},
+        h('strong',null,'בדיקת דיווחים אוטומטית'),
+        fresh && state.failed ? h('p',{role:'alert'},'לא ניתן לבדוק את הנתונים.',
+          h('button',{type:'button',onClick:()=>retry(n=>n+1)},'ניסיון חוזר'))
+          : !audit?h('p',{role:'status'},'בודק דיווחים…'):h(React.Fragment,null,
+            h('p',null,state.context.finalized?'ההשוואה נעשית מול לוח התוצאות שאישרת.'
+              :audit.general.estimatedRounds!=null?'אומדן של '+audit.general.estimatedRounds+' משחקונים לפי הדיווח הנמוך בכל קבוצה. כל ניצחון נספר פעם אחת.'
+              :'כדי לאמוד את מספר המשחקונים דרוש לפחות דיווח אחד מכל קבוצה.'),
+            h('p',null,'דיווח חסר אינו אפס. פער קבוצתי אינו מזהה מי טעה.'),
+            h(CheckNotes,{result:audit.general}),h(TeamLinks,{groups,audit}))),
+      expanded && groups.map(group=>h(TeamReview,{key:group[0].team_no??0,rows:group,actions,audit})));
   }
 
   // An identity change resets rows, errors and expanded groups together. A late
@@ -153,7 +211,7 @@
         showToast(success);
         onApprove();
       } catch(e) {
-        const message=e.code==='40001'?
+        const message=['audit','cancelled'].includes(e.code)?e.message:e.code==='40001'?
           (key==='assign'?'הנוכחות או הדיווחים השתנו. יש לבדוק שוב את שיוך השחקן.':'הדיווח השתנה. יש לבדוק את הנתונים החדשים לפני האישור.'):
           e.code==='P2502'?'יש לשייך את השחקן לקבוצה לפני האישור.':
           e.code==='22023'?'בדקו את הנוכחות ואת פרטי המשחק.':
@@ -199,11 +257,11 @@
         h('span',{'aria-hidden':true},open?'⌃':'⌄')),
       h('div',{id,hidden:!open,className:'yl-review-body'},
         h('div',{className:'yl-review-info'},
-          h('span',null,ready?(rows.length?'כל מי שסומן שהגיע ושויך לקבוצה מקבל אוטומטית את מספר הניצחונות הנמוך ביותר שאישרת בקבוצה, גם בלי דיווח אישי.':'אין דיווחים שממתינים לאישור.')
+          h('span',null,ready?(rows.length?'כל מי שהגיע ושויך לקבוצה מקבל את מספר הניצחונות הנמוך שאושר בה, גם בלי דיווח אישי. לוח תוצאות סופי גובר על הדיווחים.':'אין דיווחים שממתינים לאישור.')
             :rows===false?'טעינת הדיווחים נכשלה.':'טוען דיווחים…'),
           h('button',{type:'button',disabled:!!saving,onClick:refresh},'רענון')),
         error&&h('p',{role:'alert'},error),
         ready&&open&&byGame(rows).map((game,i)=>h(GameReview,{key:game[0].game_id,rows:game,
-          initialOpen:i===0,actions:{saving,approve,assign,onPlayer}}))));
+          initialOpen:i===0,actions:{saving,approve,assign,onPlayer,db,source:rows}}))));
   }
 })();

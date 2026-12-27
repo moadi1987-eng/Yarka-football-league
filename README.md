@@ -38,7 +38,7 @@ Each match retains up to ten previous published lineups. Open קבוצות → �
 
 ### Daily league data recovery
 
-Apply the four 20261227 migrations in filename order after the attendance alerts migration. The last migration takes the first snapshot and schedules `yarka-private-snapshot` daily at 01:20 UTC via pg_cron. It keeps 30 days of snapshots in the same Supabase project. Check the latest capture in מרכז המשימות. A gap of more than 26 hours is flagged. The snapshot includes 18 application tables. Auth accounts, device tokens, admin permissions and schema definitions are outside its scope. Keep a separate off-project backup for project-wide loss.
+Apply the 20261227 migrations in filename order after the attendance alerts migration. The snapshots migration takes the first snapshot and schedules `yarka-private-snapshot` daily at 01:20 UTC via pg_cron. It keeps 30 days of snapshots in the same Supabase project. Check the latest capture in מרכז המשימות. A gap of more than 26 hours is flagged. New snapshots include 19 application tables including match scores. Earlier snapshots with 18 tables remain readable. Auth accounts, device tokens, admin permissions and schema definitions are outside its scope. Keep a separate off-project backup for project-wide loss.
 
 Use a privileged database session to stage an older snapshot. The example verifies row counts and discards temporary tables without changing live data.
 
@@ -91,6 +91,19 @@ Under משחקים → דיווחי משחק לאישור, managers can approve 
 The review groups present players by match and the team they played for. Attendance initially uses the published lineup. Choose a team for each substitute under ללא שיוך, or change a player's team using the selector beside their name. This leaves the published draw intact. A player can report before assignment, but approval requires a team. Changing the team reopens that player's report for review, even after the reporting window closes.
 
 The manager sees the lowest reported win count and any differences immediately. As soon as a team has an approved report, its lowest **approved** win count applies to every present teammate, including assigned substitutes and players with pending or missing reports. An explicit zero counts. A missing report supplies no number to the comparison. The editor retains the player's original entry, so corrections, reassignment and changes in attendance recalculate the result automatically. Only approved personal reports contribute goals, assists or saves. Team credits never create a report or require a second approval.
+
+### Automatic report checks
+
+Open ניהול → ניהול משחק → דיווחים. Player reports alone are enough to run the checks. The manager sees partial data, discrepancies and unusual numbers for the actual teams. Review and profile approval both check fresh data, show warnings before saving and reject stale approvals. A flag cannot establish which report is wrong. The checks never modify a report, withhold team credit or post warnings to WhatsApp.
+
+* Count one winning team per round, including shootouts. Exclude shootout kicks from goals, assists and saves. With a report from each team, the sum of the lowest submitted win counts estimates the number of rounds N. Missing submissions supply no value. Credit still uses approved wins.
+* At most two goals for the winner and one for the loser give a maximum of 3N goals overall. A team with W wins can score at most N + W. If the winner stays and the loser sits out at least one round, the team can play at most W + ceil((N − W) / 2) rounds. Add W to that number for a tighter advisory goal limit.
+* When the roster and reports are complete, check that each goal has at most one assist and that nobody assisted their own goals. When teammates also agree on wins, at most floor(team goals / 2) wins could have ended early for each team. Every remaining win required seven minutes. Compare that minimum duration to elapsed scheduled time.
+* Starting with five earlier approved reports, flag a value at least triple the historical mean and at least three above it (six for saves). These are review prompts only.
+
+The collapsed תיעוד משחקונים ידני section is optional. A 1–0 after seven minutes counts as a win and a 0–0 or 1–1 needs a shootout winner. The winner stays on. Only finalizing a complete sheet after the scheduled finish overrides win credit and supplies team goals for the summary. Reopening it restores the minimum approved wins. Personal goals, assists and saves still require approval.
+
+Deploy `20261227140000_rounds.sql`, `20261227141000_report_audit.sql` and `20261227142000_round_operations.sql` in that order after the snapshots migration and before updating the website.
 
 Each credited match contributes once to the player's history, totals and bonus average, even if a personal report is approved later. The match bonus is the lesser of 0.10 and `0.02 × (goals + assists) + 0.005 × saves + 0.01 × wins`. The mean of those bonuses is added once to a rated player's weighted vote average, with the result capped at 5. The vote count stays unchanged. Unrated players retain the draw's neutral fallback. Manager-only profile scores, draws and team averages use this adjusted value. The separate player ranking table for WhatsApp continues to show peer votes only.
 
