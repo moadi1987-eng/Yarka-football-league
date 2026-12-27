@@ -57,11 +57,22 @@
   }
 
   const starts = game => israelTime(game.game_date, game.start_time);
+  const latestFirst = (a,b) => b.game_date.localeCompare(a.game_date) || b.start_time.localeCompare(a.start_time);
+
+  // Match league_report_window. Compare wall times before applying the offset
+  // for the finish date, which may differ from the one at kickoff.
+  function ends(game) {
+    const finish = game.end_time?.trim() || '24:00';
+    const clock = time => time.length === 5 ? time + ':00' : time;
+    const overnight = clock(finish) < clock(game.start_time);
+    return israelTime(overnight ? add(game.game_date, 1) : game.game_date, finish);
+  }
+
   const openingISO = (date, time) => new Date(israelTime(add(date, -1), time)).toISOString();
   // Only the explicit 24-player setting enables a fourth team on this date.
   const capacity = game => game.max_players === 24 ? 24 : Math.max(1,Math.min(game.max_players || 18,18));
   const teamCount = game => capacity(game) === 24 ? 4 : 3;
-  const LeagueTime = { today, add, week, day, nextDay, starts, hm, openingISO, capacity, teamCount };
+  const LeagueTime = { today, add, week, day, nextDay, starts, ends, latestFirst, hm, openingISO, capacity, teamCount };
   if (typeof module !== 'undefined' && module.exports) module.exports = LeagueTime;
   if (typeof window !== 'undefined') window.LeagueTime = LeagueTime;
 
@@ -176,7 +187,9 @@
           series.active ? 'השהיה' : 'הפעלה מחדש'));
     }
 
-    function SchedulePanel({ showToast, onChanged, onOpenGame }) {
+    function SchedulePanel({ showToast, onChanged }) {
+      const [open, setOpen] = window.LeagueResume?.useState
+        ? window.LeagueResume.useState('admin.recurring', false) : useState(false);
       const [items, setItems] = useState(null);
       const [loadError, setLoadError] = useState(false);
       const [adding, setAdding] = useState(false);
@@ -227,23 +240,25 @@
       }
 
       return h('section', { dir: 'rtl', className: 'ys-panel', 'aria-labelledby': 'ys-schedule-heading' },
-        h('h2', { id: 'ys-schedule-heading' }, 'משחקים קבועים'),
-        caption('ההרשמה נפתחת יום לפני כל משחק, לפי שעון ישראל. שינוי שעת הפתיחה חל על משחקים עתידיים שלא נקבעה להם שעה אישית.'),
-        loadError ? h('div', { className: 'ys-row' },
-          alert('לא ניתן לטעון את המשחקים הקבועים.'),
-          h('button', { type: 'button', onClick: load }, 'ניסיון חוזר'))
-          : !items ? caption('טוען משחקים…')
-          : items.length === 0 ? caption('עדיין אין משחקים קבועים.')
-          : h('div', { className: 'ys-list' }, items.map(series =>
-              h(SeriesCard, { key: series.id + series.opening_time, series, save, busy }))),
-        adding ? h('div', { className: 'ys-card' },
-          h('h3', null, 'משחק שבועי חדש'),
-          h(GameFields, { busy, onCancel: () => setAdding(false), onSubmit: addSeries }))
-          : h('button', { type: 'button', className: 'ys-primary', onClick: () => setAdding(true), disabled: busy },
-            'הוספת משחק קבוע'),
-        h('div', { className: 'ys-single' },
-          caption('לשליחת סקר בוואטסאפ, לקביעת שעת פתיחה לתאריך מסוים או לחלוקה לקבוצות, לחצו על ״ניהול משחק בודד״.'),
-          h('button', { type: 'button', onClick: () => onOpenGame(), disabled: busy }, 'ניהול משחק בודד')));
+        h('h2', { id: 'ys-schedule-heading' },
+          h('button', {
+            type: 'button', className: 'yfa-section-toggle',
+            'aria-expanded': open, 'aria-controls': 'ys-schedule-content', onClick: () => setOpen(!open)
+          }, h('span', null, 'משחקים קבועים'), h('span', { 'aria-hidden': true }, open ? '⌃' : '⌄'))),
+        h('div', { id: 'ys-schedule-content', className: 'ys-content', hidden: !open },
+          caption('ההרשמה נפתחת יום לפני כל משחק, לפי שעון ישראל. שינוי שעת הפתיחה חל על משחקים עתידיים שלא נקבעה להם שעה אישית.'),
+          loadError ? h('div', { className: 'ys-row' },
+            alert('לא ניתן לטעון את המשחקים הקבועים.'),
+            h('button', { type: 'button', onClick: load }, 'ניסיון חוזר'))
+            : !items ? caption('טוען משחקים…')
+            : items.length === 0 ? caption('עדיין אין משחקים קבועים.')
+            : h('div', { className: 'ys-list' }, items.map(series =>
+                h(SeriesCard, { key: series.id + series.opening_time, series, save, busy }))),
+          adding ? h('div', { className: 'ys-card' },
+            h('h3', null, 'משחק שבועי חדש'),
+            h(GameFields, { busy, onCancel: () => setAdding(false), onSubmit: addSeries }))
+            : h('button', { type: 'button', className: 'ys-primary', onClick: () => setAdding(true), disabled: busy },
+              'הוספת משחק קבוע')));
     }
 
     function EditGameDialog({ game, onClose, onSave }) {

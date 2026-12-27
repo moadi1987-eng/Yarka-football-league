@@ -649,48 +649,80 @@ window.LeagueMatchUI = function (helpers) {
           () => onDelete(game), busy, 'yfm-danger')));
   }
 
-  // Focus on the match being played, then on today's reports while they are
-  // open. A manager can always pick a different recent or upcoming date.
-  function ManagedGamePicker({ db, onChoose }) {
+  // Keep the list chronological, independently of which game needs attention.
+  function ManagedGamePicker({ db, onChoose, onAllGames, revision, now }) {
     const [items,setItems] = useState(null);
-    const [selection,setSelection] = useState('');
+    const [selection,setSelection] = window.LeagueResume.useState('admin.fixture',null);
+    const [expanded,setExpanded] = useState(false);
     const [attempt,setAttempt] = useState(0);
+    const trigger = useRef(null);
+    const list = useRef(null);
     useEffect(() => {
       let current = true;
       async function load() {
         try {
           const {data,error} = await db.from('games')
-            .select('id,game_date,start_time,end_time,field,cancelled,series_paused')
+            .select('id,game_date,start_time,end_time,field,title,cancelled,series_paused')
             .gte('game_date', time.add(time.today(),-30))
-            .order('game_date',{ascending:true}).order('start_time',{ascending:true});
+            .order('game_date',{ascending:false}).order('start_time',{ascending:false});
           if (error || !Array.isArray(data)) throw error;
-          const available = data.filter(g => !g.cancelled && !g.series_paused);
-          const now = Date.now();
-          const recent = available.filter(g => time.starts(g)<=now).reverse();
-          const upcoming = available.filter(g => time.starts(g)>now);
-          const inWindow = recent.find(g => {
-            const end = g.end_time || '00:00';
-            const date = !g.end_time || end.slice(0,5)<g.start_time.slice(0,5) ? time.add(g.game_date,1) : g.game_date;
-            return now < time.starts({game_date:date,start_time:end})+86400000;
-          });
-          if(current){
-            setItems([...upcoming,...recent]);
-            setSelection((inWindow || upcoming[0] || recent[0])?.id || '');
-          }
+          const available = data.filter(g => !g.cancelled && !g.series_paused)
+            .sort(time.latestFirst)
+            .map(g=>({...g,start:time.starts(g),end:time.ends(g)}));
+          if (current) setItems(available);
         } catch { if(current)setItems(false); }
       }
+      setExpanded(false);
+      setItems(null);
       load();
       return () => { current=false; };
-    }, [db,attempt]);
-    if (items===false) return action('טעינת המשחקים נכשלה · ניסיון חוזר', () => {
-      setItems(null);setAttempt(n=>n+1);
-    },false);
-    if (!items?.length) return null;
+    }, [db,attempt,revision]);
+    useEffect(()=>{
+      if (!expanded || !list.current) return;
+      const row=list.current.querySelector('[aria-pressed=true]');
+      if (row && row.offsetTop+row.offsetHeight>list.current.clientHeight)
+        list.current.scrollTop=row.offsetTop-(list.current.clientHeight-row.offsetHeight)/2;
+      const field=list.current.closest('.yfm-picker');
+      const dismiss=e=>{if(!field.contains(e.target))setExpanded(false);};
+      document.addEventListener('click',dismiss);
+      document.addEventListener('focusin',dismiss);
+      return ()=>{
+        document.removeEventListener('click',dismiss);
+        document.removeEventListener('focusin',dismiss);
+      };
+    },[expanded]);
+    const games=items || [];
+    const selected=games.find(g=>g.id===selection)
+      || games.find(g=>g.start<=now && now<g.end)
+      || games.find(g=>g.end<=now && now<g.end+86400000)
+      || games.filter(g=>g.start>now).pop() || games[0];
+    const close=()=>{setExpanded(false);trigger.current?.focus({preventScroll:true});};
+    const row=(g,current=false)=>{
+      const done=now>=g.end, live=!done && now>=g.start;
+      const state=done?'✓ הסתיים':live?'מתנהל עכשיו':'עתידי';
+      return h('button',{type:'button',key:current?'current':g.id,
+        className:'yfm-fixture'+(current?' yfm-picker-current':'')+(done?' yfm-finished':live?' yfm-live':''),
+        ...(current ? {ref:trigger,'aria-expanded':expanded,'aria-controls':expanded?'yfm-dates':undefined,
+          'aria-label':['בחירת משחק',formatGameDate(g.game_date),hours(g),g.field,g.title,state].filter(Boolean).join(' · '),
+          onClick:()=>setExpanded(!expanded)}
+        : {'data-fixture':g.id,'aria-pressed':g.id===selected.id,onClick:()=>{setSelection(g.id);close();}})},
+        h('span',null,h('strong',null,formatGameDate(g.game_date)),' ',h('bdi',{dir:'ltr'},hours(g)),
+          h('small',null,[g.field,g.title].filter(Boolean).join(' · '))),
+        h('span',{className:'yfm-fixture-state'},state),
+        current && h('span',{'aria-hidden':true},expanded?'⌃':'⌄'));
+    };
     return h('section',{className:'yfm-picker','aria-label':'ניהול לפי משחק'},
-      h('label',null,'בחירת משחק',
-        h('select',{value:selection,onChange:e=>setSelection(e.target.value)},items.map(g =>
-          h('option',{key:g.id,value:g.id},[formatGameDate(g.game_date),g.start_time.slice(0,5),g.field].filter(Boolean).join(' · '))))),
-      action('ניהול משחק',()=>onChoose(selection),!selection,'yfm-manage-link'));
+      items===null ? h('p',{role:'status'},'טוען משחקים…')
+      : items===false ? action('טעינת המשחקים נכשלה · ניסיון חוזר',()=>setAttempt(n=>n+1),false)
+      : !selected ? h('p',null,'אין משחקים לבחירה')
+      : h(window.React.Fragment,null,
+        h('div',{className:'yfm-picker-field',
+          onKeyDown:e=>{if(expanded && e.key==='Escape'){e.preventDefault();close();}}},
+          h('span',null,'בחירת משחק'),row(selected,true),
+          expanded && h('div',{id:'yfm-dates',ref:list,className:'yfm-picker-options',role:'group',
+            'aria-label':'משחקים לפי תאריך, מהחדש לישן'},games.map(g=>row(g)))),
+        action('ניהול משחק',()=>onChoose(selected.id),false,'yfm-manage-link')),
+      onAllGames && h('button',{type:'button',className:'yfm-all-games',onClick:onAllGames},'כל המשחקים והוספת משחק ←'));
   }
 
   function RegistrationProgress({game,now}) {
@@ -808,7 +840,7 @@ window.LeagueMatchUI = function (helpers) {
     const answer = joined && h('div', { className: 'yfm-answer' },
       h('strong', null, place ? 'מקום ' + place + ' ברשימת ההמתנה' : '✓ נרשמת למשחק'),
       open && action(place ? 'ביטול המתנה' : 'ביטול הגעה', () => onLeave(game), busy, 'yfm-small'));
-    return h('article', { className: 'yfm-card' + (joined ? ' yfm-joined' : ''), dir: 'rtl',
+    return h('article', { className: 'yfm-card' + (joined ? ' yfm-joined' : '') + (isAdmin && isPast ? ' yfm-finished' : ''), dir: 'rtl',
       id: 'game-' + game.id, 'data-game-id': game.id, 'aria-labelledby': 'yfm-date-' + game.id },
       h('header', { className: 'yfm-header' },
         h('div', null,

@@ -120,10 +120,37 @@
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 16px; margin-bottom: 16px;
   background: #141e18; border: 1px solid #456646; border-radius: 14px; text-align: start;
 }
-.yfm-picker label { flex: 2 1 205px; min-width: 0; color: #e0eddf; font-size: .92rem; font-weight: 700; }
-.yfm-picker select {
-  display: block; width: 100%; background: #0f1511; color: #fff; border: 1px solid #536854;
-  border-radius: 9px; margin-top: 7px; min-height: 46px; padding-inline: 9px; font-size: 1rem; color-scheme: dark;
+.yfm-picker-field { flex: 2 1 345px; min-width: 0; color: #e0eddf; font-size: .92rem; font-weight: 700; }
+.yfm-picker-options {
+  position: relative; display: grid; gap: 5px; max-height: min(42vh,22rem); margin-top: 7px;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-color: #90af82 #0e1710;
+}
+.yfm-fixture {
+  display: flex; align-items: center; text-align: start; gap: 8px; width: 100%; min-height: 52px;
+  background: #0e1511; color: #f4f9f2; border: 1px solid #445848; border-radius: 9px; padding: 9px 12px;
+}
+.yfm-picker-current { margin-top: 6px; border-color: #71946b; }
+.yfm-fixture > span:first-child { flex: 1; overflow-wrap: anywhere; min-width: 0; }
+.yfm-fixture bdi { display: inline-block; font-variant-numeric: tabular-nums; }
+.yfm-fixture small { display: block; font-weight: 400; opacity: .86; margin-top: 2px; }
+.yfm-fixture-state { font-size: .8rem; white-space: nowrap; }
+.yfm-fixture.yfm-live { background: #123247; border-color: #64c9ff; color: #ddf6ff; }
+.yfm-fixture.yfm-finished,.yfm-card.yfm-finished > .yfm-header {
+  --yfm-dim: #375525; --yfm-lime: #173408; background: #d9f99d; color: #162e10; border-color: #a3d759;
+}
+.yfm-card.yfm-finished > .yfm-header { padding: 12px; border-radius: 10px; }
+.yfm-fixture[aria-pressed=true] { box-shadow: inset -5px 0 0 currentColor; }
+.yfm-fixture:is(:hover,:focus-visible) { outline: 2px solid currentColor; outline-offset: -3px; }
+.yfm-all-games {
+  display: block; color: #c0ee8b; min-height: 44px; font-size: .93rem; font-weight: 700; padding-block: 6px;
+}
+.yfm-picker .yfm-all-games { flex: 1 0 100%; text-align: center; border-top: 1px solid #344b38; margin-bottom: -9px; }
+.yfm-all-games:hover { text-decoration: underline; }
+.yfm-picker > .yfm-btn:not(.yfm-manage-link) { color: white; }
+@media (max-width: 420px) {
+  .yfm-picker { padding: 12px; }
+  .yfm-fixture { gap: 5px; padding: 9px; }
+  .yfm-fixture bdi { display: block; }
 }
 .yfm-manage-link {
   display: block; width: 100%; margin: 12px 0; border-radius: 10px; min-height: 46px; font-weight: 800;

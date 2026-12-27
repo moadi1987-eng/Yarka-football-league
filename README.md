@@ -4,6 +4,10 @@ A Hebrew, right-to-left site for court reservations and futsal attendance. Verce
 
 ## Match operations
 
+Under ניהול, open בחירת משחק to see dates from newest to oldest. Finished games turn light green at the scheduled end in Israel time. The default selects a live game, then a game still within its 24-hour reporting window, then the nearest upcoming date. A manually selected date and expanded groups survive a reload. Opening a booking or member alert expands the relevant group.
+
+כל המשחקים והוספת משחק opens the overview, including creation, league-wide approvals, ratings and players. The overview starts with the two closest fixtures in descending order. Expand future dates above them or previous games below. Recurring settings are under משחקים קבועים.
+
 The home card reads `league_next_match()` for the next active fixture, approved signup count and server time. Before opening, its link goes to game details and reminders. The counter caps the active roster at the game limit and shows the bench separately. League signup, ratings, profiles and court booking remain independent.
 
 Choose a date and ניהול משחק at the top of the manager panel. The five sections keep registration, roster and substitutes, teams, attendance and reports scoped to this match. The first meter shows time elapsed since registration opened, reaching 100% when closed manually or at kickoff. Reopening returns to the scheduled timeline. The second meter counts direct signups as confirmed and waits for promoted substitutes to reconfirm. From kickoff it counts roster players marked present or absent, with substitute arrivals in the separate arrival total.

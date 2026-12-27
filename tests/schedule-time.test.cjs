@@ -30,6 +30,22 @@ test('Wednesday and Saturday starts use Israel time with both SQL and form preci
   assert.equal(time.starts({ game_date: '2026-07-04', start_time: '08:00:00' }), Date.parse('2026-07-04T05:00:00Z'));
 });
 
+test('games finish in Israel time at the scheduled end or at the following midnight', () => {
+  const game = { game_date: '2026-12-31', start_time: '20:00:00' };
+  assert.equal(time.ends({ ...game, end_time: '22:00' }), Date.parse('2026-12-31T20:00:00Z'));
+  assert.equal(time.ends({ ...game, end_time: '20:00' }), time.starts(game));
+  for (const end_time of [undefined, null, ' ', '00:00:00', '24:00']) {
+    assert.equal(time.ends({ ...game, end_time }), Date.parse('2026-12-31T22:00:00Z'));
+  }
+  assert.equal(time.ends({ ...game, end_time: '02:15:00' }), Date.parse('2027-01-01T00:15:00Z'));
+});
+
+test('an overnight finish follows the local calendar across Israeli clock changes', () => {
+  const times = { start_time: '23:30', end_time: '04:30' };
+  assert.equal(time.ends({ ...times, game_date: '2026-03-26' }), Date.parse('2026-03-27T01:30:00Z'));
+  assert.equal(time.ends({ ...times, game_date: '2026-10-24' }), Date.parse('2026-10-25T02:30:00Z'));
+});
+
 test('opening uses the previous calendar day even on a change of UTC offset', () => {
   assert.equal(time.openingISO('2027-01-01', '12:00'), '2026-12-31T10:00:00.000Z');
   assert.equal(time.openingISO('2026-07-04', '00:15'), '2026-07-02T21:15:00.000Z');

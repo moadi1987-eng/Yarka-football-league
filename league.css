@@ -100,3 +100,23 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,su
 .league-offer .yfl-player-link{margin-top:8px;width:100%;text-align:right}
 @media(max-width:800px){.league-home-actions .league-home-profile{font-size:clamp(19px,5.4vw,23px);line-height:1.2}.league-home-actions>div button{flex:1;min-height:55px}}
 .yfl-cards-button{background:#1b2214;border-color:#52652f;color:#d6f990}
+
+/* Keep the chosen match above the secondary manager tools. */
+.yfa-dashboard { max-width: 720px; margin-inline: auto; }
+.yfa-group {
+  background: #101712; border: 1px solid #304033; border-radius: 12px; margin-bottom: 10px;
+}
+.yfa-section-toggle {
+  display: flex; width: 100%; align-items: center; gap: 10px; text-align: start;
+  min-height: 52px; padding: 10px 15px; border-radius: 12px; font-size: 1rem;
+  line-height: 1.4; font-weight: 700; background: transparent; color: #f1f5ef;
+}
+.yfa-section-toggle[aria-expanded=true],.yfa-section-toggle:hover { color: #bef264; background: #19261c; }
+.yfa-section-toggle > [aria-hidden] { margin-inline-start: auto; font-size: 1.2rem; color: #b4caad; }
+.yfa-section-toggle:focus-visible { outline: 2px solid #bef264; outline-offset: 2px; }
+.yfa-group-count { border-radius: 20px; padding: 2px 9px; font-size: .83rem; }
+.yfa-group-body { padding: 12px; border-top: 1px solid #304033; }
+.yfa-group-body .league-progress-link { margin: 0; }
+.yfa-group-body .league-progress-link + .league-progress-link { margin-top: 10px; }
+.yfa-group input { min-width: 0; }
+.yfa-ended { display: inline-block; background: #d9f99d; color: #162e10; font-size: .82rem; font-weight: 700; padding: 2px 8px; border-radius: 6px; }

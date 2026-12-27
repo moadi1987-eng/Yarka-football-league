@@ -364,9 +364,9 @@ test('a game link, returning player, rating, cancellation and dashboard work tog
  });
  await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'test'}})});
  await click(/ניהול$/);await p.getByText('משחקים קבועים',{exact:true}).waitFor();
- await click(/ניהול משחק בודד/);
+ await click(/כל המשחקים והוספת משחק/);
  await p.getByRole('link',{name:'שלח סקר בוואטסאפ'}).first().waitFor();
- const card=p.locator('[data-game-id]').first();
+ const card=p.locator('#game-'+mainId);
  await card.locator('summary').first().click();
  assert.ok(decodeURIComponent(await card.getByRole('link',{name:'שלח סקר בוואטסאפ'}).first().getAttribute('href')).includes('/?game='+mainId));
  await card.getByRole('button',{name:/חלוקה ל/}).click();
@@ -423,7 +423,7 @@ test('peer half-stars stay private and an admin can rate independently of a reme
  assert.equal(await p.locator('[data-rating-id="p12"]').count(),0);
  await click(/חזרה לרישום/);await click(/לא אתה/);
  await p.evaluate(()=>{scenario.member=null;scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
- await click(/ניהול$/);await click(/שחקנים, דירוג ומשחקים/);await click(/^דירוג$/);
+ await click(/ניהול$/);await click(/כל המשחקים והוספת משחק/);await click(/^דירוג$/);
  await p.getByText(/משקל כפול/).first().waitFor();
  await p.getByText('מה אומר כל ציון?').click();
  await p.getByText('מעל הממוצע',{exact:true}).waitFor();
@@ -616,7 +616,7 @@ test('league ratings work without a game for 42 players, with search, saved edit
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  assert.deepEqual(await p.evaluate(()=>[testdb.game_signups.length,scenario.progressCalls||0,scenario.votes]),[0,0,{p0:4,p41:4.5}]);
  await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
- await click(/ניהול$/);await click(/מעקב דירוגים/);
+ await click(/ניהול$/);await click(/^שחקנים ודירוגים$/);await click(/מעקב דירוגים/);
  await p.getByRole('button',{name:/שחקן 13 · דירג 2 מתוך 41/}).waitFor();
  const share=new URL(await p.locator('a[href*="whatsapp.com"]').first().getAttribute('href'));
  assert.ok(share.searchParams.get('text').includes(base+'?ratings=1'));
@@ -700,7 +700,7 @@ test('Yarka League phone-only profile and voting with a private manager-only Wha
  assert.equal(await p.evaluate(()=>Object.hasOwn(scenario.writes[0][1],'p_access')),false);
  await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
  await p.evaluate(()=>{testdb.players[0].phone='0501234567';testdb.players[1].phone='0521234567'});
- await click(/ניהול$/);await click(/כרטיסי שחקנים/);
+ await click(/ניהול$/);await click(/^שחקנים ודירוגים$/);await click(/כרטיסי שחקנים/);
  await p.getByRole('searchbox',{name:'חיפוש לפי שם או טלפון'}).fill('+972 50-123-4567');
  assert.equal(await p.locator('[id^="league-player-p"]').count(),1);
  await p.locator('#league-player-p0').getByRole('button',{name:/כרטיס שחקן/}).click();
@@ -816,10 +816,95 @@ async function reloadPage(t,manager=false){
  return [p,pattern=>p.getByRole('button',{name:pattern}).first().click()];
 }
 
+test('manager date list runs newest to oldest, marks only finished games and keeps all tools accessible',async t=>{
+ const [p,click]=await reloadPage(t,true);
+ await p.setViewportSize({width:320,height:740});
+ await p.clock.install({time:new Date('2026-12-26T07:59:40Z')});
+ await p.evaluate(()=>{
+   const game=testdb.games[0];
+   Object.assign(game,{game_date:'2026-12-26',start_time:'08:00',end_time:'10:00'});
+   testdb.games=[
+     {...game,id:'past',game_date:'2026-12-23'},game,
+     {...game,id:'next',start_time:'19:00',end_time:'21:00'},
+     {...game,id:'cancelled',cancelled:true},
+     {...game,id:'later',game_date:'2026-12-30'},
+     {...game,id:'paused',series_paused:true}
+   ];
+ });
+ await click(/ניהול$/);
+ const selected=p.locator('.yfm-picker-current'),choices=p.locator('.yfm-picker-options button');
+ await selected.waitFor();
+ assert.match(await selected.innerText(),/מתנהל עכשיו/);
+ assert.equal(await p.getByText(/ניהול משחק בודד/).count(),0);
+ assert.ok(await p.locator('.yfa-section-toggle').count()>=7);
+ assert.equal(await p.locator('.yfa-section-toggle[aria-expanded=true]').count(),0);
+ await selected.click();
+ assert.deepEqual(await choices.evaluateAll(rows=>rows.map(b=>b.dataset.fixture)),
+  ['later','next','11111111-1111-4111-8111-111111111111','past']);
+ const ended=p.locator('.yfm-picker-options .yfm-finished');
+ assert.equal(await ended.count(),1);
+ assert.match(await ended.innerText(),/הסתיים/);
+ assert.equal(await ended.evaluate(b=>getComputedStyle(b).backgroundColor),'rgb(217, 249, 157)');
+ await p.clock.fastForward(35000);
+ await p.locator('.yfm-picker-current.yfm-finished').waitFor();
+ assert.equal(await ended.count(),2);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await p.keyboard.press('Escape');
+ assert.equal(await choices.count(),0);
+ await selected.click();await choices.last().click();
+ assert.match(await selected.innerText(),/23\/12/);
+ await click(/^ניהול משחק$/);
+ await p.locator('#game-past.yfm-finished').waitFor();
+ assert.equal(await p.locator('.yfm-panes button').count(),5);
+ await click(/כל המשחקים והוספת משחק/);
+ await p.locator('.league-tabs').waitFor();
+ await p.locator('.league-past > summary').click();
+ await p.locator('#game-past.yfm-finished').waitFor();
+ assert.deepEqual(await p.locator('article[data-game-id]').evaluateAll(rows=>rows.map(b=>b.dataset.gameId)),
+   ['later','next',mainId,'past']);
+ assert.equal(await p.evaluate(()=>scenario.updates.length+scenario.writes.length),0);
+});
+
+test('admin groups keep user selections on refresh and can open the game creator with an empty schedule',async t=>{
+ const [p,click]=await reloadPage(t,true);
+ await p.evaluate(()=>{testdb.games=[]});
+ await click(/ניהול$/);
+ await p.getByText('אין משחקים לבחירה').waitFor();
+ await p.getByRole('button',{name:/כל המשחקים והוספת משחק/}).waitFor();
+ await click(/^שחקנים ודירוגים$/);await click(/משחקים קבועים/);
+ await p.reload();
+ await p.getByRole('button',{name:/כרטיסי שחקנים/}).waitFor();
+ await p.locator('.ys-content').waitFor();
+ await click(/משחקים קבועים/);await click(/^שחקנים ודירוגים$/);
+ assert.equal(await p.locator('.yfa-section-toggle[aria-expanded=true]').count(),0);
+ await p.evaluate(()=>{testdb.games=[]});
+ await click(/כל המשחקים והוספת משחק/);
+ await p.getByText('אין משחקים קרובים').waitFor();
+ await p.getByRole('button',{name:/משחק חדש/}).waitFor();
+});
+
+test('an explicit manager date persists on reload and a booking can be opened independently',async t=>{
+ const [p,click]=await reloadPage(t,true);
+ await click(/ניהול$/);
+ const current=p.locator('.yfm-picker-current');
+ await current.click();
+ await p.locator('[data-fixture=second]').click();
+ await click(/שריונים חד־פעמיים שאושרו/);
+ await p.locator('#league-booking-reg').waitFor();
+ await p.reload();
+ await p.locator('#league-booking-reg').waitFor();
+ await current.waitFor();
+ assert.match(await current.innerText(),/24\/1/);
+ assert.equal(await p.locator('.yfa-section-toggle[aria-expanded=true]').count(),1);
+ await click(/^ניהול משחק$/);
+ await p.locator('#game-second').waitFor();
+ assert.equal(await p.evaluate(()=>scenario.updates.length+scenario.writes.length),0);
+});
+
 test('reload restores manager games, open panels, position and ratings without replaying changes',async t=>{
  const [p,click]=await reloadPage(t,true);
- await click(/ניהול$/);await click(/ניהול משחק בודד/);
- const card=p.locator('[data-game-id]').first();
+ await click(/ניהול$/);await click(/כל המשחקים והוספת משחק/);
+ const card=p.locator('#game-'+mainId);
  await card.locator('summary').first().click();
  await card.locator('.yfm-admin[open]').waitFor();
  await p.evaluate(()=>window.scrollTo(0,740));await p.waitForTimeout(130);
@@ -846,7 +931,7 @@ test('reload restores manager games, open panels, position and ratings without r
 
 test('reload restores the manager player card, not the directory search, and cannot grant a new tab access',async t=>{
  const [p,click]=await reloadPage(t,true);
- await click(/ניהול$/);await p.reload();await click(/כרטיסי שחקנים/);
+ await click(/ניהול$/);await p.reload();await click(/^שחקנים ודירוגים$/);await click(/כרטיסי שחקנים/);
  const search=p.getByRole('searchbox',{name:/חיפוש לפי שם או טלפון/});
  await search.fill('שחקן 15');
  await p.locator('#league-player-p14 .yfl-player-link').click();await p.locator('.yfp-profile').waitFor();
@@ -1088,7 +1173,7 @@ test('match report goes from a private player profile to manager review, with st
  assert.equal(await p.locator('.yfp-average,.yl-reviews').count(),0);
  await p.evaluate(()=>Object.assign(scenario.history[0],{can_report:false,report_server_now:'2026-02-04T12:00:00Z'}));
  await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
- await click(/ניהול$/);await click(/ניהול משחק בודד/);
+ await click(/ניהול$/);await click(/כל המשחקים והוספת משחק/);
  const panel=p.locator('.yl-reviews');
  await panel.getByRole('button',{name:/דיווחי משחק לאישור/}).click();
  const approve=panel.getByRole('button',{name:/אישור הדיווח/});
@@ -1124,8 +1209,8 @@ test('age on match day governs the 2/2/1 draw across rerolls and stays private a
     if(i>=12)game_signups.push({game_id:games[0].id,player_id:p.id});
   });
  });
- await click(/ניהול$/);await click(/ניהול משחק בודד/);
- const card=p.locator('article[data-game-id]').first();
+ await click(/ניהול$/);await click(/כל המשחקים והוספת משחק/);
+ const card=p.locator('#game-'+mainId);
  await card.locator('summary').first().click();
  await card.getByRole('button',{name:/חלוקה ל/}).click();
  const modal=p.getByRole('dialog');
@@ -1159,8 +1244,8 @@ test('a manager chooses 4 teams for one game, promotes in order, shares, locks a
    for(let i=players.length;i<26;i++)players.push({...players[0],id:'p'+i,full_name:'שחקן '+(i+1),age_years:26+i%13});
    db.game_signups=players.slice(0,22).map(m=>({player_id:m.id,game_id:g.id}));
  });
- await click(/ניהול$/);await click(/ניהול משחק בודד/);
- const cards=p.locator('article[data-game-id]'),card=cards.first();
+ await click(/ניהול$/);await click(/כל המשחקים והוספת משחק/);
+ const card=p.locator('#game-'+mainId);
  await card.locator('summary').first().click();
  const toggle=card.getByRole('checkbox',{name:'חלוקה ל־4 קבוצות'});
  await toggle.waitFor();
@@ -1178,7 +1263,7 @@ test('a manager chooses 4 teams for one game, promotes in order, shares, locks a
  await split.waitFor();
  assert.equal(await toggle.isChecked(),true);
  assert.match(await card.locator('.yfm-count').innerText(),/22\/24/);
- assert.match(await cards.nth(1).locator('.yfm-count').innerText(),/0\/18/);
+ assert.match(await p.locator('#game-second').locator('.yfm-count').innerText(),/0\/18/);
  assert.match(decodeURIComponent(await card.locator('.yfm-toolbar a').getAttribute('href')),/24 הראשונים/);
  await split.click();
  const draw=p.locator('.yfm-dialog');
@@ -1245,8 +1330,8 @@ test('a manager can edit or restore a published lineup on a phone without redraw
    }));
    return [g.teams,testdb.game_signups];
  });
- await click(/ניהול$/);await click(/ניהול משחק בודד/);
- const card=p.locator('article[data-game-id]').first(),dialog=p.locator('.yfm-dialog');
+ await click(/ניהול$/);await click(/כל המשחקים והוספת משחק/);
+ const card=p.locator('#game-'+mainId),dialog=p.locator('.yfm-dialog');
  const button=(root,name)=>root.getByRole('button',{name,exact:true});
  const edit=button(card,'עריכת חלוקה'),restore=button(card,'שחזור החלוקה האחרונה');
  const save=button(dialog,'שמירת השינויים'),confirm=button(dialog,'אישור השחזור');
@@ -1330,8 +1415,8 @@ test('a private choice from the player profile reaches the draw only as an anony
  await prefs.getByText('ההעדפות נשמרו').waitFor();
  assert.deepEqual(await p.evaluate(()=>scenario.preferred),['p1']);
  await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
- await click(/ניהול$/);await click(/ניהול משחק בודד/);
- const card=p.locator('article[data-game-id]').first();
+ await click(/ניהול$/);await click(/כל המשחקים והוספת משחק/);
+ const card=p.locator('#game-'+mainId);
  await card.locator('summary').first().click();
  await card.getByRole('button',{name:/חלוקה ל/}).click();
  await p.locator('.yfm-dialog .yfpitch').waitFor();
@@ -1347,8 +1432,8 @@ test('a private choice from the player profile reaches the draw only as an anony
 test('manager can preview and download an actual PNG for either a draft or saved squads',async t=>{
  const [p,click]=await reloadPage(t,true);
  await p.setViewportSize({width:375,height:790});
- await click(/ניהול$/);await click(/ניהול משחק בודד/);
- const card=p.locator('article[data-game-id]').first();
+ await click(/ניהול$/);await click(/כל המשחקים והוספת משחק/);
+ const card=p.locator('#game-'+mainId);
  await card.locator('summary').first().click();
  await card.getByRole('button',{name:/חלוקה ל/}).click();
  const draw=p.locator('.yfm-dialog');

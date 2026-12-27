@@ -3,7 +3,6 @@
 .ys-panel,
 .ys-dialog {
   --ys-lime: #a3e635;
-  --ys-border: #44403c;
   color-scheme: dark;
   color: #f5f5f4;
   background: #171614;
@@ -14,10 +13,17 @@
   text-align: start;
 }
 .ys-panel {
+  padding: 0;
+  background: #101712;
+  margin-block-end: 12px;
+}
+.ys-panel > h2 { margin: 0; }
+.ys-content:not([hidden]) {
   display: grid;
   gap: 12px;
   grid-template-columns: minmax(0, 1fr);
-  margin-block-end: 24px;
+  padding: clamp(12px, 3vw, 20px);
+  border-block-start: 1px solid #304033;
 }
 .ys-dialog {
   width: min(28rem, calc(100vw - 24px));
@@ -30,7 +36,6 @@
 .ys-dialog h2, .ys-panel h2 { font-size: 1.35rem; font-weight: 900; }
 .ys-panel h3 { font-weight: 800; font-size: 1.05rem; }
 .ys-panel bdi { display: inline-block; font-variant-numeric: tabular-nums; }
-.ys-panel > h2 + p { margin-block-start: -8px; }
 .ys-hint { font-size: .875rem; color: #bab7b3; }
 .ys-error { font-size: .9rem; color: #fca5a5; }
 .ys-list, .ys-pair {
@@ -45,7 +50,7 @@
   border-radius: 9px;
   min-width: 0;
 }
-.ys-row, .ys-opening, .ys-single, .ys-actions {
+.ys-row, .ys-opening, .ys-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -62,11 +67,6 @@
 .ys-paused { color: #fcd34d; background: #49381a; }
 .ys-time { align-items: flex-end; margin-block-start: 12px; }
 .ys-time label { flex: 1 1 7.4rem; }
-.ys-single {
-  padding-block-start: 12px;
-  border-block-start: 1px solid var(--ys-border);
-}
-.ys-single p { flex: 1 1 16rem; }
 .ys-form fieldset { display: grid; gap: 12px; margin-block-start: 16px; min-width: 0; }
 .ys-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ys-opening {
@@ -99,7 +99,7 @@
   font-size: 1rem;
   color: #f5f5f4;
 }
-:is(.ys-panel, .ys-dialog) button {
+:is(.ys-content, .ys-dialog) button {
   min-height: 44px;
   padding: 8px 12px;
   background: #36322e;
@@ -126,6 +126,5 @@
 :is(.ys-panel, .ys-dialog) :disabled { opacity: .6; }
 :is(.ys-panel, .ys-dialog) :focus-visible { outline: 2px solid var(--ys-lime); outline-offset: 2px; }
 @media (max-width: 400px) {
-  .ys-single button { width: 100%; }
   .ys-opening > label { flex-basis: 100%; }
 }

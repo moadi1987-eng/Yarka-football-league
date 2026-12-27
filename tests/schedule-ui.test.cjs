@@ -31,6 +31,7 @@ test('schedule controls on a narrow screen outside Israel', {
   await page.addScriptTag({ path: path.join(root, 'schedule.js') });
   assert.equal(await page.evaluate(() => typeof window.LeagueScheduleUI), 'function');
   await page.addStyleTag({ path: path.join(root, 'schedule.css') });
+  await page.addStyleTag({ path: path.join(root, 'league.css') });
   await page.evaluate(() => {
     const rows = [
       { id: 'sat', weekday: 6, start_time: '08:00:00', end_time: '10:00:00', opening_time: '12:00:00', active: true },
@@ -38,7 +39,6 @@ test('schedule controls on a narrow screen outside Israel', {
     ];
     window.actions = [];
     window.changed = 0;
-    window.opened = 0;
     const supabase = {
       from: table => ({
         select: async fields => {
@@ -56,9 +56,13 @@ test('schedule controls on a narrow screen outside Israel', {
     };
     const { SchedulePanel, EditGameDialog } = window.LeagueScheduleUI({ supabase });
     const root = ReactDOM.createRoot(document.getElementById('root'));
-    root.render(React.createElement(SchedulePanel, {
-      showToast: () => {}, onChanged: () => window.changed++, onOpenGame: () => window.opened++
-    }));
+    window.showSchedule = scope => {
+      const panel = React.createElement(SchedulePanel, {
+        showToast: () => {}, onChanged: () => window.changed++
+      });
+      root.render(scope ? React.createElement(LeagueResume.Provider, { value: scope }, panel) : panel);
+    };
+    window.showSchedule();
     const game = {
       id: 'only-this-game', game_date: '2026-12-23', start_time: '20:00:00', end_time: '22:00:00',
       opens_at: '2026-12-22T10:00:00Z', field: 'דשא', title: 'ערב'
@@ -75,6 +79,18 @@ test('schedule controls on a narrow screen outside Israel', {
   const input = name => page.locator('[name="' + name + '"]');
   const checkWidth = async () => assert.ok(await page.evaluate(() =>
     [document.documentElement, ...document.querySelectorAll('dialog, form')].every(el => el.scrollWidth <= el.clientWidth + 1)));
+
+  const toggle = button('משחקים קבועים');
+  await t.test('the weekly schedule starts collapsed and has no duplicate single-game link', async () => {
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await button('הוספת משחק קבוע').isVisible(), false);
+    assert.equal(await page.getByRole('article').count(), 0);
+    await checkWidth();
+    await toggle.press('Enter');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await button('הוספת משחק קבוע').isVisible(), true);
+    assert.equal(await page.getByText(/ניהול משחק בודד/).count(), 0);
+  });
 
   await t.test('series are ordered by weekday and opening changes address just one series', async () => {
     await page.getByText(/רביעי/).first().waitFor();
@@ -112,15 +128,17 @@ test('schedule controls on a narrow screen outside Israel', {
     await input('end_time').fill('19:00');
     await input('field').fill(' דשא ');
     await input('title').fill(' משחק שני ');
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await input('title').isVisible(), false);
+    await toggle.click();
+    assert.equal(await input('title').inputValue(), ' משחק שני ');
     await checkWidth();
     await button('שמירת משחק קבוע').click();
     await page.waitForFunction(() => changed === 4);
     assert.deepEqual(await page.evaluate(() => actions.at(-1)), ['league_add_series', {
       p_weekday: 1, p_start: '17:30', p_end: '19:00', p_opening: '12:00', p_title: 'משחק שני', p_field: 'דשא'
     }]);
-    assert.match(await page.locator('.ys-single').innerText(),/סקר בוואטסאפ/);
-    await button('ניהול משחק בודד').click();
-    assert.equal(await page.evaluate(() => opened), 1);
   });
 
   await t.test('rescheduling moves the opening date and keeps a failed edit open', async () => {
@@ -145,6 +163,17 @@ test('schedule controls on a narrow screen outside Israel', {
     await page.evaluate(() => { window.saveOK = true; });
     await button('שמירת שינויים').click();
     await dialog.waitFor({ state: 'hidden' });
+  });
+  await t.test('the saved disclosure state is restored when returning to the admin view', async () => {
+    await page.addScriptTag({ path: path.join(root, 'resume.js') });
+    await page.evaluate(() => window.showSchedule(window.scope = { data: {} }));
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    await toggle.click();
+    await page.evaluate(() => window.edit());
+    await page.getByRole('dialog').waitFor();
+    await page.evaluate(() => window.showSchedule(window.scope));
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await button('הוספת משחק קבוע').isVisible(), true);
   });
   assert.deepEqual(browserErrors, []);
 });
