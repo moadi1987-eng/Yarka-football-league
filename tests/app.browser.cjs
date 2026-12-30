@@ -374,14 +374,19 @@ test('site owner changes clubs directly from home with a fresh scoped calendar, 
  await p.goto(base);
  const picker=p.getByRole('combobox',{name:'מעבר בין קבוצות'});
  await picker.selectOption('2');
- await p.locator('.yfc-active').getByText('מועדון 2',{exact:true}).waitFor();
+ await p.waitForURL(base+'?club=2');
+ await picker.waitFor();
+ assert.equal(await picker.evaluate(el=>el.selectedOptions[0].label),'מועדון 2');
+ assert.equal(await p.locator('.yfc-active button').count(),0);
  assert.equal(await p.getByRole('combobox',{name:/הקבוצות שלי/}).count(),0);
  assert.equal(p.url(),base+'?club=2');
  assert.equal(await p.evaluate(()=>scenario.scope),'yarka-club/2');
  await p.getByRole('button',{name:'הרשמה לליגה'}).waitFor();
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await picker.selectOption('1');
- await p.locator('.yfc-active').getByText('מועדון 1',{exact:true}).waitFor();
+ await p.waitForURL(base+'?club=1');
+ await picker.waitFor();
+ assert.equal(await picker.evaluate(el=>el.selectedOptions[0].label),'מועדון 1');
  assert.equal(await p.evaluate(()=>scenario.scope),'yarka-club/1');
 });
 test('the appointed player gets management only in the original registration browser using no email',async t=>{

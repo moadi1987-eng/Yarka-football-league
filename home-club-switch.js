@@ -17,12 +17,11 @@
   }
 
   function OwnerPicker({db,club,onSwitch}){
-    const [revision,refresh]=useState(0);
-    const [result,setResult]=useState({loading:true});
+    const [result,setResult]=useState({});
+    // The club gate supplies a fresh context on return and during its regular checks.
     useEffect(()=>{
       let live=true;
       async function load(){
-        setResult({loading:true});
         try{
           const query=db.rpc('owner_home_clubs');
           const {data,error}=await (query.abortSignal&&window.AbortSignal?.timeout
@@ -36,7 +35,7 @@
       }
       load();
       return ()=>{live=false;};
-    },[db,revision]);
+    },[db,club]);
 
     const rows=result.rows||[];
     const choices=rows.filter(item=>item.id!==club.id);
@@ -46,22 +45,16 @@
     }
     const label='מעבר בין קבוצות';
     return h('div',{className:'yfh-club',dir:'rtl'},
-      h('div',{className:'yfh-id'},
-        h('span',{className:'yfh-logo',style:{background:club.color},'aria-hidden':true},club.logo),
-        h('div',null,h('strong',{dir:'auto'},club.name),
-          h('small',null,'קבוצה '+club.id+' · מנהל האתר',club.frozen&&h('b',null,' · מוקפאת')))),
+      h('span',{className:'yfh-logo',style:{background:club.color},'aria-hidden':true},club.logo),
       h('div',{className:'yfh-tools'},
-        h('select',{'aria-label':label,title:label,value:club.id,disabled:!choices.length,onChange:choose},
-          h('option',{value:club.id,label:club.name,disabled:true},club.name+' · נוכחית'),
+        h('select',{'aria-label':label,title:club.name,value:club.id,disabled:!choices.length,onChange:choose},
+          h('option',{value:club.id,disabled:true},club.name),
           choices.map(item=>h('option',{key:item.id,value:item.id},
             item.logo+' '+item.id+' · '+item.name+(item.frozen?' · מוקפאת':'')))),
-        !club.frozen&&h(Invite,{club}),
-        h('button',{type:'button','aria-label':'רענון רשימת הקבוצות',title:'רענון רשימת הקבוצות',
-          onClick:()=>refresh(n=>n+1),disabled:result.loading},
-          h('svg',{'aria-hidden':true,width:19,height:19,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',
-            strokeWidth:2,strokeLinecap:'round',strokeLinejoin:'round'},
-            h('path',{d:'M20 5v6h-6 M20 11a8 8 0 1 0-1.2 5.2'})))),
-      result.failed&&h('p',{role:'alert'},'טעינת הקבוצות נכשלה. לחצו על רענון כדי לנסות שוב.'),
+        !club.frozen&&h(Invite,{club})),
+      club.frozen&&h('b',{className:'yfh-frozen'},'מוקפאת'),
+      h('small',null,'קבוצה '+club.id+' · מנהל האתר'),
+      result.failed&&h('p',{role:'alert'},'טעינת הקבוצות נכשלה. ננסה שוב אוטומטית.'),
       result.rows&&!choices.length&&h('p',{role:'status'},'אין כרגע קבוצות נוספות'));
   }
 

@@ -39,7 +39,6 @@ test('home club picker is owner-only, scoped, resilient to load errors and fits 
     window.mount(false);
   },longName);
   const picker=page.getByRole('combobox',{name:'מעבר בין קבוצות',exact:true});
-  const reload=page.getByRole('button',{name:'רענון רשימת הקבוצות'});
   const invite=page.getByRole('link',{name:/שיתוף .*בוואטסאפ/});
   async function current(id,name){
     assert.equal(await picker.inputValue(),String(id));
@@ -58,6 +57,8 @@ test('home club picker is owner-only, scoped, resilient to load errors and fits 
     assert.match(await invite.getAttribute('rel'),/noreferrer/);
     const box=await invite.boundingBox(),field=await picker.boundingBox();
     assert.ok(box.width>=44&&box.height>=44&&Math.abs(box.y-field.y)<1);
+    assert.ok((await page.locator('.yfc-active').boundingBox()).height<=54);
+    assert.equal(await page.locator('.yfc-active button').count(),0);
   }
   const fits=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.equal(await picker.count(),0);
@@ -66,7 +67,7 @@ test('home club picker is owner-only, scoped, resilient to load errors and fits 
   await page.evaluate(()=>mount(true));
   await picker.locator('[value="2"]').waitFor({state:'attached'});
   assert.deepEqual(await page.evaluate(()=>calls),['owner_home_clubs']);
-  assert.match(await page.locator('.yfc-active').innerText(),/מנהל האתר/);
+  assert.match(await page.locator('.yfc-active').textContent(),/מנהל האתר/);
   assert.match(await picker.innerText(),/אריות ירכא/);
   assert.match(await picker.innerText(),/מוקפאת/);
   await current(1,'ירכא ליג');
@@ -82,26 +83,31 @@ test('home club picker is owner-only, scoped, resilient to load errors and fits 
   assert.deepEqual(await page.evaluate(()=>changes),[2,3]);
   await page.evaluate(()=>mount(true,3));
   await picker.locator('[value="1"]').waitFor({state:'attached'});
-  assert.match(await page.locator('.yfc-active').innerText(),/קבוצה 3/);
-  assert.match(await page.locator('.yfc-active').innerText(),/מוקפאת/);
+  assert.match(await page.locator('.yfc-active').textContent(),/קבוצה 3/);
+  await page.getByText('מוקפאת',{exact:true}).waitFor();
   assert.equal(await invite.count(),0);
   await current(3,longName);
   await fits();
   await page.setViewportSize({width:1120,height:780});
+  await page.evaluate(()=>mount(true,2));
+  await picker.locator('[value="3"]').waitFor({state:'attached'});
+  await checkInvite(2,'אריות ירכא');
+  assert.match(await page.locator('.yfc-active small').innerText(),/מנהל האתר/);
+  assert.ok((await picker.boundingBox()).width<=240);
   await fits();
   await page.evaluate(()=>window.response={data:[]});
-  await reload.click();
+  await page.evaluate(()=>mount(true,3));
   await page.getByText('אין כרגע קבוצות נוספות').waitFor();
   assert.ok(await picker.isDisabled());
   await current(3,longName);
   await page.evaluate(()=>window.response={error:{code:'42501'}});
-  await reload.click();
+  await page.evaluate(()=>mount(true,3));
   await page.getByRole('alert').waitFor();
   assert.ok(await picker.isDisabled());
   await current(3,longName);
   assert.equal(await picker.locator('[value="2"]').count(),0);
   await page.evaluate(()=>window.response={data:[{id:4,name:'קבוצה חדשה',logo:'⭐',frozen:false}]});
-  await reload.click();
+  await page.evaluate(()=>mount(true,3));
   await picker.locator('[value="4"]').waitFor({state:'attached'});
   await picker.selectOption('4');
   assert.deepEqual(await page.evaluate(()=>changes),[2,3,4]);
