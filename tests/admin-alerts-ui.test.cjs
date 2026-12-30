@@ -192,3 +192,49 @@ test('a hidden tab removes in-app details until it is visible again', async () =
   assert.equal(await panel().count(), 0);
   assert.match(await page.getByRole('status').innerText(), /שחקן חדש נרשם/);
 });
+
+test('switching clubs clears the private inbox immediately and preserves separate seen lists', async () => {
+  await page.addScriptTag({ path: file('admin-alerts.js') });
+  await page.evaluate(() => {
+    render(null);
+    const root = ReactDOM.createRoot(document.querySelector('header').appendChild(document.createElement('div')));
+    let current = 1;
+    const store = new Map();
+    Object.defineProperty(window,'localStorage',{ configurable:true, value:{
+      getItem:key=>store.get(key), setItem:(key,value)=>store.set(key,value)
+    }});
+    window.LeagueClub = { current:()=>({id:current}) };
+    window.LeaguePush = { status:async ()=>'off' };
+    const db = {
+      channel:()=>({
+        on(event,{filter}) { calls.push(filter); return this; },
+        subscribe() { return this; }
+      }),
+      removeChannel() {},
+      rpc:()=>new Promise(resolve=>{
+        const id = String(current);
+        window.respond = () => resolve({data:[{id,name:'private-'+id,kind:'member'}]});
+      })
+    };
+    window.switchInbox = id => {
+      current = id;
+      ReactDOM.flushSync(()=>root.render(id ? React.createElement(LeagueAdminAlerts,{db,userId:'manager'}) : null));
+    };
+    switchInbox(1);
+    respond();
+  });
+  await page.getByText('private-1', {exact:true}).waitFor();
+  await page.evaluate(()=>switchInbox(2));
+  assert.equal(await bell().innerText(),'');
+  assert.equal(await page.getByRole('status').count(),0);
+  await page.evaluate(()=>respond());
+  await page.getByText('private-2', {exact:true}).waitFor();
+  await page.evaluate(()=>{switchInbox(1); respond();});
+  await bell().getByText('1').waitFor();
+  assert.equal(await page.getByRole('status').count(),0);
+  await bell().click();
+  assert.match(await panel().innerText(),/private-1/);
+  assert.doesNotMatch(await panel().innerText(),/private-2/);
+  assert.deepEqual(await calls(),['club_id=eq.1','club_id=eq.2','club_id=eq.1']);
+  await page.evaluate(()=>{switchInbox(null);delete window.localStorage;});
+});

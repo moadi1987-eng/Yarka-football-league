@@ -1,4 +1,4 @@
-// One private inbox for the whole admin session, independent of the current screen.
+// One private inbox per signed-in manager and selected club.
 (() => {
   'use strict';
   const titles = { member: 'משתמש חדש באתר', player: 'שחקן חדש בליגה', booking: 'בקשה חדשה לשריון המגרש' };
@@ -25,7 +25,14 @@
     return { ...row, read: !!row.read_at, title, body: [row.name,...info].filter(Boolean).join(' · ') };
   }
 
-  window.LeagueAdminAlerts = function LeagueAdminAlerts({db, userId, onOpen, showToast}) {
+  window.LeagueAdminAlerts = function LeagueAdminAlerts(props) {
+    const club = window.LeagueClub?.current()?.id ?? 1;
+    // Switching context must clear all items and pending popups immediately,
+    // even when the next request is slow or the device is offline.
+    return window.React.createElement(Inbox, {...props,club,key:props.userId+':'+club});
+  };
+
+  function Inbox({db, userId, club, onOpen, showToast}) {
     const { createElement: h, useState, useEffect, useRef } = window.React;
     const [openTest] = useState(()=>new URLSearchParams(location.search).get('pushTest')==='1' && !window.LeagueAlertId());
     const [items, setItems] = useState([]);
@@ -60,7 +67,8 @@
 
     useEffect(()=>{
       let live = true, running = false, again = false, first = true;
-      const key = 'league-alerts-seen:'+userId;
+      // Preserve the original seen list for the existing league.
+      const key = 'league-alerts-seen:'+userId+(club===1?'':':'+club);
       let seen = new Set();
       try { seen = new Set(JSON.parse(localStorage.getItem(key)||'[]')); } catch {}
       let requested = window.LeagueAlertId();
@@ -108,8 +116,8 @@
       }
       refresh.current=sync;
       window.LeaguePush.status(db).then(state=>{if(live)setPushState(state);});
-      const channel = db.channel('admin-inbox-'+userId)
-        .on('postgres_changes',{event:'*',schema:'public',table:'admin_alerts'},sync)
+      const channel = db.channel('admin-inbox-'+userId+'-'+club)
+        .on('postgres_changes',{event:'*',schema:'public',table:'admin_alerts',filter:'club_id=eq.'+club},sync)
         .subscribe(status=>{if(status==='SUBSCRIBED')sync();});
       sync();
       const resume=()=>{if(!document.hidden)sync();};
@@ -125,7 +133,7 @@
         window.removeEventListener('online',resume);
         window.removeEventListener('focus',resume);
       };
-    },[db,userId]);
+    },[db,userId,club]);
 
     function toggle(){
       if(pushState==='busy')return;
@@ -136,7 +144,7 @@
     return h(window.LeagueAlertsUI, {items,latest:queue[0],pushState,loading,error,deviceTest,openTest,
       onOpen:item=>open.current(item),onReadAll:()=>read(items),onDismiss:()=>setQueue(old=>old.slice(1)),
       onTogglePush:toggle,onRetry:()=>refresh.current?.()});
-  };
+  }
   window.LeagueAlertId=()=>{
     const id=new URLSearchParams(location.search).get('alert');
     return /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id||'') ? id : null;

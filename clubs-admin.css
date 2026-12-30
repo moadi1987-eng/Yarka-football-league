@@ -1,0 +1,87 @@
+.ycl-root {
+  margin-bottom:12px; color:#eef7ed; background:#131e18; border:1px solid #455943;
+  border-radius:13px; text-align:start; overflow-wrap:anywhere;
+}
+.ycl-root .yfa-section-toggle {
+  display:flex; width:100%; justify-content:space-between; align-items:center; gap:8px;
+  padding:13px; text-align:start; font-weight:800; font-size:1.1rem; color:#c4f882;
+}
+.ycl-root .ycl-name {
+  max-width:46%; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
+  padding:4px 9px; border-radius:18px; font-weight:700; font-size:.83rem; color:#e5f4de; background:#293d2c;
+}
+.ycl-root fieldset, .ycl-root form, .ycl-root .ycl-body, .ycl-root .ycl-card,
+.ycl-root .ycl-form, .ycl-root .ycl-share {min-width:0; display:grid; gap:10px;}
+.ycl-root .ycl-body {padding:0 12px 12px;}
+.ycl-root .ycl-header {justify-content:space-between; border-top:1px solid #3c503c; padding-top:5px;}
+.ycl-root p {color:#c0d0c3; font-size:.87rem; line-height:1.45;}
+.ycl-root [role=alert] {color:#ffbda9;}
+.ycl-root .ycl-card, .ycl-root .ycl-form {
+  background:#0f1612; border:1px solid #354837; border-radius:12px; padding:12px;
+}
+.ycl-root .ycl-section .ycl-form {border:none; padding:10px 0 0;}
+.ycl-root .ycl-row, .ycl-root .ycl-palette, .ycl-root .ycl-person {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0;
+}
+.ycl-root .ycl-row>* {min-width:0;}
+.ycl-root .ycl-row:not(.ycl-header)>* {flex:1 1 auto;}
+.ycl-root .ycl-row:not(.ycl-header)>select {flex:2 1 190px; width:0; text-overflow:ellipsis;}
+.ycl-root :is(input,select,.ycl-btn) {
+  padding:9px 12px; min-height:44px; max-width:100%; border-radius:9px; font-size:1rem;
+  font-family:inherit; border:1px solid #455845; line-height:1.4;
+}
+.ycl-root :is(input,select) {color:#f2f7f2; background:#19241b; min-width:0; width:100%;}
+.ycl-root label {font-weight:700;}
+.ycl-root label input {margin-top:6px; font-weight:400;}
+.ycl-root input[readonly] {font-size:.85rem; color:#b7cdb5;}
+.ycl-root .ycl-btn {
+  display:inline-flex; justify-content:center; align-items:center; color:#ebf6ec;
+  background:#233127; font-weight:700; font-size:.92rem; text-align:center;
+}
+.ycl-root .ycl-btn:not(:disabled):hover {filter:brightness(1.14);}
+.ycl-root .ycl-primary {background:#bbf76a; color:#12240d; border-color:transparent;}
+.ycl-root .ycl-whatsapp {background:#145d40; color:#effff5; border-color:#21845a;}
+.ycl-root .ycl-danger {color:#ffbfae; border-color:#75463c; background:#2b1e19;}
+.ycl-root .ycl-text {background:transparent; border-color:transparent; color:#bbf76a; padding:4px 8px;}
+.ycl-root :disabled:not(fieldset) {opacity:.55; cursor:default;}
+.ycl-root :is(button,summary,select,input,a):focus-visible {outline:2px solid #d9faa4; outline-offset:2px;}
+.ycl-root .ycl-stats {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px;}
+.ycl-root .ycl-stats div {
+  display:flex; flex-direction:column-reverse; justify-content:flex-end; align-items:center;
+  text-align:center; background:#1c2b20; border-radius:9px; padding:9px 4px;
+}
+.ycl-root .ycl-stats dt {font-size:.78rem; line-height:1.25; color:#d6e2d7;}
+.ycl-root .ycl-stats dd {font-size:1.35rem; line-height:1.25; font-weight:800; color:#beef91; font-variant-numeric:tabular-nums;}
+.ycl-root .ycl-brand {display:flex; align-items:center; min-width:0; gap:12px; font-size:1.15rem;}
+.ycl-root .ycl-brand>span {
+  display:grid; place-items:center; font-size:1.55rem; flex:none; width:47px; height:50px;
+  background:var(--ycl-color); border-radius:12px 12px 50% 50%;
+}
+.ycl-root .ycl-brand small {display:block; color:#b9c8bb; font-size:.8rem;}
+.ycl-root .ycl-palette {gap:7px;}
+.ycl-root .ycl-icon,.ycl-root .ycl-color {width:44px; padding:3px; font-size:1.4rem;}
+.ycl-root .ycl-color {border-radius:50%; color:#101b1c;}
+.ycl-root .ycl-btn[aria-pressed=true] {outline:2px solid white; outline-offset:2px;}
+.ycl-root legend {padding-bottom:6px; font-weight:700;}
+.ycl-root .ycl-section {border-top:1px solid #314135; min-width:0;}
+.ycl-root .ycl-section summary {cursor:pointer; font-weight:700; min-height:44px; padding:12px 0 6px; color:#e4f5db;}
+.ycl-root .ycl-section[open] summary {margin-bottom:5px; color:#c4f882;}
+.ycl-root .ycl-person, .ycl-root .ycl-log li {
+  justify-content:space-between; padding:9px 0; border-bottom:1px solid #29392e; font-size:.93rem;
+}
+.ycl-root .ycl-person>div {flex:1 1 155px; min-width:0;}
+.ycl-root .ycl-log {max-height:370px; overflow:auto;}
+.ycl-root .ycl-log time {display:inline-block; margin-inline-start:8px; color:#cbdfc6; font-size:.8rem;}
+@media(max-width:440px){
+  .ycl-root .ycl-row:not(.ycl-header)>select {flex-basis:100%;}
+}
+@media(max-width:370px){
+  .ycl-root .ycl-body {padding:0 8px 9px;}
+  .ycl-root .ycl-card, .ycl-root .ycl-form {padding:9px;}
+  .ycl-root .ycl-stats dt {font-size:.74rem;}
+}
+/* The scope stays visible on public pages as well as management screens. */
+.yfc-active {display:flex;align-items:center;gap:.5rem;max-width:60rem;margin:.55rem auto 0;padding:.45rem .85rem;border-inline-start:4px solid;font-size:.96rem;background:#131b16}
+.yfc-active strong {overflow-wrap:anywhere}
+.yfc-active small {margin-inline-start:auto;color:#bed2c5;white-space:nowrap}
+@media(max-width:480px){.yfc-active{margin-inline:.65rem;flex-wrap:wrap}}

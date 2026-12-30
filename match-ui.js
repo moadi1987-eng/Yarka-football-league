@@ -737,7 +737,7 @@ window.LeagueMatchUI = function (helpers) {
         lineup && !locked && roster.length < count && h('p', { className: 'yfm-note' }, 'אפשר לחלק לקבוצות החל מ־'+count+' שחקנים.'),
         signup && !started && h('div', { className: 'yfm-row' },
           action(open ? 'סגור רישום' : 'פתח רישום', () => onToggleStatus(game), busy),
-          onEdit && action('עריכת מועד המשחק', () => onEdit(game), busy)),
+          onEdit && action(window.LeagueClub?.current().owner===false?'עריכת פרטי המשחק':'עריכת מועד המשחק', () => onEdit(game), busy)),
         signup && !started && onSchedule && h(RegistrationTime, {
           key: game.game_date + game.opens_at, game, onSchedule, busy
         }),
@@ -745,7 +745,7 @@ window.LeagueMatchUI = function (helpers) {
           p => onAdminAdd(game, p.id)),
         people && playerPicker(all, removeId, setRemoveId, toRemove, 'בחירת שחקן להסרה', 'הסר',
           p => onAdminRemove(game, p)),
-        signup && !started && action(game.series_id ? 'ביטול המשחק בתאריך זה' : 'ביטול המשחק',
+        signup && !started && onDelete && action(game.series_id ? 'ביטול המשחק בתאריך זה' : 'ביטול המשחק',
           () => onDelete(game), busy, 'yfm-danger')));
   }
 

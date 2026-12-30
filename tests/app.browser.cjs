@@ -14,11 +14,17 @@ state.alerts=[];
 if(window.startAsManager){state.admin=true;state.alerts=window.startAsManager;}
 if(window.benchFixture)window.benchFixture(state,db);
 const getSession=()=>({data:{session:state.admin?{user:{id:'local-admin'}}:null}});
-window.supabase={createClient(){return {
+db.club_field_requests=[];
+window.supabase={createClient(url,key,options){state.scope=options.global.headers['x-client-info'];return {
 auth:{getSession:async()=>getSession(),onAuthStateChange(cb){state.userEvent=cb;return {data:{subscription:{unsubscribe(){}}}}}},
 channel:()=>({on(ev,f,cb){state.callbacks[f.table]=cb;return this},subscribe(){return this}}),removeChannel(){},
 from(table){let action='',args;return {select(){return this},eq(){return this},is(){return this},single(){return this},order(){return this},limit(){return this},gte(){return this},in(){return this},lte(){return this},range(){return this},update(x){action='update';args=x;return this},then(res){if(action==='update'){state.updates.push({table,num:args.teams?.map(t=>t.players.length)});Object.assign(db[table][0],args)}return Promise.resolve({data:JSON.parse(JSON.stringify(db[table])),error:null}).then(res)}}},
 async rpc(name,args){
+ if(name==='club_context')return {data:window.clubFixture?.(args) || {id:1,owner:state.admin,manager:state.admin,name:'ירכא ליג',logo:'⚽',color:'#bbf76a',frozen:false}};
+ if(name==='admin_clubs')return {data:{owner:LeagueClub.current().owner,clubs:[{...LeagueClub.current(),players:15,games:2,requests:0,managers:[]}]}};
+ if(name==='claim_club_management')return {data:0};
+ if(name==='club_member_lookup')return {data:db.members.find(row=>row.phone===args.p_phone)||null};
+ if(name==='club_busy_slots')return {data:window.busySlots||[]};
  if(name==='league_reminder_key')return {data:btoa(String.fromCharCode(4)+'x'.repeat(64)).replace(/=/g,'')};
  if(['league_report_subscribed','league_report_subscribe','league_report_unsubscribe'].includes(name)){
    if(args.p_phone!=='0501234567'||(args.p_endpoint||args.p_subscription?.endpoint)!=='https://fcm.googleapis.com/mock')return {error:{code:'42501'}};
@@ -252,6 +258,64 @@ async function routeFixture(p){
  });
 }
 const mainId='11111111-1111-4111-8111-111111111111';
+test('club routing keeps player phones and cached calendar separate and follows a legacy game link',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>browser.close());
+ const p=await browser.newPage({viewport:{width:340,height:760}});p.setDefaultTimeout(6000);
+ await routeFixture(p);
+ await p.addInitScript(()=>{
+   localStorage.setItem('ym_player_phone','0501234567');
+   window.clubFixture=(args)=>{
+     const id=LeagueClub.current().id;
+     return args.p_game && id!==2 ? {redirect:2} : {id,manager:false,owner:false,name:'מועדון '+id,color:'#bbf76a',logo:'⚽'};
+   };
+ });
+ await p.goto(base+'?game='+mainId);
+ await p.locator('.yfc-active').getByText('מועדון 2').waitFor();
+ assert.equal(await p.evaluate(()=>scenario.scope),'yarka-club/2');
+ assert.equal(await p.evaluate(()=>LeagueRemember(window).player.read()),'');
+ await p.evaluate(()=>LeagueRemember(window).player.save('0509999999'));
+ await p.goto(base);
+ await p.locator('.yfc-active').getByText('מועדון 2').waitFor();
+ assert.equal(await p.evaluate(()=>LeagueRemember(window).player.read()),'0509999999');
+ await p.goto(base+'?club=1');
+ await p.locator('.yfc-active').getByText('מועדון 1').waitFor();
+ assert.equal(await p.evaluate(()=>LeagueRemember(window).player.read()),'0501234567');
+ assert.equal(await p.evaluate(()=>LeagueClub.scope('cache')),'cache');
+});
+
+test('club manager on a phone sees only local controls and can request, never approve, a game',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>browser.close());
+ const p=await browser.newPage({viewport:{width:340,height:760}});p.setDefaultTimeout(6000);
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));
+ await routeFixture(p);
+ await p.addInitScript(()=>{
+   window.startAsManager=[];
+   window.clubFixture=()=>({id:2,manager:true,owner:false,name:'קבוצת ניסיון',color:'#bbf76a',logo:'⚽'});
+ });
+ await p.goto(base+'?club=2&manage=1');
+ const click=name=>p.getByRole('button',{name}).first().click();
+ await click(/הגדרות הקבוצה/);
+ await p.getByRole('button',{name:/עריכת פרטי הקבוצה/}).waitFor();
+ assert.equal(await p.getByText(/קבוצה חדשה|ניהול קבוצות|בקשות למגרש לאישור|הקפאת הקבוצה|מינוי מנהל לפי/).count(),0);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await click(/כל המשחקים והוספת משחק/);
+ await click(/בקשה למשחק חדש/);
+ await p.getByRole('button',{name:/שליחה לאישור/}).waitFor();
+ assert.equal(await p.getByRole('button',{name:/פתח לרישום/}).count(),0);
+ assert.deepEqual(errors,[]);
+});
+
+test('a frozen club blocks player data but keeps a sign-in route for the site owner',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>browser.close());
+ const p=await browser.newPage();p.setDefaultTimeout(6000);
+ await routeFixture(p);
+ await p.addInitScript(()=>{window.clubFixture=()=>({denied:true});});
+ await p.goto(base+'?club=1');
+ await p.getByRole('button',{name:/כניסת מנהל האתר/}).click();
+ await p.getByRole('button',{name:/שליחת קישור כניסה למייל/}).waitFor();
+ assert.equal(await p.locator('.yfc-active,.yfa-dashboard').count(),0);
+ assert.deepEqual(await p.evaluate(()=>Object.keys(scenario.callbacks)),[]);
+});
 test('the device test link opens the private bell after login and sends only on click',async t=>{
  const b=await chromium.launch({executablePath:process.env.CHROME_PATH});
  t.after(()=>b.close());
@@ -691,9 +755,11 @@ test('league ratings work without a game for 42 players, with search, saved edit
  assert.ok(!share.searchParams.get('text').includes('game='));
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await p.evaluate(()=>{scenario.admin=false;scenario.userEvent('SIGNED_IN',{user:{id:'other'}})});
- await p.getByText(/לא הצלחנו לטעון את ההתקדמות/).waitFor();
+ await p.getByText(/אין הרשאת ניהול בקבוצה שנבחרה/).waitFor();
  assert.equal(await p.locator('.yfpr-player').count(),0);
+ assert.equal(await p.locator('.yfa-dashboard').count(),0);
  await p.evaluate(()=>{scenario.admin=true;scenario.userEvent('SIGNED_IN',{user:{id:'admin'}})});
+ await click(/ניהול$/);await click(/^שחקנים ודירוגים$/);await click(/מעקב דירוגים/);
  await p.getByRole('button',{name:/שחקן 13 · דירג 2 מתוך 41/}).waitFor();
  await click(/חזרה לניהול/);
  await p.getByRole('heading',{name:'פאנל ניהול'}).waitFor();
@@ -982,7 +1048,7 @@ test('admin groups keep user selections on refresh and can open the game creator
  await click(/^שחקנים ודירוגים$/);await click(/משחקים קבועים/);
  await p.reload();
  await p.getByRole('button',{name:/כרטיסי שחקנים/}).waitFor();
- await p.locator('.ys-content').waitFor();
+ await p.locator('#ys-schedule-content').waitFor();
  await click(/משחקים קבועים/);await click(/^שחקנים ודירוגים$/);
  assert.equal(await p.locator('.yfa-section-toggle[aria-expanded=true]').count(),0);
  await p.evaluate(()=>{testdb.games=[]});

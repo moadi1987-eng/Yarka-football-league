@@ -2,13 +2,25 @@
 
 A Hebrew, right-to-left site for court reservations and futsal attendance. Vercel serves the static app. Supabase stores bookings, recurring games, responses and ratings.
 
+## Clubs and permissions
+
+Open ניהול → ניהול קבוצות as the site owner to create a club, rename it, choose its badge and color, freeze or reactivate it, and manage appointments. Choose מעבר לניהול הקבוצה to change the active workspace. The header identifies the club for subsequent match operations. Club 1 holds the original league and retains the original row IDs. A normalized phone can belong to one club. Teams within a match and permanent clubs are separate concepts.
+
+Share the player link under הזמנת שחקנים לקבוצה. The link selects the public club page. It grants no management rights. Public schedules and player names remain visible to visitors. Player profiles still use the existing phone-based identification flow. Remembered player and member numbers are scoped to the active club.
+
+Appoint managers under מנהלי הקבוצה והזמנות using their email. A verified account gets the assignment directly. A pending invitation is valid for seven days and can be revoked. Share the manager link privately. The recipient signs in with the specified account or requests a sign-in link by email. Supabase Auth needs email delivery and an allowed redirect to the deployed site. Only the owner can appoint or remove managers. The permissions check is performed on every database request. Existing ratings remain in history after removal.
+
+Managers can request single and recurring games. The owner opens בקשות למשחקים in the corresponding club to approve or reject each request. The shared calendar exposes other clubs' occupied times only. Approved recurring series keep generating dates. Only the owner can move or release a slot.
+
+The five 2026123101 club migrations were designed for one atomic rollout in filename order. The API header `x-client-info: yarka-club/2` selects club 2. Legacy requests default to club 1. RLS and non-bypass RPC ownership enforce scope, and background jobs use the parent game or player. Future business RPCs must enforce this same scope. New private snapshot data includes roles, invitations and task completions. Verify current appointments separately before restoring any historical permissions. `tests/clubs-isolation.sql` is a rollback-only rehearsal for the populated pre-club schema, appended to the combined migration transaction in place of its commit.
+
 ## Match operations
 
 Open מרכז המשימות at the top of ניהול for outstanding approvals, substitute confirmations, lineups ready to draw, missing attendance, team assignments and unapproved reports. Each row links to the relevant section. The badge counts task groups and each row shows its own workload. The queue checks 30 days back and 35 days ahead, including older matches with pending reports. It refreshes once a minute while visible and on focus, reconnection or manual refresh.
 
 Use סיום משימה to mark the whole current row complete for your manager account across devices. Find it under משימות שהסתיימו and select פתיחה מחדש to undo. Once the underlying work is resolved the row disappears from both lists. New or changed work can reopen the row even when the count is unchanged. The badge counts only open rows. Completion leaves approvals, reports, attendance, notifications and game progress unchanged.
 
-Apply `20261227153000_task_completion.sql` after the round operations migration and before publishing the task buttons. Personal task markers live outside the league data snapshots.
+Apply `20261227153000_task_completion.sql` after the round operations migration and before publishing the task buttons. Each personal marker is scoped to the selected club.
 
 השלמת ניהול המשחק awards 20% each for opening, closing, the lineup or actual assignments, marking the roster, and finishing reviews. The final step requires the 24-hour reporting window to have expired, all roster attendance marked, every attendee assigned and all submitted eligible reports approved. Optional missing submissions do not block completion. Subsequent corrections can reopen tasks.
 
@@ -139,13 +151,13 @@ Deploy the updated league-admin-push handler and apply `20261222130000_bench_pro
 
 Share `/?ratings=1` or choose דירוג שחקנים on the home page. The directory lists every other approved league player, independently of game attendance. Each saved score applies across games. Players can search by name and filter for outstanding or previous ratings. New players complete a single league profile and need approval before voting.
 
-Open מעקב דירוגים in the admin panel to share the public link via WhatsApp or copy it. The report shows given and received ratings, with the names still missing for each person. Only an authenticated account in `league_rating_admins` can read `admin_rating_progress()`. The report counts current approved peers, excludes separate manager votes, and returns no scores or phone numbers.
+Open מעקב דירוגים in the admin panel to share the public link via WhatsApp or copy it. The report shows given and received ratings, with the names still missing for each person. Only the site owner and active managers of the selected club can read `admin_rating_progress()`. The report counts current approved peers, excludes separate manager votes, and returns no scores or phone numbers.
 
 Under דירוג, open טבלת דירוגים לשיתוף בוואטסאפ to preview the group message. The manager-only `admin_peer_rating_table()` includes every approved player, ordered by average with unrated players at the end. It averages only votes from other approved players. The draft contains names and averages out of five or טרם דורג. The manager can copy the table or open WhatsApp, choose the group and confirm. Long drafts can be shared in parts.
 
 Players and managers choose 1 to 5 stars in half-star steps. An approved player's vote has weight 1. A vote saved from the manager's דירוג tab has weight 2. Each voter can update one score per target in that role. Votes from an unverified phone cannot acquire manager privileges. The original player votes remain ordinary votes.
 
-The database uses the full weighted mean plus the approved performance bonus for the draw. Only display values are rounded to two decimal places. The number of votes counts submissions independently of their weight. Supabase authorizes manager votes against the initial confirmed manager account in `league_rating_admins`. Newly created login accounts have no automatic voting privileges as a manager.
+The database uses the full weighted mean plus the approved performance bonus for the draw. Only display values are rounded to two decimal places. The number of votes counts submissions independently of their weight. Supabase authorizes manager votes against the active club role. The original `league_rating_admins` directory retains historical foreign keys. Newly created login accounts have no automatic voting privileges as a manager.
 
 ## Manager notifications
 

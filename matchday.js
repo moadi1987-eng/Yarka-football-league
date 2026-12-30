@@ -113,8 +113,8 @@
       reload.current=fetchGame;
       const resume=()=>{if(!document.hidden)fetchGame();};
       const channel=db.channel('next-home-match')
-        .on('postgres_changes',{event:'*',schema:'public',table:'games'},resume)
-        .on('postgres_changes',{event:'*',schema:'public',table:'game_signups'},resume)
+        .on('postgres_changes',{event:'*',schema:'public',table:'games',filter:window.LeagueClub?.filter},resume)
+        .on('postgres_changes',{event:'*',schema:'public',table:'game_signups',filter:window.LeagueClub?.filter},resume)
         .subscribe();
       fetchGame();
       const timer=setInterval(resume,45000);
