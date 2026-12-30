@@ -1,5 +1,5 @@
-// The owner chooses one club at a time. Navigation remounts the whole app
-// with that club's Supabase context, scoped caches and subscriptions.
+// Owner and player lists use the same controls, with separate data sources.
+// Navigation remounts the app with the destination club's own session and data.
 (function(){
   'use strict';
   const {createElement:h,useEffect,useState}=window.React;
@@ -37,28 +37,38 @@
       return ()=>{live=false;};
     },[db,club]);
 
-    const rows=result.rows||[];
-    const choices=rows.filter(item=>item.id!==club.id);
+    const choices=(result.rows||[]).filter(item=>item.id!==club.id);
+    return h(ClubPicker,{club,choices,onSwitch,label:'מעבר בין קבוצות',invite:!club.frozen&&h(Invite,{club})},
+      result.failed&&h('p',{role:'alert'},'טעינת הקבוצות נכשלה. ננסה שוב אוטומטית.'),
+      result.rows&&!choices.length&&h('p',{role:'status'},'אין כרגע קבוצות נוספות'));
+  }
+
+  function ClubPicker({club,choices,onSwitch,label,invite,children}){
     function choose(event){
       const next=Number(event.target.value);
       if(choices.some(item=>item.id===next))onSwitch(next);
     }
-    const label='מעבר בין קבוצות';
+    function optionText(item){
+      const prefix=item.logo?item.logo+' '+item.id:'קבוצה '+item.id;
+      return prefix+(item.name?' · '+item.name:'')+(item.frozen?' · מוקפאת':'');
+    }
+    const role=club.owner?' · מנהל האתר':club.manager?' · מנהל קבוצה':'';
     return h('div',{className:'yfh-club',dir:'rtl'},
       h('span',{className:'yfh-logo',style:{background:club.color},'aria-hidden':true},club.logo),
       h('div',{className:'yfh-tools'},
         h('select',{'aria-label':label,title:club.name,value:club.id,disabled:!choices.length,onChange:choose},
           h('option',{value:club.id,disabled:true},club.name),
-          choices.map(item=>h('option',{key:item.id,value:item.id},
-            item.logo+' '+item.id+' · '+item.name+(item.frozen?' · מוקפאת':'')))),
-        !club.frozen&&h(Invite,{club})),
+          choices.map(item=>h('option',{key:item.id,value:item.id},optionText(item)))),
+        invite),
       club.frozen&&h('b',{className:'yfh-frozen'},'מוקפאת'),
-      h('small',null,'קבוצה '+club.id+' · מנהל האתר'),
-      result.failed&&h('p',{role:'alert'},'טעינת הקבוצות נכשלה. ננסה שוב אוטומטית.'),
-      result.rows&&!choices.length&&h('p',{role:'status'},'אין כרגע קבוצות נוספות'));
+      h('small',null,'קבוצה '+club.id+role),
+      children);
   }
 
-  window.LeagueHomeClubSwitch=function LeagueHomeClubSwitch({db,club,onSwitch}){
-    return club?.owner===true?h(OwnerPicker,{key:club.id,db,club,onSwitch}):null;
+  window.LeagueHomeClubSwitch=function LeagueHomeClubSwitch({db,club,onSwitch,player,children}){
+    if(club?.owner===true && db)return h(OwnerPicker,{key:club.id,db,club,onSwitch});
+    if(player && club && !club.owner && !club.frozen && window.LeaguePlayerClubs)
+      return h(window.LeaguePlayerClubs,{key:club.id,player,club,Picker:ClubPicker},children);
+    return children||null;
   };
 })();

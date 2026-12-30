@@ -412,7 +412,6 @@ img,video{max-width:100%;height:auto}
 <link rel="stylesheet" href="/clubs-admin.css">
 <link rel="stylesheet" href="/home-club-switch.css">
 <script defer src="/home-club-switch.js"></script>
-<link rel="stylesheet" href="/player-clubs.css">
 <script defer src="/player-clubs.js"></script>
 <script defer src="/clubs.js"></script>
 <script defer src="/manager-device.js"></script>
@@ -1346,6 +1345,10 @@ setView('home');
 if (error) showToast('הכניסה נמחקה מהמכשיר. לא ניתן היה לאשר התנתקות בשרת', 'error');
 else showToast('יצאת בהצלחה');
 }
+const activeClub=club();
+const clubLabel=__h(React.Fragment,null,
+ __h('span',null,activeClub.logo),__h('strong',null,activeClub.name),
+ __h('small',null,'קבוצה '+activeClub.id+(activeClub.frozen?' · מוקפאת':activeClub.owner?' · מנהל האתר':activeClub.manager?' · מנהל קבוצה':'')));
 return (__h("div", { className: "min-h-screen relative" },
 toast && (__h("div", { className: `toast fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-3 rounded-lg shadow-2xl font-bold max-w-sm text-center ${toast.type === 'error' ? 'bg-red-500 text-white' : 'bg-lime-400 text-stone-950'}` }, toast.msg)),
 approvalDialog && __h(ApprovalDialog, { reg: approvalDialog, registrations: registrations, onClose: () => setApprovalDialog(null), onApprove: approveRegistration }),
@@ -1353,14 +1356,10 @@ notifyDialog && __h(NotifyDialog, { reg: notifyDialog, onClose: () => setNotifyD
 rejectDialog && __h(RejectDialog, { reg: rejectDialog, onClose: () => setRejectDialog(null), onReject: rejectRegistration }),
 eventDetail && __h(EventDetailDialog, { event: eventDetail, onOpenGame: openGame, onClose: () => setEventDetail(null), isAdmin: !!user && club().owner, onApprove: () => smartApprove(eventDetail), onReject: () => { setEventDetail(null); setRejectDialog(eventDetail); }, onDelete: () => deleteRegistration(eventDetail.id), onEdit: () => { setEventDetail(null); setApprovalDialog(eventDetail); } }),
 __h(Header, { user: user,alerts:user&&__h(window.LeagueAdminAlerts,{key:user.id+':'+club().id,userId:user.id,db:supabase,onOpen:openAlert,showToast}), onHome: () => setView('home'), onAdmin: () => setView(user ? 'admin' : 'adminLogin'), onLogout: logout }),
-__h('div',{className:'yfc-active',style:{borderColor:club().color}},
- user && club().owner && view==='home' && window.LeagueHomeClubSwitch ?
- __h(window.LeagueHomeClubSwitch,{db:supabase,club:club(),onSwitch:Clubs.switchHome}) :
- __h(React.Fragment,null,
- __h('span',null,club().logo),__h('strong',null,club().name),
- __h('small',null,'קבוצה '+club().id+(club().frozen?' · מוקפאת':club().owner?' · מנהל האתר':club().manager?' · מנהל קבוצה':'')),
- view==='home' && !club().owner && !club().frozen && window.LeaguePlayerClubs &&
- __h(window.LeaguePlayerClubs,{player:remember.player}))),
+__h('div',{className:'yfc-active',style:{borderColor:activeClub.color}},
+ view==='home' && window.LeagueHomeClubSwitch ?
+ __h(window.LeagueHomeClubSwitch,{club:activeClub,...(user && activeClub.owner ?
+   {db:supabase,onSwitch:Clubs.switchHome} : {player:remember.player})},clubLabel) : clubLabel),
 __h(Resume.Provider,{value:page},__h("main", { className: "max-w-5xl mx-auto" },
 !readyForView&&__h('p',{className:'league-offer',role:'status'},'בודקים את ההתחברות…'),
 view === 'home' && __h(Home, { registrations: registrations, loading: loading, loadError: loadError, onRetry: () => { setLoading(true); loadData(); }, onRegister: startBookingFlow, bookingBusy: wantBooking, onPlayers: () => openGame(), onRatings:openRatings, onProfile:openProfile, openGame, onEventClick: setEventDetail }),

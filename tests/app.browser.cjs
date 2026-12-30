@@ -28,6 +28,7 @@ functions:{async invoke(name,{body}){
 channel:()=>({on(ev,f,cb){state.callbacks[f.table]=cb;return this},subscribe(){return this}}),removeChannel(){},
 from(table){let action='',args;return {select(){return this},eq(){return this},is(){return this},single(){return this},order(){return this},limit(){return this},gte(){return this},in(){return this},lte(){return this},range(){return this},update(x){action='update';args=x;return this},then(res){if(action==='update'){state.updates.push({table,num:args.teams?.map(t=>t.players.length)});Object.assign(db[table][0],args)}return Promise.resolve({data:JSON.parse(JSON.stringify(db[table])),error:null}).then(res)}}},
 async rpc(name,args){
+ if(name==='owner_home_clubs'||name==='admin_clubs')state.clubAdminQueries=(state.clubAdminQueries||0)+1;
  if(name==='club_context')return {data:window.clubFixture?.(args) || {id:1,owner:state.admin,manager:state.admin,name:'ירכא ליג',logo:'⚽',color:'#bbf76a',frozen:false}};
  if(name==='owner_home_clubs')return {data:window.homeClubs || [LeagueClub.current()]};
  if(name==='admin_clubs')return {data:{owner:LeagueClub.current().owner,clubs:[{...LeagueClub.current(),players:15,games:2,requests:0,managers:[]}]}};
@@ -285,7 +286,22 @@ test('one phone registers in a second club independently and switches back via a
  });
  const click=re=>p.getByRole('button',{name:re}).first().click();
  const picker=p.getByRole('combobox',{name:/הקבוצות שלי/});
+ const active=p.locator('.yfc-active');
+ async function checkPlayerClub(id){
+   await picker.waitFor();
+   assert.equal(await picker.inputValue(),String(id));
+   assert.equal(await picker.evaluate(el=>el.selectedOptions[0].label),'מועדון '+id);
+   assert.equal(await active.locator('.yfh-club .yfh-tools select').count(),1);
+   assert.equal(await active.locator('.yfh-logo').textContent(),'⚽');
+   assert.equal(await active.locator('strong,button,a,.yfh-invite').count(),0);
+   assert.doesNotMatch(await active.textContent(),/מנהל|וואטסאפ/);
+   assert.ok((await active.boundingBox()).height<=54);
+   assert.equal(await p.evaluate(()=>scenario.clubAdminQueries||0),0);
+   assert.equal(await p.evaluate(()=>LeagueClub.current().manager||LeagueClub.current().owner),false);
+ }
  await p.goto(base+'?club=1');
+ await active.locator('strong').waitFor();
+ assert.equal(await picker.count(),0);
  await click(/הרשמה לליגה/);
  await p.locator('#player-phone-input').fill('+972 50-1234567');await click(/המשך/);
  await p.getByText(/שלום שחקן 13/).first().waitFor();
@@ -298,13 +314,13 @@ test('one phone registers in a second club independently and switches back via a
  await p.getByText(/ממתין לאישור.*מועדון 2/).waitFor();
  assert.equal(await p.evaluate(()=>scenario.sent.p_phone),'0501234567');
  await p.goto(base+'?club=2');
- await picker.waitFor();
+ await checkPlayerClub(2);
  assert.match(await picker.textContent(),/מועדון 1/);
  assert.doesNotMatch(await picker.textContent(),/0501234567|שחקן חדש/);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await picker.selectOption('1');
  await p.waitForURL(base+'?club=1');
- await p.locator('.yfc-active').getByText('מועדון 1',{exact:true}).waitFor();
+ await checkPlayerClub(1);
  assert.equal(await p.evaluate(()=>scenario.scope),'yarka-club/1');
  assert.match(await picker.textContent(),/מועדון 2/);
  await click(/הרשמה לליגה/);
@@ -323,10 +339,12 @@ test('player switcher rechecks remembered identity after another person uses the
  await p.goto(base);
  const picker=p.getByRole('combobox',{name:/הקבוצות שלי/});
  await picker.waitFor();
+ assert.equal(await picker.locator('option[value="2"]').textContent(),'קבוצה 2');
  assert.equal(await picker.locator('option[value="3"]').count(),0);
  await p.evaluate(()=>localStorage.setItem('ym_player_phone:club:2','0500000000'));
  await picker.selectOption('2');
  await picker.waitFor({state:'hidden'});
+ assert.equal(await p.locator('.yfc-active strong').textContent(),'ירכא ליג');
  assert.equal(p.url(),base);
  await p.reload();
  await picker.waitFor();
@@ -492,6 +510,28 @@ test('manager enters another club as a player without carrying a manager session
  await p.goto(base+'?club=1&manage=1');
  await p.getByRole('heading',{name:'פאנל ניהול'}).waitFor();
  assert.equal(await p.evaluate(()=>scenario.storageKey),'primary');
+ await p.evaluate(()=>{
+   localStorage.setItem('ym_player_phone','0501234567');
+   localStorage.setItem('ym_player_phone:club:2','0501234567');
+   localStorage.setItem('ym_player_club_label:club:2','מועדון 2');
+ });
+ const picker=p.getByRole('combobox',{name:/הקבוצות שלי/});
+ await p.goto(base+'?club=1');
+ await picker.waitFor();
+ assert.equal(await picker.inputValue(),'1');
+ assert.equal(await p.locator('.yfc-active .yfh-invite').count(),0);
+ await picker.selectOption('2');
+ await p.waitForURL(base+'?club=2');
+ await picker.waitFor();
+ assert.equal(await picker.inputValue(),'2');
+ assert.equal(await p.evaluate(()=>LeagueClub.current().manager),false);
+ assert.equal(await p.locator('.yfc-active a,.yfa-dashboard').count(),0);
+ assert.equal(await p.evaluate(()=>scenario.clubAdminQueries||0),0);
+ await picker.selectOption('1');
+ await p.waitForURL(base+'?club=1');
+ await picker.waitFor();
+ assert.equal(await p.evaluate(()=>LeagueClub.current().manager),true);
+ assert.equal(await p.evaluate(()=>scenario.storageKey),'primary');
 });
 test('club one stays selected when a different tab changes the last visited club',async t=>{
  const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
@@ -518,6 +558,10 @@ test('club manager on a phone sees only local controls and can request, never ap
  });
  await p.goto(base+'?club=2&manage=1');
  const click=name=>p.getByRole('button',{name}).first().click();
+ await click(/הגדרות מערכת/);
+ await p.getByText(/רישום פתוח לאורחים/).waitFor();
+ assert.equal(await p.getByText(/איפוס ידני של הלוח/).count(),0);
+ await click(/הגדרות מערכת/);
  await click(/הגדרות הקבוצה/);
  await p.getByRole('button',{name:/עריכת פרטי הקבוצה/}).waitFor();
  assert.equal(await p.getByText(/קבוצה חדשה|ניהול קבוצות|בקשות למגרש לאישור|הקפאת הקבוצה|מינוי מנהל לפי/).count(),0);
