@@ -872,6 +872,7 @@ __h("h1", { className: `text-4xl font-black font-display mb-3 ${blocked ? 'text-
 __h("p", { className: "text-stone-400 leading-relaxed" }, blocked ? 'החשבון שלך נחסם. פנה למנהל המגרש.' : 'ההרשמה שלך נמצאת בבדיקה. נחזור אליך בקרוב עם אישור בוואטסאפ.')));
 }
 function App({user}) {
+const canManageSettings=!!user && club().owner===true;
 const [initial] = useState(Resume.read);
 const [restoreOwner,setRestoreOwner] = useState(initial?.owner || null);
 const authReady=true;
@@ -910,6 +911,7 @@ const [manage,setManage]=useState(()=>initial?.view==='players' && !!initial.own
 const [registrations, setRegistrations] = useState(() => readRegCache() || []);
 const [members, setMembers] = useState([]);
 const [settings, setSettings] = useState({ teams: [], field_name: '', open_registration: false });
+const settingsRequest = useRef(0);
 const [settingsLoaded, setSettingsLoaded] = useState(false);
 const [loadError, setLoadError] = useState(false);
 const [wantBooking, setWantBooking] = useState(() => window.__earlyNav === 'book'||initial?.view==='booking');
@@ -1015,14 +1017,17 @@ useEffect(() => {
 loadData();
 loadSettings();
 const regChannel = supabase.channel('reg-rt').on('postgres_changes', { event: '*', schema: 'public', filter: Clubs.filter, table: 'registrations' }, () => loadData(true)).subscribe();
-const setChannel = supabase.channel('set-rt').on('postgres_changes', { event: '*', schema: 'public', filter: Clubs.filter, table: 'app_settings' }, () => loadSettings()).subscribe();
+const setChannel = canManageSettings && supabase.channel('set-rt').on('postgres_changes', { event: '*', schema: 'public', filter: Clubs.filter, table: 'app_settings' }, () => loadSettings()).subscribe();
 const refresh=()=>{if(!document.hidden){loadData(true);loadSettings();if(user)loadMembers();}};
-// Cross-club events have no shared realtime subscription. Refresh just the
-// public calendar on club 1, plus local settings in other workspaces.
-const timer=setInterval(()=>{if(!document.hidden){if(club().id===1)loadData(true);else refresh();}},45000);
+// Public booking options have no subscription to the private settings table.
+const timer=setInterval(()=>{
+ if(document.hidden)return;
+ if(club().id!==1)refresh();
+ else {loadData(true);if(!canManageSettings)loadSettings();}
+},45000);
 window.addEventListener('focus',refresh);
-return () => { clearInterval(timer);window.removeEventListener('focus',refresh);supabase.removeChannel(regChannel);supabase.removeChannel(setChannel); };
-}, [user?.id]);
+return () => { clearInterval(timer);window.removeEventListener('focus',refresh);supabase.removeChannel(regChannel);if(setChannel)supabase.removeChannel(setChannel); };
+}, [user?.id,canManageSettings]);
 const userId = user ? user.id : null;
 useEffect(()=>{if(userId&&view==='adminLogin')setView('admin');},[userId,view]);
 useEffect(() => {
@@ -1071,15 +1076,18 @@ if (!error)
 setMembers(data || []);
 }
 async function loadSettings() {
+const request=++settingsRequest.current;
 let res;
 try {
-res = await withTimeout(supabase.from('app_settings').select('*'), 15000);
+res = await withTimeout(canManageSettings ? supabase.from('app_settings').select('key,value') :
+ supabase.rpc('club_booking_options'), 15000);
 }
 catch (e) {
 res = { data: null, error: e };
 }
-if (!res.error && res.data) {
+if (request!==settingsRequest.current) return;
 const next = { teams: [], field_name: '', open_registration: false };
+if (!res.error && res.data) {
 for (const row of res.data) {
 if (row.key === 'teams' && Array.isArray(row.value))
 next.teams = row.value;
@@ -1089,10 +1097,14 @@ else if (row.key === 'open_registration')
 next.open_registration = !!row.value;
 }
 setSettings(next);
+} else if (!canManageSettings) {
+// Don't carry an old guest-booking permission across failed reads.
+setSettings(next);
 }
 setSettingsLoaded(true);
 }
 async function saveSetting(key, value) {
+if (!canManageSettings || !club().owner) return false;
 const { error } = await supabase.from('app_settings').upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: 'club_id,key' });
 if (error) {
 showToast('שגיאה: ' + error.message, 'error');
@@ -1211,10 +1223,16 @@ setView('awaitingApproval');
 return true;
 }
 function startBookingFlow() {
-if (!settingsLoaded) {
-setWantBooking(true);
-return;
+// Recheck the owner's latest options when opening the public booking form.
+if (!canManageSettings && settingsLoaded) {
+setSettingsLoaded(false);
+loadSettings();
 }
+setWantBooking(true);
+}
+useEffect(() => {
+if (!wantBooking || !settingsLoaded) return;
+setWantBooking(false);
 if (settings.open_registration) {
 setCurrentMember(null);
 setView('booking');
@@ -1223,13 +1241,7 @@ else {
 setPendingPhone(remember.member.read());
 setView('phoneCheck');
 }
-}
-useEffect(() => {
-if (wantBooking && settingsLoaded) {
-setWantBooking(false);
-startBookingFlow();
-}
-}, [wantBooking, settingsLoaded]);
+}, [wantBooking, settingsLoaded, settings.open_registration]);
 async function approveMember(member) {
 const { error } = await supabase.from('members').update({
 status: 'approved', approved_at: new Date().toISOString()
@@ -1323,6 +1335,7 @@ setEventDetail(null);
 showToast('נמחק');
 }
 async function resetWeek() {
+if (!canManageSettings || !club().owner) return;
 if (!confirm('להעביר לארכיון את ההזמנות החד־פעמיות של השבוע שהסתיים? שריונים קבועים והזמנות עתידיות יישמרו.'))
 return;
 const { error } = await supabase.from('registrations').update({ status: 'archived' }).is('game_id',null).lt('match_date',T.week(T.today())).in('status', ['approved', 'rejected']);
@@ -1824,7 +1837,7 @@ club().owner && __h(AdminGroup, { id:'rejected', title:'בקשות שנדחו', 
 __h(AdminGroup, { id:'member-approved', title:'משתמשים מאושרים', focusAlert, items: approvedMembers, status: "approved" }, approvedMembers.map(m => __h(MemberCard, { key: m.id, member: m, onBlock: onBlockMember, onDelete: onDeleteMember }))),
 blockedMembers.length > 0 && (__h(AdminGroup, { id:'member-blocked', title:'משתמשים חסומים', focusAlert, items: blockedMembers, status: "rejected" }, blockedMembers.map(m => __h(MemberCard, { key: m.id, member: m, onUnblock: onUnblockMember, onDelete: onDeleteMember })))),
 club().owner && __h(AdminGroup, { id:'archive', title:'ארכיון שבועות קודמים', focusAlert, items: archived, status: "archived" }, archived.map(a => __h(ArchivedCard, { key: a.id, a: a, onDelete: onDelete }))),
-__h(SettingsSection, { settings: settings, onSaveSetting: onSaveSetting, onResetWeek: onResetWeek, hasGames: approved.length > 0 || rejected.length > 0 })));
+club().owner && __h(SettingsSection, { settings: settings, onSaveSetting: onSaveSetting, onResetWeek: onResetWeek, hasGames: approved.length > 0 || rejected.length > 0 })));
 }
 function MemberCard({ member, onApprove, onBlock, onUnblock, onDelete }) {
 const style = MEMBER_STATUS_STYLES[member.status] || MEMBER_STATUS_STYLES.pending;

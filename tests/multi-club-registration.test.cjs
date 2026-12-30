@@ -35,7 +35,7 @@ async function setup(db) {
       team_name text,captain_name text,email text,phone text,match_date date,preferred_day text,preferred_time text,
       preferred_end_time text,preferred_field text,scheduled_day text,scheduled_time text,scheduled_end_time text,
       scheduled_field text,players int,notes text,created_at timestamptz,approved_at timestamptz);
-    create table app_settings(key text primary key);
+    create table app_settings(key text primary key,value jsonb not null,updated_at timestamptz default now());
     create table league_series(id uuid primary key);
     create table league_task_completions(manager_id uuid,game_id uuid references games,kind text,
       unique(manager_id,game_id,kind));
@@ -90,19 +90,21 @@ async function setup(db) {
       (1,'${id(91)}','${id(21)}','${id(81)}'),(2,'${id(92)}','${id(22)}','${id(82)}');
   `);
   await db.exec(migration('20261231023000_multi_club_players'));
+  await db.exec(migration('20261231024000_owner_system_settings'));
 }
 
-test('one phone has independent player records and approvals per club',async t => {
+test('club settings, player records and approvals stay scoped to the selected club and role',async t => {
   const db = new PGlite();
   t.after(()=>db.close());
   await setup(db);
   const rows = async (sql,args=[]) => (await db.query(sql,args)).rows;
   const call = async (expr,args=[]) => (await rows('select '+expr+' as result',args))[0].result;
-  const as = (club,role='anon',manager=null) => db.exec(`
+  // Account 0 is the site owner. Accounts 1 and 2 manage one club each.
+  const as = (club,role='anon',account=null) => db.exec(`
     reset role;
     set request.headers='{"x-client-info":"supabase-js, yarka-club/${club}"}';
-    set request.jwt.claim.sub='${manager?id(90+manager):''}';
-    set request.jwt.claim.sid='${manager?id(80+manager):''}';
+    set request.jwt.claim.sub='${account!==null?id(90+account):''}';
+    set request.jwt.claim.sid='${account?id(80+account):''}';
     set role ${role}`);
   const lookup = () => call('player_lookup($1)',[formatted]);
   const register = (key,tel=phone,name='New profile') =>
@@ -116,6 +118,56 @@ test('one phone has independent player records and approvals per club',async t =
     await assert.rejects(fn,code ? {code} : undefined);
     await db.exec('rollback to expected_error');
   };
+
+  await check('only the owner can write system settings, scoped to the selected club',async () => {
+    const read = () => rows('select key,value from app_settings order by key');
+    const booking = () => rows('select * from public.club_booking_options() order by key');
+    const save = value => rows(`insert into app_settings(key,value,updated_at) values('field_name',$1,now())
+      on conflict(club_id,key) do update set value=excluded.value,updated_at=excluded.updated_at
+      returning club_id`,[JSON.stringify(value)]);
+    for (const club of [1,2]) {
+      await as(club,'authenticated',0);
+      await rows(`insert into app_settings(key,value) values
+        ('field_name','null'),('teams','["First","Second"]'),('open_registration','true'),('private_key','123')`);
+      assert.deepEqual(await save('Field '+club),[{club_id:club}]);
+      await rejected(()=>rows("insert into app_settings(club_id,key,value) values($1,'foreign','[]')",[3-club]),'42501');
+      await rejected(()=>rows('update app_settings set club_id=$1',[3-club]),'42501');
+    }
+    for (const club of [1,2]) {
+      const visible=[{key:'field_name',value:'Field '+club},{key:'open_registration',value:true},
+        {key:'teams',value:['First','Second']}];
+      await as(club);
+      assert.deepEqual(await read(),[]);
+      assert.deepEqual(await booking(),visible);
+      await rejected(()=>save('Anonymous'),'42501');
+      await as(club,'league_api');
+      assert.deepEqual(await read(),visible);
+      await rejected(()=>save('RPC'),'42501');
+      await as(club,'authenticated',3-club);
+      assert.deepEqual(await booking(),[]);
+      await as(club,'authenticated',club);
+      assert.equal(await call('league_manager()'),true);
+      assert.deepEqual(await read(),[]);
+      assert.deepEqual(await booking(),visible);
+      await rejected(()=>rows("insert into app_settings(key,value) values('new_key','true')"),'42501');
+      await rejected(()=>save('Manager'),'42501');
+      assert.deepEqual(await rows("update app_settings set value='false' returning club_id"),[]);
+      assert.deepEqual(await rows('update app_settings set club_id=$1 returning club_id',[3-club]),[]);
+      assert.deepEqual(await rows('delete from app_settings returning club_id'),[]);
+      assert.deepEqual(await booking(),visible);
+      await as(club,'authenticated',0);
+      assert.deepEqual(await read(),[visible[0],visible[1],{key:'private_key',value:123},visible[2]]);
+      assert.deepEqual(await rows("update app_settings set value='null' where key='teams' returning club_id"),[{club_id:club}]);
+      assert.deepEqual(await rows("delete from app_settings where key='teams' returning club_id"),[{club_id:club}]);
+      assert.deepEqual(await booking(),visible.slice(0,2));
+    }
+    await as(2,'postgres');
+    await db.exec('update clubs set frozen=true where id=2');
+    await as(2);
+    assert.deepEqual(await booking(),[]);
+    await as(2,'authenticated',2);
+    assert.deepEqual(await booking(),[]);
+  });
 
   await check('legacy profiles stay intact and even a local approved court member needs player approval',async () => {
     await as(2);

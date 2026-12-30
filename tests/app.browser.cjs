@@ -26,8 +26,19 @@ functions:{async invoke(name,{body}){
  return {data:{access_token:'fixture',refresh_token:'fixture'}};
 }},
 channel:()=>({on(ev,f,cb){state.callbacks[f.table]=cb;return this},subscribe(){return this}}),removeChannel(){},
-from(table){let action='',args;return {select(){return this},eq(){return this},is(){return this},single(){return this},order(){return this},limit(){return this},gte(){return this},in(){return this},lte(){return this},range(){return this},update(x){action='update';args=x;return this},then(res){if(action==='update'){state.updates.push({table,num:args.teams?.map(t=>t.players.length)});Object.assign(db[table][0],args)}return Promise.resolve({data:JSON.parse(JSON.stringify(db[table])),error:null}).then(res)}}},
+from(table){
+ if(table==='app_settings')state.rawSettings=(state.rawSettings||0)+1;
+ async function upsert(row,opts){
+   state.settingWrite={table,row,opts};
+   db[table]=db[table].filter(s=>s.key!==row.key).concat(row);
+   return {error:null};
+ }
+ let action='',args;return {upsert,select(){return this},eq(){return this},is(){return this},single(){return this},order(){return this},limit(){return this},gte(){return this},in(){return this},lte(){return this},range(){return this},update(x){action='update';args=x;return this},then(res){if(action==='update'){state.updates.push({table,num:args.teams?.map(t=>t.players.length)});Object.assign(db[table][0],args)}return Promise.resolve({data:JSON.parse(JSON.stringify(db[table])),error:null}).then(res)}}},
 async rpc(name,args){
+ if(name==='club_booking_options'){
+   state.bookingReads=(state.bookingReads||0)+1;
+   return {data:db.app_settings.filter(s=>['open_registration','field_name','teams'].includes(s.key))};
+ }
  if(name==='owner_home_clubs'||name==='admin_clubs')state.clubAdminQueries=(state.clubAdminQueries||0)+1;
  if(name==='club_context')return {data:window.clubFixture?.(args) || {id:1,owner:state.admin,manager:state.admin,name:'ירכא ליג',logo:'⚽',color:'#bbf76a',frozen:false}};
  if(name==='owner_home_clubs')return {data:window.homeClubs || [LeagueClub.current()]};
@@ -558,10 +569,10 @@ test('club manager on a phone sees only local controls and can request, never ap
  });
  await p.goto(base+'?club=2&manage=1');
  const click=name=>p.getByRole('button',{name}).first().click();
- await click(/הגדרות מערכת/);
- await p.getByText(/רישום פתוח לאורחים/).waitFor();
- assert.equal(await p.getByText(/איפוס ידני של הלוח/).count(),0);
- await click(/הגדרות מערכת/);
+ await p.getByRole('heading',{name:'פאנל ניהול'}).waitFor();
+ assert.equal(await p.getByText(/הגדרות מערכת|רישום פתוח לאורחים|איפוס ידני של הלוח/).count(),0);
+ assert.equal(await p.evaluate(()=>scenario.rawSettings||0),0);
+ assert.ok(await p.evaluate(()=>scenario.bookingReads>0 && !scenario.callbacks.app_settings));
  await click(/הגדרות הקבוצה/);
  await p.getByRole('button',{name:/עריכת פרטי הקבוצה/}).waitFor();
  assert.equal(await p.getByText(/קבוצה חדשה|ניהול קבוצות|בקשות למגרש לאישור|הקפאת הקבוצה|מינוי מנהל לפי/).count(),0);
@@ -573,6 +584,44 @@ test('club manager on a phone sees only local controls and can request, never ap
  assert.deepEqual(errors,[]);
 });
 
+test('only the site owner opens and saves system settings for the selected club',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:340,height:740}});p.setDefaultTimeout(5500);
+ await routeFixture(p);
+ await p.addInitScript(()=>{
+   window.startAsManager=[];
+   window.clubFixture=()=>({id:2,owner:true,manager:true,name:'קבוצה שנייה',color:'#bbf76a',logo:'⚽'});
+ });
+ await p.goto(base+'?club=2&manage=1');
+ await p.getByRole('button',{name:/הגדרות מערכת/}).click();
+ await p.getByText(/איפוס ידני של הלוח/).waitFor();
+ await p.getByPlaceholder('לדוגמה: מגרש סינטטי').fill('מגרש ביתי');
+ await p.getByRole('button',{name:'שמור',exact:true}).click();
+ await p.waitForFunction(()=>scenario.settingWrite);
+ const write=await p.evaluate(()=>scenario.settingWrite);
+ assert.equal(write.table,'app_settings');
+ assert.equal(write.row.key,'field_name');
+ assert.equal(write.row.value,'מגרש ביתי');
+ assert.equal(write.opts.onConflict,'club_id,key');
+ assert.equal(await p.evaluate(()=>scenario.scope),'yarka-club/2');
+});
+test('the public booking form works without direct access to system settings',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage();p.setDefaultTimeout(5000);
+ await routeFixture(p);
+ await p.addInitScript(()=>{window.benchFixture=(_,db)=>{
+   db.app_settings.push({key:'field_name',value:'מגרש לדוגמה'}, {key:'teams',value:['קבוצה קודמת']});
+ };});
+ await p.goto(base);
+ await p.locator('.yfc-active').waitFor();
+ await p.waitForFunction(()=>scenario.bookingReads>0);
+ await p.evaluate(()=>{testdb.app_settings.find(row=>row.key==='teams').value=['קבוצת בדיקה'];});
+ await p.locator('[data-nav=book]').click();
+ await p.locator('main input').first().waitFor();
+ assert.equal(await p.evaluate(()=>scenario.rawSettings||0),0);
+ assert.ok(await p.evaluate(()=>scenario.bookingReads>=2 && !scenario.callbacks.app_settings));
+ assert.match(await p.locator('main').textContent(),/קבוצת בדיקה/);
+});
 test('a frozen club blocks player data but keeps a sign-in route for the site owner',async t=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>browser.close());
  const p=await browser.newPage();p.setDefaultTimeout(6000);

@@ -16,6 +16,8 @@ The club-device Edge Function exchanges a one-time device proof for a Supabase A
 
 Club managers can request single and recurring games. The owner opens בקשות למשחקים in the corresponding club to approve or reject each request. Everyone can see the shared weekly schedule with club names, times and fields of approved games. Private reservations and frozen clubs show only busy times. Match registration, private reports and management stay scoped to the selected club. Only the owner can move or release a slot.
 
+Only the site owner sees הגדרות מערכת and can read or change the selected club's system settings. Club managers retain הגדרות הקבוצה for the name, badge, color and invitations. Public booking forms use `club_booking_options()` to receive the field name, the list of team names and the guest booking flag for the current club. They have no direct access to `app_settings`.
+
 The first five 2026123101 club migrations were applied together in filename order. The client info migration also handles browsers that prepend an SDK name to the header. The API header `x-client-info: yarka-club/2` selects club 2. Legacy requests default to club 1. RLS and non-bypass RPC ownership enforce scope, and background jobs use the parent game or player. Future business RPCs must enforce this same scope. New private snapshot data includes roles, invitations and task completions. Verify current appointments separately before restoring any historical permissions. `tests/clubs-isolation.sql` is a rollback-only rehearsal for the populated pre-club schema, appended to the combined migration transaction in place of its commit.
 
 ## Match operations
