@@ -1,0 +1,31 @@
+.yfh-club {
+  width:100%; min-width:0; display:grid; align-items:center;
+  grid-template-columns:minmax(0,1fr) auto; gap:8px 16px;
+}
+.yfh-id {display:flex; align-items:center; gap:10px; min-width:0;}
+.yfh-id>div {min-width:0;}
+.yfh-id strong,.yfh-id small {display:block; line-height:1.38; text-align:start;}
+.yfh-id strong {font-size:1.06rem; font-weight:800; text-align:right;}
+.yfh-club .yfh-id small {font-size:.81rem; white-space:normal;}
+.yfh-id small b {color:#ffd459;}
+.yfh-logo {
+  width:42px; height:42px; flex:none; display:grid; place-items:center;
+  border-radius:12px 12px 50% 50%; font-size:1.45rem; color:#0c1710;
+}
+.yfh-tools {display:grid; grid-template-columns:minmax(0,1fr) 44px; gap:7px;}
+.yfh-tools select,.yfh-tools button {
+  min-height:44px; min-width:0; border:1px solid #587645; border-radius:10px;
+  background:#22351d; color:#c8f79c; cursor:pointer;
+}
+.yfh-tools select {width:100%; padding:6px 10px; font-weight:700; font-size:1rem;}
+.yfh-tools option {color:#f2f9ed; background:#1b2b1d;}
+.yfh-tools button {
+  display:grid; place-items:center; color:#cfe0cd; background:#1b2a21; border-color:#415346;
+}
+.yfh-tools :disabled {cursor:default; opacity:.75;}
+.yfh-tools :focus-visible {outline:2px solid #bbf76a; outline-offset:2px;}
+.yfh-club p {grid-column:1/-1; font-size:.82rem; color:#bed2c5;}
+.yfh-club [role=alert] {color:#ffbda9;}
+@media (max-width:560px) {
+  .yfh-club {grid-template-columns:minmax(0,1fr);}
+}

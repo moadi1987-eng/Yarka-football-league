@@ -70,6 +70,10 @@
   justify-content:space-between; padding:9px 0; border-bottom:1px solid #29392e; font-size:.93rem;
 }
 .ycl-root .ycl-person>div {flex:1 1 155px; min-width:0;}
+.ycl-root .ycl-person>div.ycl-private {flex-basis:100%;display:grid;gap:8px;background:#102a20;border:1px solid #2f664c;border-radius:10px;padding:10px;}
+.ycl-root .ycl-person>.ycl-row {flex-basis:100%;}
+.ycl-root .ycl-no-candidates {padding:8px 0 12px;}
+.ycl-root .ycl-form label select {display:block;margin-top:6px;font-weight:400;}
 .ycl-root .ycl-log {max-height:370px; overflow:auto;}
 .ycl-root .ycl-log time {display:inline-block; margin-inline-start:8px; color:#cbdfc6; font-size:.8rem;}
 @media(max-width:440px){

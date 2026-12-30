@@ -16,11 +16,18 @@ if(window.benchFixture)window.benchFixture(state,db);
 const getSession=()=>({data:{session:state.admin?{user:{id:'local-admin'}}:null}});
 db.club_field_requests=[];
 window.supabase={createClient(url,key,options){state.scope=options.global.headers['x-client-info'];return {
-auth:{getSession:async()=>getSession(),onAuthStateChange(cb){state.userEvent=cb;return {data:{subscription:{unsubscribe(){}}}}}},
+auth:{getSession:async()=>getSession(),onAuthStateChange(cb){state.userEvent=cb;return {data:{subscription:{unsubscribe(){}}}}},
+ async setSession(){state.admin=true;const session=getSession().data.session;state.userEvent('SIGNED_IN',session);return {data:{session}};}},
+functions:{async invoke(name,{body}){
+ state.deviceCalls=(state.deviceCalls||0)+1;
+ if(name!=='club-device'||body.club!==LeagueClub.current().id||body.ticket!==state.expectedDevice||body.phone!=='0501234567')return {error:true};
+ return {data:{access_token:'fixture',refresh_token:'fixture'}};
+}},
 channel:()=>({on(ev,f,cb){state.callbacks[f.table]=cb;return this},subscribe(){return this}}),removeChannel(){},
 from(table){let action='',args;return {select(){return this},eq(){return this},is(){return this},single(){return this},order(){return this},limit(){return this},gte(){return this},in(){return this},lte(){return this},range(){return this},update(x){action='update';args=x;return this},then(res){if(action==='update'){state.updates.push({table,num:args.teams?.map(t=>t.players.length)});Object.assign(db[table][0],args)}return Promise.resolve({data:JSON.parse(JSON.stringify(db[table])),error:null}).then(res)}}},
 async rpc(name,args){
  if(name==='club_context')return {data:window.clubFixture?.(args) || {id:1,owner:state.admin,manager:state.admin,name:'ירכא ליג',logo:'⚽',color:'#bbf76a',frozen:false}};
+ if(name==='owner_home_clubs')return {data:window.homeClubs || [LeagueClub.current()]};
  if(name==='admin_clubs')return {data:{owner:LeagueClub.current().owner,clubs:[{...LeagueClub.current(),players:15,games:2,requests:0,managers:[]}]}};
  if(name==='claim_club_management')return {data:0};
  if(name==='club_member_lookup')return {data:db.members.find(row=>row.phone===args.p_phone)||null};
@@ -100,10 +107,11 @@ async rpc(name,args){
    for(const a of state.alerts)if(args.p_ids.includes(a.id))a.read_at=new Date().toISOString();
    return {data:null};
  }
- if(name==='league_register'){
-   state.sent=args;
+ if(name==='club_device_ready')return {data:!!state.expectedDevice && args.p_device===state.expectedDevice};
+ if(name==='league_register'||name==='league_register_device'){
+   const {p_device,...signup}=args;state.sent=signup;state.registeredDevice=p_device;
    state.member={...(state.memberForSignup||players[12]),needs_age:false,needs_foot:false};
-   return {data:state.member};
+   return {data:{...state.member,device_bound:!!state.bindDevice}};
  }
  if(['league_redeem_code','league_request_code','league_forget_device','admin_profile_code'].includes(name))throw Error('Obsolete player code RPC');
  if(name==='admin_team_peer_averages'){
@@ -258,6 +266,103 @@ async function routeFixture(p){
  });
 }
 const mainId='11111111-1111-4111-8111-111111111111';
+test('the weekly schedule shows other clubs to visitors without exposing registration controls',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:360,height:780},timezoneId:'Asia/Jerusalem'});p.setDefaultTimeout(6000);
+ await routeFixture(p);
+ await p.addInitScript(()=>{
+   window.benchFixture=(state,db)=>{
+     const slot={match_date:state.today,scheduled_day:'שלישי',scheduled_time:'18:00',scheduled_end_time:'19:00'};
+     window.busySlots=[{...slot,club_name:'כדורגל אורח',club_logo:'🦁',scheduled_field:'מגרש הדשא'},
+       {...slot,scheduled_time:'19:00',scheduled_end_time:'20:00',club_name:null}];
+     db.registrations[0].game_id=db.games[0].id;
+   };
+ });
+ await p.goto(base);
+ await p.getByText('לוח המשחקים השבועי').waitFor();
+ const list=p.locator('.league-list');
+ const other=list.getByRole('button',{name:/כדורגל אורח/});
+ await other.waitFor();
+ assert.equal(await other.isDisabled(),true);
+ assert.match(await other.innerText(),/מגרש הדשא/);
+ assert.match(await other.innerText(),/18:00/);
+ assert.equal(await list.getByRole('button',{name:/המגרש תפוס/}).isDisabled(),true);
+ assert.equal(await list.getByRole('button',{name:/פרטים והרשמה/}).isEnabled(),true);
+ assert.equal(await p.getByRole('combobox',{name:'מעבר בין קבוצות'}).count(),0);
+});
+test('site owner changes clubs directly from home with a fresh scoped calendar, no management redirect',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:330,height:760}});p.setDefaultTimeout(5500);
+ await routeFixture(p);
+ await p.addInitScript(()=>{
+   window.startAsManager=[];
+   window.homeClubs=[1,2].map(id=>({id,name:'מועדון '+id,logo:'⚽',color:'#bbf76a',frozen:false}));
+   window.clubFixture=()=>({...homeClubs[LeagueClub.current().id-1],manager:true,owner:true});
+ });
+ await p.goto(base);
+ const picker=p.getByRole('combobox',{name:'מעבר בין קבוצות'});
+ await picker.selectOption('2');
+ await p.locator('.yfc-active').getByText('מועדון 2',{exact:true}).waitFor();
+ assert.equal(p.url(),base+'?club=2');
+ assert.equal(await p.evaluate(()=>scenario.scope),'yarka-club/2');
+ await p.getByRole('button',{name:'הרשמה לליגה'}).waitFor();
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await picker.selectOption('1');
+ await p.locator('.yfc-active').getByText('מועדון 1',{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>scenario.scope),'yarka-club/1');
+});
+test('the appointed player gets management only in the original registration browser using no email',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:355,height:790}});p.setDefaultTimeout(6500);
+ await routeFixture(p);
+ await p.addInitScript(()=>{
+  window.clubFixture=()=>({id:2,manager:scenario.admin,owner:false,name:'קבוצת הדגמה',logo:'⚽',color:'#bbf76a'});
+ });
+ await p.goto(base+'?club=2');
+ const click=re=>p.getByRole('button',{name:re}).first().click();
+ await click(/הרשמה לליגה/);
+ await p.evaluate(()=>{scenario.member=null;scenario.bindDevice=true;});
+ await p.locator('#player-phone-input').fill('0501234567');await click(/המשך/);
+ await p.locator('#new-player-name').fill('שחקן לדוגמה');
+ await p.locator('#new-player-age').fill('34');
+ await click(/^שתיהן$/);await click(/^שלח הרשמה$/);
+ await p.waitForFunction(()=>!!window.scenario?.registeredDevice);
+ const original=await p.evaluate(()=>scenario.registeredDevice);
+ assert.match(original,/^[0-9a-f-]{36}$/);
+ assert.equal(await p.evaluate(()=>LeagueRemember(window).player.device()),original);
+ assert.equal(await p.evaluate(()=>scenario.deviceCalls||0),0);
+ await p.reload();
+ await p.locator('.yfc-active').waitFor();
+ await p.evaluate(ticket=>{scenario.expectedDevice=ticket;window.dispatchEvent(new Event('focus'));},original);
+ await p.locator('.yfc-active').getByText(/מנהל קבוצה/).waitFor();
+ assert.equal(await p.evaluate(()=>scenario.deviceCalls),1);
+ assert.equal(await p.evaluate(()=>LeagueRemember(window).player.device()),null);
+ await click(/ניהול$/);await click(/הגדרות הקבוצה/);
+ await p.getByText('הזמנת שחקנים לקבוצה').click();
+ assert.equal(await p.getByLabel('קישור להצטרפות שחקנים').inputValue(),base+'?club=2');
+ assert.equal(await p.getByText(/מינוי מנהל מתוך/).count(),0);
+ assert.equal(await p.locator('input[type=email]').count(),0);
+});
+
+test('a private replacement link needs a phone and explicit activation, never consumes on preview or on an owner device',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage();p.setDefaultTimeout(5200);await routeFixture(p);
+ const link=base+'?club=1&manage=1#activate='+mainId;
+ await p.goto(link);
+ await p.getByText('הפעלת ניהול במכשיר הזה').waitFor();
+ assert.ok(!p.url().includes(mainId));
+ assert.equal(await p.evaluate(()=>scenario.deviceCalls||0),0);
+ await p.evaluate(ticket=>{scenario.expectedDevice=ticket;},mainId);
+ await p.getByLabel('מספר הטלפון של השחקן').fill('0501234568');
+ await p.getByRole('button',{name:'הפעלת ניהול',exact:true}).click();
+ await p.getByRole('alert').waitFor();
+ assert.equal(await p.evaluate(()=>scenario.admin),false);
+ await p.addInitScript(()=>{window.startAsManager=[];});
+ await p.goto(base+'?club=1');
+ await p.goto(link);
+ await p.getByRole('heading',{name:'פאנל ניהול'}).waitFor();
+ assert.equal(await p.evaluate(()=>scenario.deviceCalls||0),0);
+});
 test('club routing keeps player phones and cached calendar separate and follows a legacy game link',async t=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>browser.close());
  const p=await browser.newPage({viewport:{width:340,height:760}});p.setDefaultTimeout(6000);

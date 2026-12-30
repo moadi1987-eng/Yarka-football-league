@@ -159,3 +159,265 @@ test('club setup, private grants, delegation, freeze and audit scope',async t=>{
   await login(manager,2);
   await denied('admin_clubs()');
 });
+
+// Exercise the real device migration after the original email-based migration.
+// The fixture supplies the Auth schema and the existing player registration RPC.
+test('manager activation requires an approved club player, owner appointment and a live bound session',async t=>{
+  const db=new PGlite();
+  t.after(()=>db.close());
+  const deviceSql=fs.readFileSync('supabase/migrations/20261231021000_manager_devices.sql','utf8');
+  const device='a1000000-0000-4000-8000-000000000001';
+  const otherDevice='a1000000-0000-4000-8000-000000000002';
+  const first='a2000000-0000-4000-8000-000000000001';
+  const second='a2000000-0000-4000-8000-000000000002';
+  const foreign='a2000000-0000-4000-8000-000000000003';
+  const phone='0501234567';
+  const value=async (expr,args=[])=>(await db.query('select '+expr+' as result',args)).rows[0].result;
+  const as=(role,id='',sid='',club=2)=>db.exec(`reset role;set test.user_id='${id}';set test.session_id='${sid}';
+    set test.club_id='${club}';set role ${role};`);
+  const login=(id,sid='',club=2)=>as('authenticated',id,sid,club);
+  const admin=()=>login(owner,'',1);
+  const run=sql=>db.exec('reset role;'+sql);
+  const denied=promise=>assert.rejects(promise,{code:'42501'});
+  const stale=promise=>assert.rejects(promise,{code:'40001'});
+  const register=key=>value("league_register_device('Player Two',$1,33,'left',$2)",[phone,key]);
+  const ready=(key=device,tel=phone)=>value('club_device_ready($1,$2)',[tel,key]);
+  const club=async()=> (await value('admin_clubs()')).clubs.find(c=>c.id===2);
+  const appoint=(id,cid=2)=>value('admin_appoint_registered_player($1,$2)',[cid,id]);
+  const issue=(id,cid=2)=>value('admin_issue_club_device($1,$2)',[cid,id]);
+  const begin=(ticket,tel=phone,cid=2)=>value('club_device_begin($1,$2,$3)',[cid,ticket,tel]);
+  const finish=grant=>value('club_device_finish($1)',[grant]);
+  const authorized=()=>value('club_admin(club_id())');
+  const subscribe=async()=>{
+    await run(`insert into public.admin_push_devices values('${manager}','manager-a'),('${manager}','manager-b');
+      insert into public.admin_device_tests values('${manager}','manager-a');`);
+    await admin();
+  };
+  const assertOnlyOwnerDevices=async()=>{
+    await db.exec('reset role');
+    for(const table of ['admin_push_devices','admin_device_tests']){
+      assert.deepEqual((await db.query('select owner_id,endpoint from public.'+table)).rows,
+        [{owner_id:owner,endpoint:'owner-device'}],table+' must retain only the owner device');
+    }
+  };
+
+  await db.exec(setup);
+  await db.exec(sql);
+  await db.exec(`
+    create role service_role;
+    create function auth.jwt() returns jsonb language sql as $$
+      select jsonb_build_object('session_id',nullif(current_setting('test.session_id',true),''))
+    $$;
+    create table auth.sessions(id uuid primary key,user_id uuid references auth.users(id),not_after timestamptz);
+    create table public.admin_push_devices(owner_id uuid,endpoint text primary key);
+    create table public.admin_device_tests(owner_id uuid,endpoint text primary key);
+    revoke all on public.admin_push_devices,public.admin_device_tests from anon,authenticated;
+    insert into public.admin_push_devices values('${owner}','owner-device');
+    insert into public.admin_device_tests values('${owner}','owner-device');
+    insert into auth.sessions values('${first}','${manager}',null),('${second}','${manager}',null),
+      ('${foreign}','${stranger}',null);
+    alter table public.players add unique(club_id,id),add column full_name text,add column phone text unique;
+    create function public.club_access() returns boolean language sql stable security definer as $$
+      select case when auth.uid() is null then exists(select from public.clubs where id=public.club_id() and not frozen)
+        else public.club_admin(public.club_id()) end
+    $$;
+    create function public.yfl_norm_phone(text) returns text immutable language sql as $$
+      select regexp_replace(regexp_replace($1,'[^0-9]','','g'),'^972','0')
+    $$;
+    create function public.league_register(text,text,integer,text) returns json language plpgsql as $$
+    begin
+      insert into public.players(club_id,full_name,phone,status)
+        values(public.club_id(),$1,public.yfl_norm_phone($2),'pending') on conflict(phone) do nothing;
+      return (select json_build_object('id',id,'status',status) from public.players
+        where club_id=public.club_id() and phone=public.yfl_norm_phone($2));
+    end $$;
+    insert into public.clubs(name) values('Second');
+    insert into public.players(club_id,full_name,phone) values(2,'Existing','0501111111');
+  `);
+  await db.exec(deviceSql);
+  await as('anon');
+  const signup=await register(device);
+  const pid=signup.id;
+  assert.equal(signup.status,'pending');
+  assert.equal(signup.device_bound,true);
+  assert.equal((await register(otherDevice)).device_bound,undefined,'repeat signup cannot replace a device');
+  assert.equal(await ready(),false);
+  await denied(appoint(pid));
+  await denied(issue(pid));
+  await denied(begin(device));
+  await denied(finish(device));
+  await denied(value('(select count(*) from club_manager_accounts)'));
+  await admin();
+  assert.equal(await value('claim_club_management()'),0);
+  await assert.rejects(value("admin_assign_club_manager(2,'manager@example.org')"),{code:'42883'});
+  await denied(begin(device));
+  await stale(appoint(pid));
+  await stale(issue(pid));
+  const existing=(await club()).candidates;
+  assert.equal(existing.length,1);
+  assert.equal(existing[0].device_ready,false);
+  await stale(appoint(existing[0].player_id));
+  const replacement=await issue(existing[0].player_id);
+  assert.equal(replacement.phone,'0501111111');
+  const old=(await club()).managers[0];
+  await value('admin_remove_club_manager(2,null,$1)',[old.invite_id]);
+  await as('service_role');
+  assert.equal(await begin(replacement.ticket,replacement.phone),null);
+  await run("update public.players set status='approved' where phone='"+phone+"'");
+  await login(stranger,foreign);
+  await denied(appoint(pid));
+  await denied(issue(pid));
+  await denied(value('admin_clubs()'));
+  await admin();
+  await stale(appoint(pid,1));
+  await stale(issue(pid,1));
+  assert.equal((await club()).candidates.find(p=>p.player_id===pid).device_ready,true);
+  assert.equal(await appoint(pid),true);
+  assert.equal((await club()).managers[0].auto_device,true);
+  assert.equal((await club()).candidates.some(p=>p.player_id===pid),false);
+  await as('anon','','',1);
+  assert.equal(await ready(),false);
+  await as('anon');
+  assert.equal(await ready(otherDevice),false);
+  assert.equal(await ready(device,'0501111111'),false);
+  assert.equal(await ready(device,'+972 50-1234567'),true);
+  await as('service_role');
+  assert.equal(await begin(device,phone,1),null);
+  assert.equal(await begin(device,'0501111111'),null);
+  assert.equal(await begin(otherDevice),null);
+  const initial=await begin(device);
+  assert.ok(initial.grant && initial.account);
+  assert.equal(initial.auth_id,null);
+  assert.equal(await begin(device),null,'device proof can be redeemed only once');
+  await as('anon');
+  assert.equal(await ready(),false);
+  await login(stranger,foreign);
+  assert.equal(await finish(initial.grant),false,'wrong Auth identity');
+  await run(`update auth.users set email='club-${initial.account}@device.yarka.invalid',email_confirmed_at=null
+    where id='${manager}'`);
+  await login(manager,first);
+  assert.equal(await finish(initial.grant),false,'unconfirmed identity');
+  await run(`update auth.users set email_confirmed_at=now() where id='${manager}'`);
+  await login(manager,first,1);
+  assert.equal(await finish(initial.grant),false,'wrong selected club');
+  await login(manager,foreign);
+  assert.equal(await finish(initial.grant),false,'another user owns this session');
+  await login(manager);
+  assert.equal(await finish(initial.grant),false,'missing session');
+  await login(manager,first);
+  assert.equal(await finish(initial.grant),true);
+  assert.equal(await finish(initial.grant),false,'grant replay');
+  assert.equal(await authorized(),true);
+  const own=await value('admin_clubs()');
+  assert.deepEqual(own.clubs.map(c=>c.id),[2]);
+  assert.equal(own.clubs[0].managers,undefined);
+  assert.equal(own.clubs[0].candidates,undefined);
+  await denied(appoint(pid));
+  await denied(issue(pid));
+  await denied(value('admin_remove_club_manager(2,$1,null)',[manager]));
+  await login(manager,first,1);
+  assert.equal(await authorized(),false);
+  await denied(value('admin_clubs()'));
+  await login(manager,second);
+  assert.equal(await authorized(),false,'same Auth account, different session');
+  await admin();
+  const seat=(await club()).managers[0];
+  assert.equal(seat.user_id,manager);
+  assert.equal(seat.full_name,'Player Two');
+  assert.equal(seat.phone,phone);
+  assert.equal(seat.invite_id,null);
+  assert.doesNotMatch(JSON.stringify(seat),/device\.yarka|ticket|hash|session_id/);
+  await stale(appoint(pid));
+
+  // Activating a replacement browser supersedes its predecessor. Requests
+  // revoked while Auth is verifying them cannot recreate the assignment.
+  await subscribe();
+  const outdated=await issue(pid);
+  const valid=await issue(pid);
+  assert.notEqual(outdated.ticket,valid.ticket);
+  await as('service_role');
+  assert.equal(await begin(outdated.ticket),null);
+  const next=await begin(valid.ticket);
+  assert.equal(next.auth_id,manager);
+  assert.equal(next.account,initial.account);
+  await login(manager,second);
+  assert.equal(await finish(next.grant),true);
+  assert.equal(await authorized(),true);
+  await assertOnlyOwnerDevices();
+  await login(manager,first);
+  assert.equal(await authorized(),false);
+  await run(`update auth.sessions set not_after=now()-interval '1 minute' where id='${second}'`);
+  await login(manager,second);
+  assert.equal(await authorized(),false,'expired auth session');
+  await run(`update auth.sessions set not_after=null where id='${second}'`);
+  await subscribe();
+  const revoked=await issue(pid);
+  await as('service_role');
+  const interrupted=await begin(revoked.ticket);
+  await admin();
+  await value('admin_remove_club_manager(2,$1,null)',[manager]);
+  await assertOnlyOwnerDevices();
+  await login(manager,second);
+  assert.equal(await authorized(),false);
+  assert.equal(await finish(interrupted.grant),false);
+  await admin();
+  assert.equal((await club()).managers.length,0);
+  assert.equal((await club()).candidates.find(p=>p.player_id===pid).device_ready,false);
+  await stale(appoint(pid));
+  const expired=await issue(pid);
+  await run("update public.club_manager_invites set expires_at=now()-interval '1 hour'");
+  await as('service_role');
+  assert.equal(await begin(expired.ticket),null,'expired link');
+  await admin();
+  const timedOut=await issue(pid);
+  await as('service_role');
+  const pending=await begin(timedOut.ticket);
+  await run("update public.club_manager_invites set claim_until=now()-interval '1 second'");
+  await login(manager,second);
+  assert.equal(await finish(pending.grant),false,'expired confirmation');
+  await admin();
+  const frozen=await issue(pid);
+  await value('admin_freeze_club(2,true)');
+  await stale(issue(pid));
+  await value('admin_freeze_club(2,false)');
+  await as('service_role');
+  assert.equal(await begin(frozen.ticket),null,'freezing invalidates an unused link');
+
+  const restore=async()=>{
+    await admin();
+    const link=await issue(pid);
+    await as('service_role');
+    const proof=await begin(link.ticket,link.phone);
+    await login(manager,second);
+    assert.equal(await finish(proof.grant),true);
+    assert.equal(await authorized(),true);
+  };
+  await restore();
+  await admin();
+  const outstanding=await issue(pid);
+  await run(`update public.players set status='blocked' where id='${pid}'`);
+  await login(manager,second);
+  assert.equal(await authorized(),false);
+  await admin();
+  await stale(issue(pid));
+  await run(`update public.players set status='approved' where id='${pid}'`);
+  await as('service_role');
+  assert.equal(await begin(outstanding.ticket),null);
+  await login(manager,second);
+  assert.equal(await authorized(),false,'unblocking does not restore management');
+  await restore();
+  await run(`update public.players set phone='0505555555' where id='${pid}'`);
+  await login(manager,second);
+  assert.equal(await authorized(),false,'phone changes revoke access');
+  await restore();
+  await run(`delete from public.players where id='${pid}'`);
+  await login(manager,second);
+  assert.equal(await authorized(),false,'deleting the player revokes access');
+  await admin();
+  assert.equal((await club()).managers.length,0);
+  assert.equal((await club()).candidates.length,1);
+  const log=JSON.stringify(await value('admin_club_history(2)'));
+  for(const secret of [device,phone,initial.account,initial.grant,valid.ticket,'device.yarka.invalid']){
+    assert.equal(log.includes(secret),false,'activation secret or alias in audit log');
+  }
+});

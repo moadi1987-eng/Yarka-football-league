@@ -410,7 +410,10 @@ img,video{max-width:100%;height:auto}
 <script defer src="/match-ui.js"></script>
 <script defer src="/rating-input.js"></script>
 <link rel="stylesheet" href="/clubs-admin.css">
+<link rel="stylesheet" href="/home-club-switch.css">
+<script defer src="/home-club-switch.js"></script>
 <script defer src="/clubs.js"></script>
+<script defer src="/manager-device.js"></script>
 <script defer src="/clubs-admin.js"></script>
 <script defer src="/remember.js"></script>
 <script defer src="/resume.js"></script>
@@ -1012,7 +1015,9 @@ loadSettings();
 const regChannel = supabase.channel('reg-rt').on('postgres_changes', { event: '*', schema: 'public', filter: Clubs.filter, table: 'registrations' }, () => loadData(true)).subscribe();
 const setChannel = supabase.channel('set-rt').on('postgres_changes', { event: '*', schema: 'public', filter: Clubs.filter, table: 'app_settings' }, () => loadSettings()).subscribe();
 const refresh=()=>{if(!document.hidden){loadData(true);loadSettings();if(user)loadMembers();}};
-const timer=club().id!==1 ? setInterval(refresh,45000) : null;
+// Cross-club events have no shared realtime subscription. Refresh just the
+// public calendar on club 1, plus local settings in other workspaces.
+const timer=setInterval(()=>{if(!document.hidden){if(club().id===1)loadData(true);else refresh();}},45000);
 window.addEventListener('focus',refresh);
 return () => { clearInterval(timer);window.removeEventListener('focus',refresh);supabase.removeChannel(regChannel);supabase.removeChannel(setChannel); };
 }, [user?.id]);
@@ -1039,7 +1044,8 @@ const [own,busy]=await withTimeout(Promise.all([
 if(busy.error)throw busy.error;
 res=own;
 if(res.data)res.data.reverse().push(...(busy.data||[]).map(row=>({...row,status:'approved',
- id:'busy-'+row.match_date+'-'+row.scheduled_time,team_name:'המגרש תפוס',busy:true})));
+ id:'busy-'+row.match_date+'-'+row.scheduled_time,
+ team_name:row.club_name?[row.club_logo,row.club_name].filter(Boolean).join(' '):'המגרש תפוס',busy:true})));
 }
 catch (e) {
 res = { data: null, error: e };
@@ -1345,8 +1351,11 @@ rejectDialog && __h(RejectDialog, { reg: rejectDialog, onClose: () => setRejectD
 eventDetail && __h(EventDetailDialog, { event: eventDetail, onOpenGame: openGame, onClose: () => setEventDetail(null), isAdmin: !!user && club().owner, onApprove: () => smartApprove(eventDetail), onReject: () => { setEventDetail(null); setRejectDialog(eventDetail); }, onDelete: () => deleteRegistration(eventDetail.id), onEdit: () => { setEventDetail(null); setApprovalDialog(eventDetail); } }),
 __h(Header, { user: user,alerts:user&&__h(window.LeagueAdminAlerts,{key:user.id+':'+club().id,userId:user.id,db:supabase,onOpen:openAlert,showToast}), onHome: () => setView('home'), onAdmin: () => setView(user ? 'admin' : 'adminLogin'), onLogout: logout }),
 __h('div',{className:'yfc-active',style:{borderColor:club().color}},
+ user && club().owner && view==='home' && window.LeagueHomeClubSwitch ?
+ __h(window.LeagueHomeClubSwitch,{db:supabase,club:club(),onSwitch:Clubs.switchHome}) :
+ __h(React.Fragment,null,
  __h('span',null,club().logo),__h('strong',null,club().name),
- __h('small',null,'קבוצה '+club().id+(club().frozen?' · מוקפאת':club().owner?' · מנהל האתר':club().manager?' · מנהל קבוצה':''))),
+ __h('small',null,'קבוצה '+club().id+(club().frozen?' · מוקפאת':club().owner?' · מנהל האתר':club().manager?' · מנהל קבוצה':'')))),
 __h(Resume.Provider,{value:page},__h("main", { className: "max-w-5xl mx-auto" },
 !readyForView&&__h('p',{className:'league-offer',role:'status'},'בודקים את ההתחברות…'),
 view === 'home' && __h(Home, { registrations: registrations, loading: loading, loadError: loadError, onRetry: () => { setLoading(true); loadData(); }, onRegister: startBookingFlow, bookingBusy: wantBooking, onPlayers: () => openGame(), onRatings:openRatings, onProfile:openProfile, openGame, onEventClick: setEventDetail }),
@@ -1387,8 +1396,8 @@ return (__h("div", { className: "yfl-home" },
 __h(window.LeagueMatchday,{db:supabase,openGame,onRegister,bookingBusy,onPlayers,onRatings,onProfile}),
 __h("div", null,
 __h("div", { className: "flex items-center justify-between mb-4" },
-__h("h2", { className: "text-3xl font-black text-stone-100 font-display" }, "\u05D4\u05DC\u05D5\u05D7 \u05D4\u05E9\u05D1\u05D5\u05E2\u05D9"),
-__h("div", { className: "text-xs text-stone-500 uppercase tracking-wider" }, waitingForBoard ? 'טוען...' : `${registrations.length} בקשות`)),
+__h('h2',{className:'text-3xl font-black text-stone-100 font-display'},'לוח המשחקים השבועי'),
+__h('span',{className:'text-xs text-lime-300'},waitingForBoard?'טוען…':'כל הקבוצות')),
 __h('div',{className:'league-week'},
  __h('button',{disabled:week<=T.week(today),onClick:()=>setWeek(T.add(week,-7))},'הקודם'),
  __h('button',{onClick:()=>setWeek(T.week(today))},__h('bdi',{dir:'ltr'},dateLabel(week).slice(0,5),' – ',dateLabel(T.add(week,6)).slice(0,5)),week===T.week(today)?' · השבוע':' · חזרה להיום'),
@@ -1400,7 +1409,7 @@ registrations.length > 0 ? ' מוצג הלוח האחרון שנשמר במכש�
 __h("button", { onClick: onRetry, className: "bg-red-900/50 border border-red-500/50 text-red-200 font-bold px-3 py-1.5 rounded text-sm" }, "\u05E0\u05E1\u05D4 \u05E9\u05D5\u05D1"))),
 waitingForBoard ? (__h("div", { className: "text-center py-16 border border-stone-800 bg-stone-900/30 rounded-lg" },
 __h("div", { className: "text-lime-400 animate-pulse" }, "\u05D8\u05D5\u05E2\u05DF \u05D0\u05EA \u05D4\u05DC\u05D5\u05D7..."))) : (__h(React.Fragment, null,
-__h("p", { className: "text-stone-500 text-xs mb-3" }, "\uD83D\uDCA1 \u05D2\u05DC\u05D5\u05DC \u05D0\u05D5\u05E4\u05E7\u05D9\u05EA \u05DC\u05E8\u05D0\u05D5\u05EA \u05D0\u05EA \u05DB\u05DC \u05D4\u05D9\u05DE\u05D9\u05DD. \u05DC\u05D7\u05E5 \u05E2\u05DC \u05DE\u05E9\u05D7\u05E7 \u05DC\u05E4\u05E8\u05D8\u05D9\u05DD."),
+__h('p',{className:'text-stone-400 text-sm mb-3'},'כאן מוצגים המשחקים של כל הקבוצות. ההרשמה זמינה למשחקי הקבוצה שלך.'),
 __h(CalendarGrid, { week, openGame, registrations: registrations, onEventClick: onEventClick }),
 __h(Legend, null))))));
 }
@@ -1413,6 +1422,9 @@ return (__h("div", { key: s, className: "flex items-center gap-2" },
 __h("div", { className: `w-4 h-4 rounded ${st.bg} border-r-[3px] ${st.border}` }),
 __h("span", { className: "text-stone-300" }, st.label)));
 }))));
+}
+function calendarTeam(event) {
+ return event.game_id ? [club().logo,club().name].join(' ') : event.team_name;
 }
 function CalendarGrid({ week, openGame, registrations, onEventClick }) {
 const [compact, setCompact] = useState(() => {
@@ -1477,8 +1489,9 @@ return (__h("div", null,
 __h('div',{className:'league-list'}, visible.slice().sort((a,b)=>(a.match_date+getEventDisplay(a).start).localeCompare(b.match_date+getEventDisplay(b).start)).map(ev => {
  const d=getEventDisplay(ev);
  return __h('button',{key:ev.id,disabled:!!ev.busy,onClick:()=>ev.game_id?openGame(ev.game_id):onEventClick(ev)},
-   __h('span',null,__h('strong',null,formatGameDate(ev.match_date)),__h('small',null,ev.team_name)),
-   __h('span',null,__h('bdi',{dir:'ltr'},d.start,'–',d.end),__h('small',null,ev.game_id?'פרטים והרשמה ←':STATUS_STYLES[ev.status]?.label)));
+   __h('span',null,__h('strong',null,formatGameDate(ev.match_date)),__h('small',null,calendarTeam(ev)),
+     d.field&&__h('small',null,'📍 ',d.field)),
+   __h('span',null,__h('bdi',{dir:'ltr'},d.start,'–',d.end),__h('small',null,ev.game_id?'פרטים והרשמה ←':ev.club_name?'משחק ליגה':STATUS_STYLES[ev.status]?.label)));
 })),
 __h("div", { className: "flex justify-end mb-2" },
 __h("button", { onClick: toggleCompact, className: "text-xs text-stone-400 hover:text-lime-400 bg-stone-900/60 border border-stone-700 hover:border-lime-500/30 px-3 py-1.5 rounded flex items-center gap-1.5" }, compact ? '🔍 הגדל' : '📐 התאם למסך')),
@@ -1500,8 +1513,8 @@ const height = Math.max((end - start) * hourHeight, compact ? 22 : 28);
 const widthPct = 100 / ev._total;
 const leftPct = ev._col * widthPct;
 const st = STATUS_STYLES[ev.status] || STATUS_STYLES.pending;
-return (__h("button", { key: ev.id, disabled: !!ev.busy, onClick: () => onEventClick(ev), className: `absolute ${st.bg} ${st.hover} border-r-[3px] ${st.border} rounded ${compact ? 'p-0.5' : 'p-1'} text-right overflow-hidden transition-colors cursor-pointer`, style: { top: top + 1, height: height - 2, right: `calc(${leftPct}% + 2px)`, width: `calc(${widthPct}% - 4px)` } },
-__h("div", { className: `font-bold text-stone-100 truncate leading-tight ${compact ? 'text-[10px]' : 'text-xs'}` }, ev.team_name),
+return (__h("button", { key: ev.id, title:[calendarTeam(ev),d.field,d.start,d.end].filter(Boolean).join(" · "), disabled: !!ev.busy, onClick: () => onEventClick(ev), className: `absolute ${st.bg} ${st.hover} border-r-[3px] ${st.border} rounded ${compact ? 'p-0.5' : 'p-1'} text-right overflow-hidden transition-colors cursor-pointer`, style: { top: top + 1, height: height - 2, right: `calc(${leftPct}% + 2px)`, width: `calc(${widthPct}% - 4px)` } },
+__h("div", { className: `font-bold text-stone-100 truncate leading-tight ${compact ? 'text-[10px]' : 'text-xs'}` }, calendarTeam(ev)),
 !compact && d.field && __h("div", { className: `${st.text} truncate text-[10px] leading-tight` },
 "\uD83D\uDCCD ",
 d.field),
@@ -1726,7 +1739,8 @@ __h("button", { onClick: onBack, className: "text-stone-400 mb-6 hover:text-lime
 __h("div", { className: "bg-stone-900/60 border border-lime-500/20 rounded-lg p-6" },
 __h("div", { className: "text-5xl mb-3" }, "\uD83D\uDEE1\uFE0F"),
 __h("h2", { className: "text-3xl font-black text-stone-100 mb-2 font-display" }, "\u05DB\u05E0\u05D9\u05E1\u05EA \u05DE\u05E0\u05D4\u05DC\u05D9\u05DD"),
-__h("p", { className: "text-stone-400 text-sm mb-5" }, "\u05D4\u05D6\u05DF \u05DE\u05D9\u05D9\u05DC \u05D5\u05E1\u05D9\u05E1\u05DE\u05D4 \u05DB\u05D3\u05D9 \u05DC\u05D0\u05E9\u05E8 \u05D4\u05E8\u05E9\u05DE\u05D5\u05EA"),
+__h('p',{className:'text-stone-300 text-sm mb-4'},'מנהלי קבוצה נכנסים מהמכשיר שבו נרשמו כשחקנים. אחרי המינוי פתחו את קישור הקבוצה באותו דפדפן. אם החלפתם מכשיר, בקשו ממנהל האתר קישור הפעלה פרטי.'),
+__h('h3',{className:'text-lime-300 font-bold mb-2'},'כניסה למנהל האתר'),
 __h("input", { type: "email", inputMode: "email", autoComplete: "username", autoCapitalize: "none", autoCorrect: "off", spellCheck: false, className: "w-full bg-stone-950 border-2 border-lime-500/20 focus:border-lime-400 text-stone-100 px-4 py-3 rounded outline-none mb-3", placeholder: "\u05DE\u05D9\u05D9\u05DC", value: email, onChange: e => { setEmail(e.target.value); setError(''); }, dir: "ltr" }),
 __h("input", { type: showPassword ? 'text' : 'password', autoComplete: "current-password", autoCapitalize: "none", autoCorrect: "off", spellCheck: false, className: "w-full bg-stone-950 border-2 border-lime-500/20 focus:border-lime-400 text-stone-100 px-4 py-3 rounded outline-none mb-2", placeholder: "\u05E1\u05D9\u05E1\u05DE\u05D4", value: password, onChange: e => { setPassword(e.target.value); setError(''); }, onKeyDown: e => e.key === 'Enter' && handleLogin(), dir: "ltr" }),
 __h("button", { type: "button", onClick: () => setShowPassword(!showPassword), className: "text-xs text-stone-400 hover:text-lime-400 mb-3" }, showPassword ? '🙈 הסתר סיסמה' : '👁️ הצג סיסמה'),
@@ -2616,7 +2630,10 @@ remember.player.forget();
 }
 async function registerPlayer(form) {
 form={...form,phone:normalizePhone(form.phone)};
-const { data,error } = await supabase.rpc('league_register',{p_full_name:form.full_name,p_phone:form.phone,p_age:form.age,p_strong_foot:form.strong_foot});
+const ticket=crypto.randomUUID?.();
+const args={p_full_name:form.full_name,p_phone:form.phone,p_age:form.age,p_strong_foot:form.strong_foot};
+const {data,error}=ticket ? await supabase.rpc('league_register_device',{...args,p_device:ticket}) :
+ await supabase.rpc('league_register',args);
 if (error) {
 fail(error, 'שגיאה בהרשמה');
 return false;
@@ -2624,6 +2641,10 @@ return false;
 setMe(data);
 setPhone(form.phone);
 remember.player.save(form.phone);
+if(ticket && data?.device_bound){
+ remember.player.bindDevice(form.phone,ticket);
+ window.dispatchEvent(new Event('league-device-ready'));
+}
 if (data && data.status === 'approved') {
 showToast(me?'הפרטים נשמרו':'נרשמת בהצלחה! אפשר לדרג שחקנים');
 if(!standalone)loadPlayersOnly();
@@ -2963,7 +2984,7 @@ class ErrorBoundary extends React.Component {
   }
 }
 window.__appReady = true;
-ReactDOM.createRoot(document.getElementById('root')).render(__h(ErrorBoundary, null, __h(Clubs.Gate,{db:supabase,App,AdminLogin})));
+ReactDOM.createRoot(document.getElementById('root')).render(__h(ErrorBoundary, null, __h(Clubs.Gate,{db:supabase,App,AdminLogin,remember})));
 }
 (function () {
   function fail(text) {

@@ -1,5 +1,5 @@
 // Club administration is separate from the selected club's match management.
-// Links contain no email or credentials. The server authorizes each operation.
+// Public join links and short-lived private device links have separate flows.
 (function(){
   'use strict';
   const {createElement:h,useState,useEffect,useRef}=window.React;
@@ -26,9 +26,9 @@
   function errorText(error){
     return ({
       42501:'אין לך הרשאה לפעולה הזו. יש לרענן את הדף.',
-      23505:'הכתובת כבר רשומה לניהול או שקיימת עבורה הזמנה פעילה.',
+      23505:'כבר קיים מינוי או קישור להפעלה. יש לרענן את הרשימה.',
       40001:'הנתונים השתנו. יש לרענן את הרשימה לפני ניסיון נוסף.',
-      '22023':'יש לבדוק את השם, הסמל או כתובת המייל.'
+      '22023':'יש לבדוק את פרטי הקבוצה או השחקן.'
     })[error?.code]||'לא התקבל אישור מהשרת. יש לרענן את הרשימה ולבדוק אם השינוי נשמר.';
   }
   function button(text,onClick,kind='',props={}){
@@ -38,8 +38,8 @@
     const query=db.rpc(name,args);
     return query.abortSignal&&window.AbortSignal?.timeout?query.abortSignal(AbortSignal.timeout(18000)):query;
   }
-  function link(club,manage=false){
-    return window.location.origin+'/?club='+club.id+(manage?'&manage=1':'');
+  function link(club){
+    return window.location.origin+'/?club='+club.id;
   }
   function stats(clubs){
     const columns=[['players','שחקנים מאושרים'],['games','משחקים'],['requests','בקשות למגרש בהמתנה']];
@@ -47,22 +47,21 @@
       h('div',{key:field},h('dt',null,label),h('dd',null,clubs.reduce((n,c)=>n+c[field],0)))));
   }
 
-  function Share({club,manage,showToast}){
-    const url=link(club,manage);
+  function Share({club,showToast}){
+    const url=link(club);
     const field=useRef();
-    const text=manage ? club.logo+' הוזמנת לניהול '+club.name+' בירכא ליג.\nפתחו את הקישור והתחברו עם כתובת המייל שנרשמה לניהול.':
-      club.logo+' הצטרפו ל'+club.name+' בירכא ליג!\nבקישור תוכלו להירשם לקבוצה ולמשחקים ⚽';
+    const text=club.logo+' הצטרפו ל'+club.name+' בירכא ליג!\nבחרו ״הרשמה לליגה״ והזינו את מספר הטלפון שלכם ⚽';
     async function copy(){
       try{await navigator.clipboard.writeText(url);showToast('הקישור הועתק');}
       catch{field.current?.focus();field.current?.select();showToast('אפשר להעתיק את הקישור המסומן');}
     }
     return h('div',{className:'ycl-share'},
       h('input',{ref:field,type:'text',dir:'ltr',readOnly:true,value:url,onFocus:e=>e.target.select(),
-        'aria-label':manage?'קישור לכניסת מנהל':'קישור להצטרפות שחקנים'}),
+        'aria-label':'קישור להצטרפות שחקנים'}),
       h('div',{className:'ycl-row'},
         button('העתקת קישור',copy),
         h('a',{className:'ycl-btn ycl-whatsapp',href:'https://api.whatsapp.com/send?text='+encodeURIComponent(text+'\n'+url),
-          target:'_blank',rel:'noopener noreferrer'},manage?'הזמנת מנהל בוואטסאפ':'שיתוף בוואטסאפ')));
+          target:'_blank',rel:'noopener noreferrer'},'שיתוף בוואטסאפ')));
   }
 
   function ClubForm({club,run,cancel}){
@@ -91,39 +90,114 @@
           (club&&club.name===name.trim()&&club.logo===logo&&club.color===color)}),button('ביטול',cancel)));
   }
 
-  function Managers({club,run,showToast}){
-    const [email,setEmail]=useState('');
-    async function appoint(event){
-      event.preventDefault();
-      const address=email.trim().toLowerCase();
-      if(!window.confirm('לאשר הרשאת ניהול לקבוצה '+club.name+' בלבד עבור\n'+address+'?'))return;
-      const ok=await run('admin_assign_club_manager',{p_club:club.id,p_email:address},status=>
-        status==='assigned'?'המנהל קיבל גישה לקבוצה':'ההזמנה ממתינה לאימות המייל. אפשר לשתף את קישור הכניסה.');
-      if(ok)setEmail('');
+  function whatsappPhone(input){
+    const digits=String(input||'').replace(/\D/g,'');
+    if(!digits)return '';
+    if(digits.startsWith('0'))return '972'+digits.slice(1);
+    return digits.length===9?'972'+digits:digits;
+  }
+
+  function PrivateInvitation({club,person,device}){
+    const phone=whatsappPhone(person.phone);
+    if(!device||!person.invite_id||person.player_id!==device.player_id||
+        whatsappPhone(device.phone)!==phone||Date.parse(device.expires_at)!==Date.parse(person.expires_at)||
+        Date.now()>=Date.parse(device.expires_at))return null;
+    const url=link(club)+'&manage=1#activate='+device.ticket;
+    const message=club.logo+' קישור אישי לניהול '+club.name+' בירכא ליג\n'+
+      'פתחו בטלפון והזינו את מספר הטלפון שלכם. הקישור חד־פעמי ובתוקף עד '+date(device.expires_at)+'. אין להעביר לאחרים.\n'+url;
+    return h('div',{className:'ycl-private'},
+      h('p',null,'שלחו את הקישור רק למספר של ',h('bdi',null,person.full_name),' ואשרו את השליחה בוואטסאפ.'),
+      h('a',{className:'ycl-btn ycl-whatsapp',target:'_blank',rel:'noopener noreferrer',
+        href:'https://api.whatsapp.com/send?phone='+phone+'&text='+encodeURIComponent(message),
+        onClick:event=>{
+          if(event.currentTarget.closest('fieldset:disabled')||Date.now()>=Date.parse(device.expires_at))
+            event.preventDefault();
+        }},
+        'שליחה פרטית בוואטסאפ'));
+  }
+
+  function Managers({club,run}){
+    const [search,setSearch]=useState('');
+    const [selection,select]=useState(null);
+    // The ticket lives only on this card until expiry, replacement or navigation.
+    const [device,setDevice]=useState(null);
+    useEffect(()=>{
+      if(!device)return;
+      const timer=setTimeout(()=>setDevice(null),Math.max(0,Date.parse(device.expires_at)-Date.now()));
+      return ()=>clearTimeout(timer);
+    },[device]);
+    const needle=search.trim().toLocaleLowerCase();
+    const digits=/^[+\d\s().-]+$/.test(needle)?needle.replace(/\D/g,''):'';
+    const candidates=club.candidates||[];
+    const choices=candidates.filter(p=>p.full_name.toLocaleLowerCase().includes(needle)||
+      digits&&[p.phone,whatsappPhone(p.phone)].some(number=>number.includes(digits)));
+    // A refreshed roster requires an explicit choice from the new snapshot.
+    const selected=choices.includes(selection)?selection:null;
+    function appoint(person){
+      if(!window.confirm('למנות את '+person.full_name+' ('+person.phone+') למנהל בקבוצה '+club.name+' בלבד?\nודאו עם השחקן שהוא נרשם מהמכשיר שלו.'))return;
+      run('admin_appoint_registered_player',{p_club:club.id,p_player:person.player_id},()=>{
+        select(null);setSearch('');
+        return 'המינוי נשמר. הניהול ייפתח במכשיר שבו השחקן נרשם.';
+      });
     }
-    function remove(person){
-      const label=person.invite_id?'לבטל את ההזמנה':'להסיר את הרשאת הניהול';
-      if(!window.confirm(label+' עבור '+person.email+' בקבוצה '+club.name+'?'))return;
-      run('admin_remove_club_manager',{p_club:club.id,p_user:person.user_id,p_invite:person.invite_id},
-        person.invite_id?'ההזמנה בוטלה':'הרשאת הניהול הוסרה');
+    function issue(person){
+      const replacing=person.invite_id||person.user_id;
+      const confirmText=(replacing?'להכין קישור חדש':'לאשר הזמנה לניהול')+' עבור '+person.full_name+
+        ' ('+person.phone+') בקבוצה '+club.name+' בלבד?';
+      if(!window.confirm(confirmText+(person.auto_device?'\nההפעלה האוטומטית במכשיר ההרשמה תבוטל.':
+          person.invite_id?'\nהקישור הקודם יבוטל.':'')))return;
+      setDevice(null);
+      run('admin_issue_club_device',{p_club:club.id,p_player:person.player_id},data=>{
+        select(null);setSearch('');
+        if(!data||data.player_id!==person.player_id||whatsappPhone(data.phone)!==whatsappPhone(person.phone)||
+            !/^[1-9]\d{8,14}$/.test(whatsappPhone(data.phone))||
+            !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(data.ticket)||
+            !(Date.parse(data.expires_at)>Date.now()))return 'יש לבדוק את מספר הטלפון ולהכין קישור חדש.';
+        setDevice(data);
+        return 'הקישור מוכן לשליחה פרטית בוואטסאפ';
+      });
+    }
+    function remove(person,invitation){
+      const label=invitation?(person.auto_device?'לבטל את המינוי':'לבטל את הקישור'):'להסיר את הרשאת הניהול';
+      if(!window.confirm(label+' עבור '+person.full_name+' בקבוצה '+club.name+'?'))return;
+      if(device?.player_id===person.player_id)setDevice(null);
+      run('admin_remove_club_manager',{p_club:club.id,p_user:invitation?null:person.user_id,p_invite:invitation?person.invite_id:null},
+        invitation?(person.auto_device?'המינוי בוטל':'הקישור בוטל'):'הרשאת הניהול הוסרה');
     }
     return h('details',{className:'ycl-section'},
       h('summary',null,'מנהלי הקבוצה והזמנות ('+club.managers.length+')'),
       !club.managers.length&&h('p',null,'כרגע רק מנהל האתר מנהל את הקבוצה.'),
-      club.managers.map(person=>h('div',{className:'ycl-person',key:person.user_id||person.invite_id},
-        h('div',null,h('bdi',{dir:'ltr'},person.email),
-          h('p',null,!person.invite_id?'מנהל קבוצה':Date.parse(person.expires_at)<=Date.now()?
-            'ההזמנה פגה. אפשר להזמין שוב.':'ממתין לאימות עד '+date(person.expires_at))),
-        button(person.invite_id?'ביטול הזמנה':'הסרת מנהל',()=>remove(person),'ycl-danger'))),
-      !club.frozen&&h('form',{className:'ycl-form',onSubmit:appoint},
-        h('label',null,'מינוי מנהל לפי כתובת מייל',
-          h('input',{type:'email',dir:'ltr',required:true,autoComplete:'off',maxLength:254,
-            value:email,onChange:e=>setEmail(e.target.value),placeholder:'name@example.com'})),
-        button('אישור מינוי',null,'ycl-primary',{type:'submit',disabled:!email.trim()}),
-        h('p',null,'בעלי חשבון מאומת יקבלו גישה מיד. כתובת חדשה תמתין לאימות במשך 7 ימים.'),
-        h('strong',null,'קישור כניסה למנהל'),
-        h('p',null,'אחרי המינוי שלחו למנהל את קישור הכניסה. עליו לפתוח אותו ולהתחבר עם המייל שאישרתם.'),
-        h(Share,{club,showToast,manage:true})));
+      club.managers.map(person=>h('div',{className:'ycl-person',key:person.player_id},
+        h('div',null,h('strong',null,h('bdi',null,person.full_name)),' · ',h('bdi',{dir:'ltr'},person.phone),
+          person.user_id&&h('p',null,'מנהל קבוצה פעיל'),
+          person.invite_id&&h('p',null,Date.parse(person.expires_at)<=Date.now()?
+            (person.auto_device?'זמן ההפעלה עבר. בטלו את המינוי ובחרו מחדש.':'הקישור פג. אפשר להכין קישור חדש.'):
+            person.auto_device?'ממתין לפתיחת האתר במכשיר ההרשמה':'ממתין להפעלה עד '+date(person.expires_at)),
+          person.auto_device&&Date.parse(person.expires_at)>Date.now()&&h('p',null,'ניתן להפעיל עד '+date(person.expires_at))),
+        !club.frozen&&!person.auto_device&&h(PrivateInvitation,{club,person,device}),
+        h('div',{className:'ycl-row'},
+          !club.frozen&&button(person.invite_id&&!person.auto_device?'קישור חדש':'הפעלה במכשיר אחר',()=>issue(person)),
+          person.invite_id&&button(person.auto_device?'ביטול מינוי':'ביטול הזמנה',()=>remove(person,true),'ycl-danger'),
+          person.user_id&&button('הסרת מנהל',()=>remove(person,false),'ycl-danger')))),
+      !club.frozen&&(!candidates.length?
+        h('p',{className:'ycl-no-candidates'},club.managers.length?'אין שחקנים מאושרים נוספים למינוי.':
+          'פתחו את ״הזמנת שחקנים לקבוצה״ ושלחו קישור הצטרפות. אחרי אישור השחקן בכרטיסי השחקנים, רעננו כאן כדי למנות אותו.'):
+        h('form',{className:'ycl-form',onSubmit:event=>{
+          event.preventDefault();
+          if(selected)selected.device_ready?appoint(selected):issue(selected);
+        }},
+          h('strong',null,'מינוי מנהל מתוך שחקני הקבוצה'),
+          h('label',null,'חיפוש לפי שם או טלפון',
+            h('input',{type:'search',value:search,autoComplete:'off',maxLength:80,dir:'auto',
+              onChange:e=>{setSearch(e.target.value);select(null);}})),
+          h('label',null,'בחירת שחקן מאושר',
+            h('select',{'aria-label':'בחירת שחקן מאושר',value:selected?.player_id||'',disabled:!choices.length,required:true,
+              onChange:e=>select(choices.find(p=>p.player_id===e.target.value)||null)},
+              h('option',{value:''},choices.length?'בחרו שחקן…':'לא נמצאו שחקנים'),
+              choices.map(p=>h('option',{value:p.player_id,key:p.player_id},p.full_name+' · '+p.phone)))),
+          selected&&h('p',null,selected.device_ready?'לשחקן יש 7 ימים לפתוח את האתר במכשיר שבו נרשם ולהפעיל את הניהול.':
+            'מכשיר ההרשמה אינו זמין. אפשר להכין קישור פרטי למספר של השחקן ולשלוח בוואטסאפ. הקישור חד־פעמי ותקף ל־30 דקות.'),
+          button(selected&&!selected.device_ready?'הפעלה במכשיר אחר':'מינוי למנהל',null,'ycl-primary',{type:'submit',disabled:!selected}))));
   }
 
   function History({db,club}){
@@ -246,7 +320,7 @@
             (owner||club.id===current.id)&&button('עריכת פרטי הקבוצה',()=>setMode('edit'))),
           !club.frozen&&h('details',{className:'ycl-section'},h('summary',null,'הזמנת שחקנים לקבוצה'),
             h(Share,{club,showToast})),
-          owner&&h(Managers,{club,run,showToast}),
+          owner&&h(Managers,{club,run}),
           owner&&h(History,{club,db,key:revision}),
           owner&&button(club.frozen?'הפעלה מחדש':'הקפאת הקבוצה',freeze,club.frozen?'ycl-primary':'ycl-danger')));
   }

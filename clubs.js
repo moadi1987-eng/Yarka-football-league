@@ -14,12 +14,15 @@ window.LeagueClub = (() => {
   const switchTo = next => {
     if (valid(next)) location.assign('/?club=' + next + '&manage=1');
   };
+  const switchHome = next => {
+    if(club.owner && valid(next) && Number(next)!==id) location.assign('/?club='+next);
+  };
   const scope = value => id === 1 ? value : value + ':club:' + id;
   const selector = { 'x-client-info': 'yarka-club/' + id };
   const filter = 'club_id=eq.' + id;
   const uuid = value => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value : null;
 
-  function Gate({db,App,AdminLogin}) {
+  function Gate({db,App,AdminLogin,remember}) {
     const {createElement:h,useState,useEffect} = window.React;
     const [result,setResult] = useState(null);
     const [login,setLogin] = useState(search.get('manage')==='1');
@@ -84,7 +87,8 @@ window.LeagueClub = (() => {
       window.addEventListener('focus',recheck);
       return ()=>{active=false;clearInterval(interval);clearTimeout(initial);sub.subscription.unsubscribe();window.removeEventListener('focus',recheck);};
     },[db]);
-    if(result?.ready)return h(App,{user:result.user});
+    if(result?.ready)return h(window.LeagueManagerDevice,{db,remember,user:result.user,club},
+      h(App,{user:result.user}));
     if(login && result?.denied && !result.account && id)
       return h(AdminLogin,{onBack:()=>setLogin(false)});
     const action={className:'league-offer'};
@@ -98,5 +102,5 @@ window.LeagueClub = (() => {
       result?.account && h('button',{...action,onClick:async()=>{await db.auth.signOut({scope:'local'});location.reload();}},'יציאה מחשבון הניהול'),
       result?.denied && !result.account && id!==1 && h('a',{...action,href:'/?club=1'},'חזרה לירכא ליג'));
   }
-  return {current,switchTo,scope,selector,filter,Gate};
+  return {current,switchTo,switchHome,scope,selector,filter,Gate};
 })();
