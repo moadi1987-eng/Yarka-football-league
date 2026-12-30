@@ -11,7 +11,7 @@ test('court reservations stay global while approvals, requests and series respec
   const rows = async s => (await db.query(s)).rows;
   const value = async s => Object.values((await rows(s))[0])[0];
   const as = (actor, club) => sql(`reset role; set role ${actor === 0 ? 'anon' : 'authenticated'};
-      set test.actor='${actor}';set request.headers='{"x-client-info":"yarka-club/${club}"}';`);
+      set test.actor='${actor}';set request.headers='{"x-client-info":"supabase-js/2.121.0; platform=browser, yarka-club/${club}"}';`);
   const cron = () => sql("reset role;set test.actor='0';reset request.headers;select public.league_fill()");
   const day = "((now() at time zone 'Asia/Jerusalem')::date+2)";
   const request = (date, dow, start, end) =>
@@ -52,6 +52,7 @@ test('court reservations stay global while approvals, requests and series respec
   // Apply the actual club header/auth functions, row policies and audit triggers.
   // The rest of the base migration references unrelated reporting and player RPCs.
   await sql(migration('20261231010000_clubs').split('create function public.club_member_lookup(')[0] + 'commit;');
+  await sql(migration('20261231015000_clubs_client_info'));
   await sql(migration('20261231011000_clubs_admin'));
   await sql(`insert into clubs(name) values ('second'),('third');
     insert into club_managers(club_id,user_id)
