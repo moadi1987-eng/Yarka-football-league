@@ -4,9 +4,11 @@ A Hebrew, right-to-left site for court reservations and futsal attendance. Verce
 
 ## Clubs and permissions
 
-Use מעבר בין קבוצות on the home screen to switch the entire site as its owner. Under ניהול → ניהול קבוצות create a club, rename it, choose its badge and color, freeze or reactivate it, and manage appointments. מעבר לניהול הקבוצה opens the selected club’s dashboard. Club 1 holds the original league and retains the original row IDs. A normalized phone can belong to one club. Teams within a match and permanent clubs are separate concepts.
+The home screen shows the current club name in the owner's club selector. The adjacent WhatsApp button prepares a public invitation to that club. Under ניהול → ניהול קבוצות create a club, rename it, choose its badge and color, freeze or reactivate it, and manage appointments. מעבר לניהול הקבוצה opens the selected club’s dashboard. Club 1 holds the original league and retains the original row IDs. Teams within a match and permanent clubs are separate concepts.
 
-Share the public player link under הזמנת שחקנים לקבוצה. The player opens הרשמה לליגה and signs up. Approve the player under שחקנים ודירוגים → כרטיסי שחקנים. A player profile still uses phone-based identification. Its phone number alone grants no management privileges. Remembered phone numbers and the device proof are scoped by club.
+Share the public player link under הזמנת שחקנים לקבוצה. The player opens הרשמה לליגה and signs up with the same number in each club. A new player always starts pending, including approved court-booking users. Approve each membership separately under שחקנים ודירוגים → כרטיסי שחקנים. Each club has its own player ID, profile, ratings, match registrations, reports and device proof. Blocking or changing a player in one club leaves the others unchanged. A phone number alone grants no management privileges.
+
+When a browser remembers the same player number in multiple clubs, הקבוצות שלי במכשיר הזה offers a shortcut to the others, including pending memberships. The menu uses locally remembered entries. The destination checks its own status on every visit. A manager opening another club as a player uses a separate session. Each tab retains its selected club on refresh.
 
 Only the site owner can select an approved player under מנהלי הקבוצה והזמנות and choose מינוי למנהל. Confirm the player registered on their own device. During a first signup, the browser retains a random device key and the server records only its hash. A subsequent phone lookup cannot enroll a replacement browser. A seven-day appointment activates when that browser opens the club or checks again while visible. Signing in automatically attaches a single Auth session to the appointment. If the player registered before device enrollment, cleared storage or changed devices, the owner can prepare a private single-use activation link. Send it to that player only via WhatsApp. It expires after 30 minutes. Replacement disconnects the previous manager session and administrator push subscriptions. Revocation, blocking or a change of phone also removes permissions.
 
@@ -191,5 +193,7 @@ deno test --allow-env=ECE_KEYLOG tests/league-admin-push.test.ts tests/club-devi
 ```
 
 An installed browser can also be used by setting CHROME_PATH to its executable. The database tests create their own in-memory PostgreSQL fixtures. The browser tests intercept requests to keep synthetic activity local.
+
+`tests/multi-club-players.sql` exercises two synthetic clubs against the current schema in a single rollback-only transaction. `tests/clubs-isolation.sql` is a historical rehearsal for the original club migration, before device appointments and multi-club registration.
 
 The SQL migrations extend the existing league schema. They do not initialize a blank Supabase project. The December migrations were applied directly as SQL. Do not replay them on the live project. Store credentials outside Git and keep admin session storage separate from remembered phone numbers.

@@ -5,6 +5,8 @@ const LeagueRemember = require('../remember.js');
 function storage() {
   const items = new Map();
   return {
+    get length() { return items.size; },
+    key: index => [...items.keys()][index] ?? null,
     getItem: key => items.get(key) ?? null,
     setItem: (key, value) => items.set(key, String(value)),
     removeItem: key => items.delete(key)
@@ -13,6 +15,47 @@ function storage() {
 
 const device = () => ({ localStorage: storage(), sessionStorage: storage() });
 const nextVisit = host => LeagueRemember({ localStorage: host.localStorage, sessionStorage: storage() });
+
+function inClub(host, id) {
+  return LeagueRemember({ ...host, LeagueClub: {
+    current: () => ({id, name:'מועדון '+id}),
+    scope: key => id===1 ? key : key+':club:'+id
+  } }).player;
+}
+
+test('only remembered clubs sharing this player phone are offered, without phone or ticket data', () => {
+  const host = device();
+  const first = inClub(host, 1), second = inClub(host, 2);
+  first.save('+972 50-1234567');
+  first.bindDevice('+972 50-1234567', 'private');
+  second.save('0501234567');
+  inClub(host, 3).save('0509876543');
+  host.localStorage.setItem('ym_member_phone:club:4','0501234567');
+  host.localStorage.setItem('ym_player_phone:club:5&manage=1','0501234567');
+  host.localStorage.setItem('ym_player_phone:club:6','0501234567');
+  assert.deepEqual(first.otherClubs(), [{id:2,name:'מועדון 2'},{id:6,name:''}]);
+  assert.deepEqual(second.otherClubs(), [{id:1,name:'מועדון 1'},{id:6,name:''}]);
+  first.forget();
+  assert.deepEqual(first.otherClubs(), []);
+  assert.deepEqual(second.otherClubs(), [{id:6,name:''}]);
+  assert.equal(second.read(), '0501234567');
+  first.save('0509876543');
+  assert.deepEqual(first.otherClubs(), [{id:3,name:'מועדון 3'}]);
+});
+
+test('players opting out of remember do not get linked to other clubs even in this tab', () => {
+  const host = device();
+  const first = inClub(host, 1), second = inClub(host, 2);
+  first.save('0501234567');
+  second.setRemember(false);
+  second.save('0501234567');
+  assert.deepEqual(first.otherClubs(), []);
+  assert.deepEqual(second.otherClubs(), []);
+  // A stale persisted key must not override opting out.
+  host.localStorage.setItem('ym_player_phone:club:2','0501234567');
+  assert.deepEqual(first.otherClubs(), []);
+  assert.deepEqual(second.otherClubs(), []);
+});
 
 test('returning players retain their existing phone without enabling booking access', () => {
   const host = device();
@@ -86,6 +129,7 @@ test('refused browser storage keeps only in-memory state without breaking sign-i
     get sessionStorage() { throw new Error('denied'); }
   };
   const { member, admin } = LeagueRemember(host);
+  assert.deepEqual(LeagueRemember(host).player.otherClubs(), []);
   member.setRemember(false);
   member.save('0529876543');
   admin.setItem('sdk-key', 'sdk session');

@@ -6,7 +6,8 @@ window.LeagueClub = (() => {
   const search = new URLSearchParams(location.search);
   const valid = id => /^[1-9]\d{0,14}$/.test(String(id));
   let saved;
-  try { saved = localStorage.getItem(key); } catch {}
+  try { saved = sessionStorage.getItem(key); } catch {}
+  if(!valid(saved))try { saved = localStorage.getItem(key); } catch {}
   const requested = search.get('club') ?? (valid(saved) ? saved : '1');
   const id = valid(requested) ? Number(requested) : 0;
   let club = {id, owner:false, manager:false};
@@ -22,7 +23,7 @@ window.LeagueClub = (() => {
   const filter = 'club_id=eq.' + id;
   const uuid = value => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value : null;
 
-  function Gate({db,App,AdminLogin,remember}) {
+  function Gate({db,App,AdminLogin,remember,openAsPlayer}) {
     const {createElement:h,useState,useEffect} = window.React;
     const [result,setResult] = useState(null);
     const [login,setLogin] = useState(search.get('manage')==='1');
@@ -52,12 +53,19 @@ window.LeagueClub = (() => {
             location.replace(url);
             return;
           }
+          // A manager can also play elsewhere. Re-enter using a separate client
+          // and let the target club authorize that session from scratch.
+          if(data.denied && user && id && valid(data.home) && Number(data.home)!==id && openAsPlayer){
+            openAsPlayer();
+            return;
+          }
           if(data.denied || !id || data.id!==id || (!!user!==!!data.manager)){
             setResult({denied:true,home:data.home,account:!!user});
             return;
           }
           club=data;
           checked=Date.now();
+          try { sessionStorage.setItem(key,String(id)); } catch {}
           try { localStorage.setItem(key,String(id)); } catch {}
           if(id!==1 && !params.has('club')) {
             const url=new URL(location.href);

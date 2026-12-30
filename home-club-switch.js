@@ -4,6 +4,18 @@
   'use strict';
   const {createElement:h,useEffect,useState}=window.React;
 
+  function Invite({club}){
+    const label='שיתוף קישור הצטרפות בוואטסאפ';
+    const url=window.location.origin+'/?club='+club.id;
+    const text=club.logo+' מוזמנים להצטרף לקבוצת ״'+club.name+'״ בירכא ליג!\nבחרו ״הרשמה לליגה״ והזינו את מספר הטלפון שלכם.\n'+url;
+    return h('a',{className:'yfh-invite','aria-label':label,title:label,
+      href:'https://api.whatsapp.com/send?text='+encodeURIComponent(text),target:'_blank',rel:'noopener noreferrer'},
+      h('svg',{'aria-hidden':true,width:23,height:23,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',
+        strokeWidth:1.7,strokeLinecap:'round',strokeLinejoin:'round'},
+        h('path',{d:'M3 21l1.3-4.1A9.6 9.6 0 1 1 8 20.1L3 21Z'}),
+        h('path',{d:'M8.2 6.9c-.7.4-1.4 1.4-1.1 2.7.8 3.1 4.3 6.6 7.4 7.3 1.2.2 2.3-.3 2.7-1.2l.4-1.2-3.4-1.7-1 1.3a9.3 9.3 0 0 1-3.3-3.3l1.2-1.1L9.4 6.5Z'})));
+  }
+
   function OwnerPicker({db,club,onSwitch}){
     const [revision,refresh]=useState(0);
     const [result,setResult]=useState({loading:true});
@@ -39,10 +51,11 @@
         h('div',null,h('strong',{dir:'auto'},club.name),
           h('small',null,'קבוצה '+club.id+' · מנהל האתר',club.frozen&&h('b',null,' · מוקפאת')))),
       h('div',{className:'yfh-tools'},
-        h('select',{'aria-label':label,value:'',disabled:!choices.length,onChange:choose},
-          h('option',{value:'',disabled:true},label+(rows.length>1?' ('+rows.length+')':'')),
-          rows.map(item=>h('option',{key:item.id,value:item.id,disabled:item.id===club.id},
-            item.logo+' '+item.id+' · '+item.name+(item.frozen?' · מוקפאת':'')+(item.id===club.id?' · נוכחית':'')))),
+        h('select',{'aria-label':label,title:label,value:club.id,disabled:!choices.length,onChange:choose},
+          h('option',{value:club.id,label:club.name,disabled:true},club.name+' · נוכחית'),
+          choices.map(item=>h('option',{key:item.id,value:item.id},
+            item.logo+' '+item.id+' · '+item.name+(item.frozen?' · מוקפאת':'')))),
+        !club.frozen&&h(Invite,{club}),
         h('button',{type:'button','aria-label':'רענון רשימת הקבוצות',title:'רענון רשימת הקבוצות',
           onClick:()=>refresh(n=>n+1),disabled:result.loading},
           h('svg',{'aria-hidden':true,width:19,height:19,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',

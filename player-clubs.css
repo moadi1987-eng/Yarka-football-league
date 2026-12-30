@@ -1,0 +1,9 @@
+.yfc-active .player-clubs {
+  width:15rem; max-width:100%; min-width:0; min-height:44px;
+  padding:6px 10px; font-size:1rem; font-weight:700; border-radius:10px;
+  color:#c8f79c; background:#22351d; border:1px solid #587645; cursor:pointer;
+}
+.player-clubs:focus-visible {outline:2px solid #bbf76a; outline-offset:2px}
+@media(max-width:480px) {
+  .yfc-active .player-clubs {width:100%}
+}

@@ -34,7 +34,7 @@ async function setup(db) {
       status text default 'open',opens_at timestamptz,max_players int default 1,
       cancelled boolean default false,series_paused boolean default false,club_id bigint default 1);
     create table players(id uuid primary key,full_name text,status text,phone text,club_id bigint default 1,
-      unique(club_id,id),unique(phone));
+      unique(club_id,id),unique(club_id,phone));
     create table game_signups(game_id uuid,player_id uuid,queue_no bigint generated always as identity,
       primary key(game_id,player_id));
     create table league_attendance(game_id uuid,player_id uuid,status text);
@@ -100,6 +100,12 @@ test('club isolation for private alerts and browser reminders', async t => {
     'select distinct owner_id from admin_alerts where kind=$1 and club_id=2 order by owner_id',[kind]
   )).map(row => row.owner_id);
   const claim = token => rows('select * from admin_push_claim($1)',[token]);
+  const dispatchAfterGames = () => db.exec(`
+    update games set game_date=(finish-interval '2 hours')::date,
+      start_time=(finish-interval '2 hours')::time::text,end_time=finish::time::text
+      from (select (statement_timestamp() at time zone 'Asia/Jerusalem')-interval '2 minutes' as finish) s;
+    update league_report_devices set enabled_at=now()-interval '2 days';
+    select league_dispatch_report_reminders()`);
   const managers = [90,92,93].map(id);
   for (const n of [90,91,92,93]) {
     await as(n,n===92?2:1);
@@ -232,15 +238,73 @@ test('club isolation for private alerts and browser reminders', async t => {
     assert.equal(await rpc('league_report_subscribed',second,endpoint),true);
     await as('postgres');
     await db.exec(`insert into game_signups(game_id,player_id) values
-      ('${id(11)}','${id(1)}'),('${id(12)}','${id(2)}');
-      update games set game_date=(finish-interval '2 hours')::date,
-        start_time=(finish-interval '2 hours')::time::text,end_time=finish::time::text
-        from (select (statement_timestamp() at time zone 'Asia/Jerusalem')-interval '2 minutes' as finish) s;
-      update league_report_devices set enabled_at=now()-interval '2 days';
-      select league_dispatch_report_reminders()`);
+      ('${id(11)}','${id(1)}'),('${id(12)}','${id(2)}')`);
+    await dispatchAfterGames();
     const [{token}] = await rows('select token from league_report_pushes');
     assert.deepEqual((await claim(token)).map(r=>[r.id,r.kind]),[[id(12),'report']]);
     assert.deepEqual(await claim(token),[]);
+  });
+
+  await check('one phone and browser need separate approval and reminders in each club',async () => {
+    const phone = '0500000001', {endpoint} = device(1);
+    await db.exec(`insert into players values ('${id(4)}','Other club','pending','${phone}',2)`);
+    assert.deepEqual((await rows('select owner_id from admin_alerts where player_id=$1 order by owner_id',
+      [id(4)])).map(r=>r.owner_id),managers);
+    await as('anon',2);
+    assert.equal(await rpc('league_report_subscribed',phone,endpoint),false);
+    await denied(()=>rpc('league_report_subscribe',phone,device(1)));
+    await rpc('league_report_unsubscribe',phone,endpoint);
+    await as('anon');
+    assert.equal(await rpc('league_report_subscribed',phone,endpoint),true);
+    await as('postgres');
+    await db.exec(`update players set status='approved' where id='${id(4)}'`);
+    await as('anon',2);
+    assert.equal(await rpc('league_report_subscribed',phone,endpoint),false);
+    assert.equal(await rpc('league_report_subscribe',phone,device(1)),true);
+    await as('anon');
+    await rpc('league_report_unsubscribe',phone,endpoint);
+    assert.equal(await rpc('league_report_subscribed',phone,endpoint),false);
+    await as('anon',2);
+    assert.equal(await rpc('league_report_subscribed',phone,endpoint),true);
+    await as('anon');
+    await rpc('league_report_subscribe',phone,device(1));
+    await as('postgres');
+    await db.exec(`insert into game_signups(game_id,player_id) values
+      ('${id(11)}','${id(1)}'),('${id(12)}','${id(4)}');
+      insert into league_match_reports values ('${id(11)}','${id(1)}')`);
+    await dispatchAfterGames();
+    const pushes = await rows('select game_id,token from league_report_pushes');
+    assert.deepEqual(pushes.map(p=>p.game_id),[id(12)]);
+    assert.deepEqual((await claim(pushes[0].token)).map(r=>[r.id,r.kind,r.subscription.endpoint]),
+      [[id(12),'report',endpoint]]);
+  });
+
+  await check('same phone cannot answer or cancel a promotion in the other club',async () => {
+    const phone = '0500000001', {endpoint} = device(1);
+    await db.exec(`insert into players values ('${id(4)}','Other club','approved','${phone}',2);
+      insert into game_signups(game_id,player_id) values
+      ('${id(11)}','${id(1)}'),('${id(12)}','${id(2)}'),('${id(12)}','${id(4)}')`);
+    await as('anon',2);
+    assert.equal(await rpc('league_bench_subscribe',id(12),phone,device(1)),true);
+    await as('anon');
+    assert.equal(await rpc('league_bench_enabled',id(12),phone,endpoint),false);
+    await denied(()=>rpc('league_bench_subscribe',id(12),phone,device(1)));
+    await rpc('league_bench_cancel',id(12),phone,endpoint);
+    await as('anon',2);
+    assert.equal(await rpc('league_bench_enabled',id(12),phone,endpoint),true);
+    await as('postgres');
+    await db.exec(`delete from game_signups where player_id='${id(2)}'`);
+    await as('anon',2);
+    const offer = await rpc('league_my_promotion',id(12),phone);
+    assert.equal(offer.confirmed,false);
+    await as('anon');
+    assert.equal(await rpc('league_my_promotion',id(12),phone),null);
+    await denied(()=>rpc('league_answer_promotion',id(12),phone,offer.id,false));
+    await as('anon',2);
+    assert.equal(await rpc('league_answer_promotion',id(12),phone,offer.id,true),true);
+    await as('postgres');
+    assert.deepEqual(await rows('select player_id from game_signups order by game_id'),
+      [{player_id:id(1)},{player_id:id(4)}]);
   });
 
   await check('a delayed test never uses an earlier game in another club or a revoked role',async () => {

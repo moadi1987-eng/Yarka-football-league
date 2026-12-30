@@ -15,7 +15,9 @@ if(window.startAsManager){state.admin=true;state.alerts=window.startAsManager;}
 if(window.benchFixture)window.benchFixture(state,db);
 const getSession=()=>({data:{session:state.admin?{user:{id:'local-admin'}}:null}});
 db.club_field_requests=[];
-window.supabase={createClient(url,key,options){state.scope=options.global.headers['x-client-info'];return {
+window.supabase={createClient(url,key,options){state.scope=options.global.headers['x-client-info'];
+ if(window.sessionFixture)window.sessionFixture(state,options.auth);
+ return {
 auth:{getSession:async()=>getSession(),onAuthStateChange(cb){state.userEvent=cb;return {data:{subscription:{unsubscribe(){}}}}},
  async setSession(){state.admin=true;const session=getSession().data.session;state.userEvent('SIGNED_IN',session);return {data:{session}};}},
 functions:{async invoke(name,{body}){
@@ -266,6 +268,74 @@ async function routeFixture(p){
  });
 }
 const mainId='11111111-1111-4111-8111-111111111111';
+test('one phone registers in a second club independently and switches back via a fresh player link',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:330,height:760}});p.setDefaultTimeout(5500);
+ await routeFixture(p);
+ await p.addInitScript(()=>{
+   window.clubFixture=()=>{
+     const id=LeagueClub.current().id;
+     return {id,name:'מועדון '+id,logo:'⚽',color:'#bbf76a',manager:false,owner:false};
+   };
+   window.benchFixture=(state,db)=>{
+     if(new URLSearchParams(location.search).get('club')==='2'){
+       state.member=null;state.memberForSignup={...db.players[12],id:'new',status:'pending',full_name:'שחקן חדש'};
+     }
+   };
+ });
+ const click=re=>p.getByRole('button',{name:re}).first().click();
+ const picker=p.getByRole('combobox',{name:/הקבוצות שלי/});
+ await p.goto(base+'?club=1');
+ await click(/הרשמה לליגה/);
+ await p.locator('#player-phone-input').fill('+972 50-1234567');await click(/המשך/);
+ await p.getByText(/שלום שחקן 13/).first().waitFor();
+ await p.goto(base+'?club=2');
+ await click(/הרשמה לליגה/);
+ await p.locator('#player-phone-input').fill('0501234567');await click(/המשך/);
+ await p.locator('#new-player-name').fill('שחקן חדש');
+ await p.locator('#new-player-age').fill('34');
+ await click(/^שתיהן$/);await click(/^שלח הרשמה$/);
+ await p.getByText(/ממתין לאישור.*מועדון 2/).waitFor();
+ assert.equal(await p.evaluate(()=>scenario.sent.p_phone),'0501234567');
+ await p.goto(base+'?club=2');
+ await picker.waitFor();
+ assert.match(await picker.textContent(),/מועדון 1/);
+ assert.doesNotMatch(await picker.textContent(),/0501234567|שחקן חדש/);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await picker.selectOption('1');
+ await p.waitForURL(base+'?club=1');
+ await p.locator('.yfc-active').getByText('מועדון 1',{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>scenario.scope),'yarka-club/1');
+ assert.match(await picker.textContent(),/מועדון 2/);
+ await click(/הרשמה לליגה/);
+ await p.getByText(/שלום שחקן 13/).first().waitFor();
+ assert.equal(await p.getByText(/ממתין לאישור.*מועדון 2/).count(),0);
+});
+test('player switcher rechecks remembered identity after another person uses the same device',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage();p.setDefaultTimeout(4500);
+ await routeFixture(p);
+ await p.addInitScript(()=>{
+   localStorage.setItem('ym_player_phone','0501234567');
+   localStorage.setItem('ym_player_phone:club:2','0501234567');
+   localStorage.setItem('ym_player_phone:club:3','0500000000');
+ });
+ await p.goto(base);
+ const picker=p.getByRole('combobox',{name:/הקבוצות שלי/});
+ await picker.waitFor();
+ assert.equal(await picker.locator('option[value="3"]').count(),0);
+ await p.evaluate(()=>localStorage.setItem('ym_player_phone:club:2','0500000000'));
+ await picker.selectOption('2');
+ await picker.waitFor({state:'hidden'});
+ assert.equal(p.url(),base);
+ await p.reload();
+ await picker.waitFor();
+ await p.evaluate(()=>{
+   localStorage.setItem('ym_player_phone','0500000000');
+   window.dispatchEvent(new StorageEvent('storage',{key:'ym_player_phone'}));
+ });
+ await picker.waitFor({state:'hidden'});
+});
 test('the weekly schedule shows other clubs to visitors without exposing registration controls',async t=>{
  const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
  const p=await b.newPage({viewport:{width:360,height:780},timezoneId:'Asia/Jerusalem'});p.setDefaultTimeout(6000);
@@ -296,6 +366,8 @@ test('site owner changes clubs directly from home with a fresh scoped calendar, 
  await routeFixture(p);
  await p.addInitScript(()=>{
    window.startAsManager=[];
+   localStorage.setItem('ym_player_phone','0501234567');
+   localStorage.setItem('ym_player_phone:club:2','0501234567');
    window.homeClubs=[1,2].map(id=>({id,name:'מועדון '+id,logo:'⚽',color:'#bbf76a',frozen:false}));
    window.clubFixture=()=>({...homeClubs[LeagueClub.current().id-1],manager:true,owner:true});
  });
@@ -303,6 +375,7 @@ test('site owner changes clubs directly from home with a fresh scoped calendar, 
  const picker=p.getByRole('combobox',{name:'מעבר בין קבוצות'});
  await picker.selectOption('2');
  await p.locator('.yfc-active').getByText('מועדון 2',{exact:true}).waitFor();
+ assert.equal(await p.getByRole('combobox',{name:/הקבוצות שלי/}).count(),0);
  assert.equal(p.url(),base+'?club=2');
  assert.equal(await p.evaluate(()=>scenario.scope),'yarka-club/2');
  await p.getByRole('button',{name:'הרשמה לליגה'}).waitFor();
@@ -388,6 +461,47 @@ test('club routing keeps player phones and cached calendar separate and follows 
  assert.equal(await p.evaluate(()=>LeagueClub.scope('cache')),'cache');
 });
 
+test('manager enters another club as a player without carrying a manager session or signing out',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:355,height:740}});p.setDefaultTimeout(4500);
+ await routeFixture(p);
+ await p.addInitScript(()=>{
+   window.sessionFixture=(state,auth)=>{
+     state.storageKey=auth.storageKey||'primary';
+     state.admin=state.storageKey==='primary';
+   };
+   window.clubFixture=()=>{
+     const id=LeagueClub.current().id;
+     if(scenario.admin && id!==1)return {denied:true,home:1};
+     return {id,manager:scenario.admin,owner:false,name:'מועדון '+id,logo:'⚽',color:'#bbf76a'};
+   };
+ });
+ for(const id of [2,3]){
+   await p.goto(base+'?club='+id);
+   await p.locator('.yfc-active').getByText('מועדון '+id).waitFor();
+   assert.equal(await p.evaluate(()=>LeagueClub.current().manager),false);
+   assert.equal(await p.evaluate(()=>scenario.storageKey),'yfl-club-session-'+id);
+   await p.getByRole('button',{name:/הרשמה לליגה/}).first().click();
+   await p.locator('#player-phone-input').waitFor();
+ }
+ await p.goto(base+'?club=1&manage=1');
+ await p.getByRole('heading',{name:'פאנל ניהול'}).waitFor();
+ assert.equal(await p.evaluate(()=>scenario.storageKey),'primary');
+});
+test('club one stays selected when a different tab changes the last visited club',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage();p.setDefaultTimeout(4000);await routeFixture(p);
+ await p.addInitScript(()=>{
+   window.clubFixture=()=>({id:LeagueClub.current().id,manager:false,owner:false,
+      name:'מועדון '+LeagueClub.current().id,logo:'⚽',color:'#bbf76a'});
+ });
+ await p.goto(base);
+ await p.locator('.yfc-active strong').waitFor();
+ await p.evaluate(()=>localStorage.setItem('yfl_active_club','2'));
+ await p.reload();
+ await p.locator('.yfc-active strong').waitFor();
+ assert.equal(await p.evaluate(()=>LeagueClub.current().id),1);
+});
 test('club manager on a phone sees only local controls and can request, never approve, a game',async t=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>browser.close());
  const p=await browser.newPage({viewport:{width:340,height:760}});p.setDefaultTimeout(6000);

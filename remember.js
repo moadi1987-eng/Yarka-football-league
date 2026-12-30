@@ -1,7 +1,7 @@
 'use strict';
 
 // Phone numbers are lookup hints only. Membership and player status come from the server.
-function LeagueRemember(host = globalThis) {
+function LeagueRemember(host = globalThis, adminScope = 'admin') {
   const local = 'localStorage';
   const tab = 'sessionStorage';
   function read(store, key) {
@@ -56,14 +56,41 @@ function LeagueRemember(host = globalThis) {
     const scope = host.LeagueClub?.scope || (value => value);
     const key = scope('ym_' + role + '_phone');
     const deviceKey = scope('ym_' + role + '_registration_device');
-    const store = storage(scope(role), [key, deviceKey]);
+    const nameKey = scope('ym_player_club_label');
+    const store = storage(scope(role), role==='player' ? [key, deviceKey, nameKey] : [key, deviceKey]);
     // Retire old verification tokens while keeping the remembered player.
     if (role === 'player') store.removeItem('ym_player_device');
     function valid(phone) {
       return typeof phone === 'string' && /^[+\d\s().-]+$/.test(phone) &&
         /^\d{9,15}$/.test(phone.replace(/\D/g, ''));
     }
+    // These are navigation hints on this browser only. Never look up the
+    // phone in another club or infer approval from a remembered number.
+    function otherClubs() {
+      if (role!=='player' || !store.isRemembered()) return [];
+      const normalize = phone => valid(phone) ? phone.replace(/\D/g, '').replace(/^972/, '0') : '';
+      const optedOut = suffix => {
+        const pref = 'ym_remember_player'+suffix;
+        return (read(tab, pref) ?? read(local, pref)) === '0';
+      };
+      const phone = normalize(read(local, key));
+      if (!phone || phone!==normalize(store.getItem(key)) || optedOut(key.slice('ym_player_phone'.length))) return [];
+      const choices = [];
+      try {
+        for (let i=0; i<host.localStorage.length; i++) {
+          const target = host.localStorage.key(i);
+          const match = /^ym_player_phone(?::club:([1-9]\d{0,14}))?$/.exec(target);
+          if (!match || target===key || match[1]==='1') continue;
+          const suffix = target.slice('ym_player_phone'.length);
+          if (optedOut(suffix) || normalize(read(local,target))!==phone) continue;
+          const name = read(local,'ym_player_club_label'+suffix) || '';
+          choices.push({id:Number(match[1] || 1), name:name.slice(0,80)});
+        }
+      } catch { return []; }
+      return choices.sort((a,b)=>a.id-b.id);
+    }
     return {
+      otherClubs,
       read() {
         const phone = store.getItem(key);
         return valid(phone) ? phone : '';
@@ -72,6 +99,9 @@ function LeagueRemember(host = globalThis) {
         if (valid(phone)) {
           if (store.getItem(key)!==phone) store.removeItem(deviceKey);
           store.setItem(key, phone);
+          const club = host.LeagueClub?.current?.();
+          if (role==='player' && store.isRemembered() && club?.name && !club.frozen)
+            store.setItem(nameKey,club.name);
         }
       },
       bindDevice(phone, ticket) {
@@ -86,7 +116,7 @@ function LeagueRemember(host = globalThis) {
     };
   }
 
-  return { player: phoneIdentity('player'), member: phoneIdentity('member'), admin: storage('admin') };
+  return { player: phoneIdentity('player'), member: phoneIdentity('member'), admin: storage(adminScope) };
 }
 
 if (typeof module !== 'undefined' && module.exports) module.exports = LeagueRemember;

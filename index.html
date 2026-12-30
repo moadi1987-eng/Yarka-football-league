@@ -412,6 +412,8 @@ img,video{max-width:100%;height:auto}
 <link rel="stylesheet" href="/clubs-admin.css">
 <link rel="stylesheet" href="/home-club-switch.css">
 <script defer src="/home-club-switch.js"></script>
+<link rel="stylesheet" href="/player-clubs.css">
+<script defer src="/player-clubs.js"></script>
 <script defer src="/clubs.js"></script>
 <script defer src="/manager-device.js"></script>
 <script defer src="/clubs-admin.js"></script>
@@ -445,7 +447,7 @@ document.addEventListener('click', function (e) {
 });
 </script>
 <script>
-function __yflApp() {
+function __yflApp(root, isolated) {
 "use strict";
 const __h = React.createElement;
 const { useState, useEffect, useMemo, useRef } = React;
@@ -453,11 +455,12 @@ const SUPABASE_URL = 'https://xbrrxdxxfsmxllgtnoep.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_P_DvnAuIfEx8SKuhR4tgGA_K4k5nK57';
 const Clubs = window.LeagueClub;
 const club = Clubs.current;
-const remember = LeagueRemember(window);
+const remember = LeagueRemember(window,isolated ? 'admin:club:'+club().id : 'admin');
 const Resume = window.LeagueResume;
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
 global: { headers: Clubs.selector },
-auth: { persistSession: true, storage: remember.admin }
+auth: { persistSession: true, storage: remember.admin,
+  ...(isolated ? {storageKey:'yfl-club-session-'+club().id,detectSessionInUrl:false} : {}) }
 });
 const T = window.LeagueTime;
 const { SchedulePanel, EditGameDialog } = window.LeagueScheduleUI({supabase});
@@ -1355,7 +1358,9 @@ __h('div',{className:'yfc-active',style:{borderColor:club().color}},
  __h(window.LeagueHomeClubSwitch,{db:supabase,club:club(),onSwitch:Clubs.switchHome}) :
  __h(React.Fragment,null,
  __h('span',null,club().logo),__h('strong',null,club().name),
- __h('small',null,'קבוצה '+club().id+(club().frozen?' · מוקפאת':club().owner?' · מנהל האתר':club().manager?' · מנהל קבוצה':'')))),
+ __h('small',null,'קבוצה '+club().id+(club().frozen?' · מוקפאת':club().owner?' · מנהל האתר':club().manager?' · מנהל קבוצה':'')),
+ view==='home' && !club().owner && !club().frozen && window.LeaguePlayerClubs &&
+ __h(window.LeaguePlayerClubs,{player:remember.player}))),
 __h(Resume.Provider,{value:page},__h("main", { className: "max-w-5xl mx-auto" },
 !readyForView&&__h('p',{className:'league-offer',role:'status'},'בודקים את ההתחברות…'),
 view === 'home' && __h(Home, { registrations: registrations, loading: loading, loadError: loadError, onRetry: () => { setLoading(true); loadData(); }, onRegister: startBookingFlow, bookingBusy: wantBooking, onPlayers: () => openGame(), onRatings:openRatings, onProfile:openProfile, openGame, onEventClick: setEventDetail }),
@@ -2174,7 +2179,8 @@ function PlayerRegisterForm({ prefilledPhone, existing, onCancel, onSubmit }) {
    __h('div',{className:'flex items-center justify-between gap-2'},
      __h('h2',{className:'text-xl font-bold'},existing?'השלמת פרטים · '+existing.full_name:'פרטי השחקן'),
      __h('button',{type:'button',onClick:onCancel,disabled:submitting,className:'league-profile-cancel'},existing?'החלפת שחקן':'ביטול')),
-   __h('p',{className:'text-sm text-stone-300'},existing?'נשלים רק את מה שחסר בפרופיל שלך.':'כל השדות נדרשים. הפרטים נשמרים לפעם הבאה.'),
+   __h('p',{className:'text-sm text-stone-300'},existing?'נשלים רק את מה שחסר בפרופיל שלך.':
+     'בקשת ההצטרפות תישלח למנהל של ״'+club().name+'״. כל קבוצה מאשרת בנפרד ושומרת בנפרד את ההרשמות למשחקים, הדירוגים והסטטיסטיקות.'),
    !existing&&input('full_name','new-player-name','שם מלא',{autoComplete:'name',maxLength:60,placeholder:'ישראל ישראלי'}),
    !existing&&input('phone','new-player-phone','טלפון וואטסאפ',{autoComplete:'tel',type:'tel',inputMode:'tel',dir:'ltr',placeholder:'050-1234567'}),
    needsAge&&input('age','new-player-age','גיל',{type:'number',inputMode:'numeric',min:1,max:120,step:1,placeholder:'גיל בשנים'}),
@@ -2209,7 +2215,7 @@ me.full_name,
 __h("span",{className:"text-xs"},st.label)),
 __h("button", { onClick: () => { setInput(''); setRegPhone(null); setError(''); onSignOut(); }, className: "text-xs text-stone-400 hover:text-stone-200 whitespace-nowrap" }, "\u05DC\u05D0 \u05D0\u05EA\u05D4? \u05D4\u05D7\u05DC\u05E3")),
 me.status === 'pending' && (__h("div", { className: "flex items-center justify-between gap-3 mt-3" },
-__h("p", { className: "text-amber-200 text-sm" }, "\u23F3 \u05DE\u05DE\u05EA\u05D9\u05DF \u05DC\u05D0\u05D9\u05E9\u05D5\u05E8 \u05DE\u05E0\u05D4\u05DC. \u05D0\u05D7\u05E8\u05D9 \u05D4\u05D0\u05D9\u05E9\u05D5\u05E8 \u05EA\u05D5\u05DB\u05DC \u05DC\u05D4\u05D9\u05E8\u05E9\u05DD \u05DC\u05DE\u05E9\u05D7\u05E7\u05D9\u05DD \u05D5\u05DC\u05D3\u05E8\u05D2."),
+__h("p", { className: "text-amber-200 text-sm" }, '⏳ ממתין לאישור המנהל של ״'+club().name+'״. אחרי האישור תוכל להירשם למשחקים ולדרג בקבוצה הזו.'),
 __h("button", { onClick: onRefresh, className: "text-xs text-amber-200 border border-amber-500/30 rounded px-2 py-1 whitespace-nowrap" }, "\u05D1\u05D3\u05D5\u05E7 \u05E9\u05D5\u05D1"))),
 me.status === 'blocked' && __h("p", { className: "text-red-200 text-sm mt-3" }, "\uD83D\uDEAB \u05D4\u05D7\u05E9\u05D1\u05D5\u05DF \u05E0\u05D7\u05E1\u05DD. \u05E4\u05E0\u05D4 \u05DC\u05DE\u05E0\u05D4\u05DC \u05D4\u05DE\u05D2\u05E8\u05E9.")));
 }
@@ -2230,7 +2236,7 @@ setRegPhone(input);
 };
 return (__h("div", { className: "bg-stone-900/40 border border-lime-500/20 rounded-lg p-4" },
 __h("div", { className: "text-lime-400 font-bold text-sm mb-1" }, "\uD83D\uDCF1 \u05DE\u05D9 \u05D0\u05EA\u05D4?"),
-__h("p",{className:"text-stone-300 text-sm mb-3"},"הזינו מספר וואטסאפ. בפעם הראשונה נבקש גם שם מלא, גיל ורגל חזקה."),
+__h("p",{className:"text-stone-300 text-sm mb-3"},'להתחברות או להצטרפות ל״'+club().name+'״ הזינו מספר וואטסאפ. אפשר להשתמש באותו מספר גם בקבוצות נוספות.'),
 __h("div", { className: "flex gap-2" },
 __h("input", { id: "player-phone-input", "aria-label":"טלפון וואטסאפ", autoComplete:"tel", type: "tel", inputMode: "tel", className: "flex-1 min-w-0 bg-stone-900/60 border-2 border-lime-500/20 focus:border-lime-400 text-stone-100 px-4 py-3 rounded-md outline-none text-lg placeholder-stone-500", placeholder: "050-1234567", value: input, onChange: e => { setInput(e.target.value); setError(''); }, onKeyDown: e => e.key === 'Enter' && submit(), dir: "ltr" }),
 __h("button", { onClick: submit, disabled: busy, className: "bg-lime-400 hover:bg-lime-300 text-stone-950 font-black px-4 rounded-md font-display text-xl disabled:opacity-50" }, busy ? '...' : 'המשך')),
@@ -2984,7 +2990,8 @@ class ErrorBoundary extends React.Component {
   }
 }
 window.__appReady = true;
-ReactDOM.createRoot(document.getElementById('root')).render(__h(ErrorBoundary, null, __h(Clubs.Gate,{db:supabase,App,AdminLogin,remember})));
+const openAsPlayer = isolated ? null : () => __yflApp(root,true);
+root.render(__h(ErrorBoundary, null, __h(Clubs.Gate,{db:supabase,App,AdminLogin,remember,openAsPlayer})));
 }
 (function () {
   function fail(text) {
@@ -3001,7 +3008,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(__h(ErrorBoundary, n
   }
   function start() {
     if (!window.React || !window.ReactDOM || !window.supabase) { fail('טעינת האתר נכשלה. בדוק את החיבור לאינטרנט ונסה שוב.'); return; }
-    try { __yflApp(); } catch (e) { console.error(e); fail('אירעה שגיאה בטעינת האתר.'); }
+    try { __yflApp(ReactDOM.createRoot(document.getElementById('root')),false); } catch (e) { console.error(e); fail('אירעה שגיאה בטעינת האתר.'); }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
