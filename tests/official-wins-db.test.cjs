@@ -30,8 +30,6 @@ async function setup(db) {
     create table members(id uuid,status text);
     create table app_settings(id uuid);
     create table league_series(id uuid);
-    create table league_lineup_history(game_id uuid);
-    create table league_lineup_versions(game_id uuid);
     create table league_teammate_choices(player_id uuid);
     create schema cron;
     create function cron.schedule(text,text,text) returns bigint language sql as $$select 1::bigint$$;
@@ -53,7 +51,8 @@ async function setup(db) {
     '20261219220000_half_star_ratings','20261220080000_attendance','20261220081000_private_profile',
     '20261220090000_phone_only_players','20261221170000_match_reports','20261221171000_report_impact',
     '20261222170000_four_teams','20261223090000_report_window','20261223100000_team_wins',
-    '20261223110000_attendance_wins','20261225110000_kickoff_reports','20261227113000_manager_tasks',
+    '20261223110000_attendance_wins','20261225100000_lineup_history','20261225110000_kickoff_reports',
+    '20261227113000_manager_tasks','20261227120000_lineup_versions',
     '20261227122000_match_digest','20261227123000_league_snapshots','20261227140000_rounds',
     '20261227141000_report_audit','20261227142000_round_operations'
   ]) await db.exec(sql(name).replace('drop trigger league_validate_teams','drop trigger if exists league_validate_teams'));
@@ -286,5 +285,93 @@ test('manager completion is private and only covers the current version of each 
     await change(`update games set teams=null where id='${future}'`);
     assert.equal((await task('lineup',future)).done,false);
     await assert.rejects(save(entry),stale);
+  });
+});
+
+test('lineup edits synchronize played teams, reviews, credit and player history',async t=>{
+  const db=new PGlite();
+  t.after(()=>db.close());
+  await setup(db);
+  await db.exec(sql('20261227153000_task_completion'));
+  await db.exec(sql('20261231003000_lineup_report_sync'));
+  const teams=groups=>groups.map(ns=>({players:ns.map(n=>({id:id(n)}))}));
+  const original=teams([[1,2],[3],[4]]),swapped=teams([[3,2],[1],[4]]);
+  const rows=async (stmt,args=[]) => (await db.query(stmt,args)).rows;
+  const call=async(fn,...args)=>(await rows('select '+fn+'('+args.map((_,i)=>'$'+(i+1)).join(',')+') as result',args))[0].result;
+  const edit=(action,from,to)=>call('admin_change_lineup',game,action,from && JSON.stringify(from),to && JSON.stringify(to));
+  const context=(fixture=game)=>call('admin_report_context',fixture);
+  const review=()=>rows('select * from admin_match_win_review() where game_id=$1 order by player_id',[game]);
+  const profile=async n=>(await call('league_profile',id(n),'050000000'+n,false)).history.find(e=>e.game_id===game);
+  const assign=async(n,team)=>call('admin_set_played_team',game,id(n),team,(await review())[0].snapshot);
+  const stats={goals:2,assists:1,saves:4,wins:2};
+  const run=async(name,scenario)=>t.test(name,async()=>{
+    await db.exec(`begin; set local request.jwt.claim.sub='${manager}'; set local role authenticated;`);
+    try{await scenario();}finally{await db.exec('rollback');}
+  });
+
+  await run('swaps preserve reported values and only reopen moved reports',async()=>{
+    await call('league_save_report',id(1),null,true,game,stats,0);
+    await call('league_save_report',id(2),null,true,game,{...stats,wins:5},0);
+    await call('league_save_report',id(3),'0500000003',false,game,{...stats,wins:6},0);
+    const before=await context(),other=await context(prior);
+    assert.equal((await profile(2)).team_wins,2);
+    await edit('edit',original,swapped);
+    const after=await context(),list=await review();
+    assert.deepEqual(list.map(r=>r.team_no),[2,1,1,3]);
+    assert.deepEqual(list.map(r=>[r.approved,r.revision]),[[false,2],[true,1],[false,2],[null,null]]);
+    assert.deepEqual(after.rows.toSorted((a,b)=>a.player_id.localeCompare(b.player_id)),
+      list.map(r=>({...r,game_date:r.game_date.toISOString().slice(0,10)})));
+    assert.deepEqual((await profile(1)).report,{...stats,approved:false,revision:2});
+    assert.equal((await profile(1)).team_no,2);
+    assert.equal((await profile(3)).team_wins,5);
+    assert.deepEqual((await call('admin_match_digest',game)).wins,[5,null,null]);
+    assert.equal((await call('admin_match_tasks',game)).matches[0].pending,2);
+    assert.deepEqual((await context(prior)).rows,other.rows);
+    await assert.rejects(call('admin_checked_report',game,id(2),stats,1,JSON.stringify(before.token)),stale);
+  });
+
+  await run('clearing preserves attendance and reports, restoring an archived lineup moves them back',async()=>{
+    await edit('edit',original,swapped);
+    await call('league_save_report',id(1),null,true,game,stats,0);
+    const before=await review();
+    await edit('clear',swapped,null);
+    assert.deepEqual(await review(),before);
+    const version=(await call('admin_lineup_versions',game)).find(v=>v.version_id===1);
+    assert.equal(version.can_restore,true);
+    await call('admin_restore_lineup_version',game,null,version);
+    assert.deepEqual((await review()).map(r=>r.team_no),[1,1,2,3]);
+    assert.deepEqual((await profile(1)).report,{...stats,approved:false,revision:2});
+    await edit('restore',original,swapped);
+    assert.deepEqual((await review()).map(r=>r.team_no),[2,1,1,3]);
+  });
+
+  await run('a manager assignment survives edits and absent players stay outside reviews',async()=>{
+    await assign(1,3);
+    await call('league_save_report',id(1),null,true,game,stats,0);
+    await call('admin_set_attendance',game,id(3),'absent');
+    await edit('edit',original,swapped);
+    const list=await review();
+    assert.deepEqual(list.map(r=>[r.player_id,r.team_no]),[[id(1),3],[id(2),1],[id(4),3]]);
+    assert.deepEqual((await profile(1)).report,{...stats,approved:true,revision:1});
+    assert.equal((await profile(3)).state,'absent');
+    await call('admin_set_attendance',game,id(3),'present');
+    assert.equal((await profile(3)).team_no,1);
+  });
+
+  await run('a roster change unassigns a removed automatic player but keeps a manual substitute',async()=>{
+    await call('league_save_report',id(4),null,true,game,stats,0);
+    await edit('clear',original,null);
+    await db.exec('reset role');
+    const reduced=teams([[1],[2],[3]]);
+    await db.query('update games set max_players=3,teams=$2 where id=$1',[game,JSON.stringify(reduced)]);
+    await db.exec('set local role authenticated');
+    const substitute=await profile(4);
+    assert.equal(substitute.state,'present');
+    assert.equal(substitute.place,1);
+    assert.equal(substitute.team_no,null);
+    assert.deepEqual(substitute.report,{...stats,approved:false,revision:2});
+    await assign(4,2);
+    await edit('edit',reduced,teams([[2],[1],[3]]));
+    assert.equal((await profile(4)).team_no,2);
   });
 });

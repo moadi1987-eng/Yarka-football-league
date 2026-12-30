@@ -94,6 +94,8 @@ Under משחקים → דיווחי משחק לאישור, managers can approve 
 
 The review groups present players by match and the team they played for. Attendance initially uses the published lineup. Choose a team for each substitute under ללא שיוך, or change a player's team using the selector beside their name. This leaves the published draw intact. A player can report before assignment, but approval requires a team. Changing the team reopens that player's report for review, even after the reporting window closes.
 
+Saving an edit, publishing another draw, or restoring a prior version updates automatic assignments in the same transaction. Removing the draw alone leaves attendance intact. A replacement draw without a previously assigned starter moves that player into ללא שיוך. A manual exception stays with the player until the manager selects the published side again or resets attendance. A changed team reopens only that player's report for review, preserving all four entered values. The manager's report list, match progress and open summary reload after a saved change.
+
 The manager sees the lowest reported win count and any differences immediately. As soon as a team has an approved report, its lowest **approved** win count applies to every present teammate, including assigned substitutes and players with pending or missing reports. An explicit zero counts. A missing report supplies no number to the comparison. The editor retains the player's original entry, so corrections, reassignment and changes in attendance recalculate the result automatically. Only approved personal reports contribute goals, assists or saves. Team credits never create a report or require a second approval.
 
 ### Automatic report checks
@@ -116,6 +118,14 @@ Each credited match contributes once to the player's history, totals and bonus a
 Players can subscribe from the game link before the scheduled registration opening, even before signing in. Reminders belong to that browser and game. The database checks the current opening time every minute and the worker rechecks eligibility at dispatch. A notification links to the game and never registers the player. Devices and manager notifications can share a service worker subscription. Each game opt-in is independently removable.
 
 Before registration opens, הוספה ליומן בטלפון downloads a 15-minute iCalendar event starting at the opening instant, with a display alarm at that time and a link to the game. יומן Google opens a calendar draft. Save the event and check the reminder settings in your calendar app. Calendar copies do not sync with later edits. Replace the saved event if the organizer reschedules the opening.
+
+## Post-match report reminders
+
+Choose תזכורת לדיווח בסיום המשחק on the signed-in player's profile or a joined match card. This is a separate opt-in for all games on this browser. ביטול תזכורות לדיווח removes it, and switching players disconnects the previous player's reporting subscription. Other notifications on the device remain independent.
+
+The scheduler checks once a minute from the scheduled end in Israel until reporting closes. Eligibility requires a subscription created before the finish and a roster place without an absence, or attendance marked present for a substitute. Any submitted report, including a pending one, suppresses the reminder. Cancelled or paused games are excluded. Each browser can claim one reminder per game. The notification contains the game ID and opens the corresponding form after player identification. Opening the link leaves attendance and statistics untouched.
+
+Deploy the updated `league-admin-push` handler. Apply `20261231003000_lineup_report_sync.sql` and `20261231004000_report_reminders.sql` after the task completion migration, then publish the website and worker. The private subscription and dispatch tables are excluded from league snapshots.
 
 ## Bench promotions
 

@@ -13,6 +13,12 @@ window.LeaguePush = (() => {
     return { key: 'reminder:' + gameId, prefix: 'league_reminder_', params: { p_game: gameId } };
   }
 
+  function reports(phone) {
+    if (typeof phone !== 'string' || !phone.trim()) return null;
+    return { key: 'report:' + phone, prefix: 'league_report_', params: { p_phone: phone },
+      report: true, read: 'league_report_subscribed', remove: 'league_report_unsubscribe' };
+  }
+
   function bench(gameId, phone) {
     if (!gameId || typeof phone !== 'string' || !phone.trim()) return null;
     return {
@@ -55,7 +61,7 @@ window.LeaguePush = (() => {
       const sub = await current(true);
       if (!sub) return 'off';
       const enabled = game
-        ? await rpc(db, game.prefix + 'enabled', { ...game.params, p_endpoint: sub.endpoint })
+        ? await rpc(db, game.read || game.prefix + 'enabled', { ...game.params, p_endpoint: sub.endpoint })
         : await rpc(db, 'admin_push_enabled', { p_endpoint: sub.endpoint });
       if (game && typeof enabled !== 'boolean') return 'error';
       return enabled === true ? 'on' : 'off';
@@ -93,17 +99,17 @@ window.LeaguePush = (() => {
   }
 
   // An existing push subscription may outlive the worker that first created it.
-  // Only prepare a drill once the active worker can acknowledge its display.
-  async function supportsDrill(registration) {
+  // Check for the specific feature before saving a subscription.
+  async function supportsFeature(registration, report) {
     const worker = registration.active;
     if (worker?.state !== 'activated' || !window.MessageChannel) return false;
     const channel = new window.MessageChannel();
     try {
       return await bounded(new Promise(resolve => {
         channel.port1.onmessage = event => resolve(
-          event.data === 'league-push-receipt-v1' && registration.active === worker
+          event.data === (report ? 'league-push-report-v1' : 'league-push-receipt-v1') && registration.active === worker
         );
-        worker.postMessage({ type: 'league-push-capabilities' }, [channel.port2]);
+        worker.postMessage({ type: 'league-push-capabilities', ...(report ? {feature:'report'} : {}) }, [channel.port2]);
       }), 1200);
     } catch {
       return false;
@@ -113,14 +119,14 @@ window.LeaguePush = (() => {
     }
   }
 
-  async function readyForDrill(registration) {
-    if (await supportsDrill(registration)) return true;
+  async function workerReady(registration, report) {
+    if (await supportsFeature(registration, report)) return true;
     try { await bounded(registration.update(), 5000); }
     catch { /* register() may have started the update already. Recheck the live worker. */ }
     const until = Date.now() + 6000;
     do {
       const active = registration.active;
-      if (await supportsDrill(registration)) return true;
+      if (await supportsFeature(registration, report)) return true;
       if (!registration.installing && !registration.waiting && registration.active === active &&
           active?.state !== 'activating') return false;
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -174,9 +180,9 @@ window.LeaguePush = (() => {
       try {
         await bounded(sw.register('/admin-push-sw.js', { scope: '/' }), 12000);
         registration = await bounded(sw.ready, 15000);
-        if (drill && !await readyForDrill(registration)) return 'worker';
+        if ((drill || game?.report) && !await workerReady(registration, game?.report)) return 'worker';
       } catch {
-        return drill ? 'worker' : 'error';
+        return drill || game?.report ? 'worker' : 'error';
       }
       const { pushManager } = registration;
       let sub = await bounded(pushManager.getSubscription(), 10000);
@@ -230,7 +236,7 @@ window.LeaguePush = (() => {
     try {
       const sub = await current();
       if (!sub) return 'off';
-      const removed = await rpc(db, game.prefix + 'cancel', { ...game.params, p_endpoint: sub.endpoint });
+      const removed = await rpc(db, game.remove || game.prefix + 'cancel', { ...game.params, p_endpoint: sub.endpoint });
       return removed === true ? 'off' : 'error';
     } catch {
       return 'error';
@@ -257,5 +263,24 @@ window.LeaguePush = (() => {
     return toggleGameAlert(db, bench(gameId, phone), state);
   }
 
-  return { status, toggle, disconnect, toggleReminder, benchStatus, toggleBench, prepareTest };
+  function reportStatus(db, phone) {
+    const game = reports(phone);
+    return game ? readStatus(db, game) : Promise.resolve('error');
+  }
+
+  function toggleReport(db, phone, state) {
+    return toggleGameAlert(db, reports(phone), state);
+  }
+
+  async function disconnectReport(db, phone) {
+    const game = reports(phone);
+    if (!game) return 'off';
+    // A player switch may coincide with the notification permission prompt.
+    const pending = gameWrites.get(game.key);
+    if (pending) await pending;
+    return cancelGameAlert(db, game);
+  }
+
+  return { status, toggle, disconnect, toggleReminder, benchStatus, toggleBench, prepareTest,
+    reportStatus, toggleReport, disconnectReport };
 })();

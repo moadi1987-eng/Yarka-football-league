@@ -36,6 +36,13 @@
   };
 
   window.LeagueProfilePanel=function LeagueProfilePanel({db,id,isAdmin,phone,onChange,onBack,onGame,onRate,onSignOut,showToast}){
+    const [reportGame]=useState(()=>{
+      if(isAdmin || !window.location?.search)return null;
+      const params=new URLSearchParams(window.location.search);
+      const target=params.get('report');
+      return params.get('profile')==='1' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(target||'')
+        ?target.toLowerCase():null;
+    });
     const [profile,setProfile]=useState(null);
     const [mode,setMode]=useState('loading');
     const [rev,retry]=useState(0);
@@ -73,7 +80,7 @@
         }
       }
       load();
-      const refresh=()=>{if(!document.hidden)load()};
+      const refresh=()=>{if(!document.hidden)load(!isAdmin)};
       window.addEventListener('focus',refresh);
       document.addEventListener('visibilitychange',refresh);
       const timer=setInterval(()=>{
@@ -149,6 +156,8 @@
       mode==='denied'?h('p',{role:'alert'},isAdmin?'אין הרשאה לפרופיל הזה.':'יש להיכנס עם מספר הטלפון של שחקן מאושר.'):
       mode==='failed'?h('div',{role:'alert'},'לא הצלחנו לטעון את הפרופיל.',action('נסו שוב',()=>retry(n=>n+1))):
         h(window.LeaguePlayerProfile,{profile,isAdmin,onBack,onRate,onGame,showToast,onSave:save,onSaveReport:saveReport,
+          reportGame,reportReminder:!isAdmin && profile.id===id && phone && window.LeagueReportReminder
+            ? h(window.LeagueReportReminder,{db,phone}) : null,
           onPreferences:!isAdmin&&profile.id===id&&phone?preferences:null,
           onPreferenceMatch:!isAdmin&&profile.id===id&&phone?preferenceMatch:null}),
       !isAdmin&&action('החלפת שחקן',onSignOut));

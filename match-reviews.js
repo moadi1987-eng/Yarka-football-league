@@ -25,23 +25,26 @@
     }
   }
 
-  function useManagerList(db,rpc,gameId) {
+  function useManagerList(db,rpc,gameId,lineupVersion) {
     const [result,setResult]=useState(null);
     const version=useRef(0);
+    const published=useRef(lineupVersion);
     const refresh=useCallback(async()=>{
       if(document.hidden)return;
       const seq=++version.current;
+      const lineup=published.current;
       let timer,active=true;
       try {
         const rows=await Promise.race([readReviews(db,rpc,gameId,()=>active && seq===version.current),new Promise((_,reject)=>{
           timer=setTimeout(()=>reject(new Error('timeout')),12000);
         })]);
-        if(seq===version.current)setResult(rows);
+        if(seq===version.current)setResult({rows,lineup});
       } catch {
-        if(seq===version.current)setResult(false);
+        if(seq===version.current)setResult({rows:false,lineup});
       } finally {active=false;clearTimeout(timer);}
     },[db,rpc,gameId]);
     useEffect(()=>{
+      published.current=lineupVersion;
       refresh();
       const timer=setInterval(refresh,45000);
       window.addEventListener('focus',refresh);
@@ -54,8 +57,8 @@
         window.removeEventListener('online',refresh);
         document.removeEventListener('visibilitychange',refresh);
       };
-    },[refresh]);
-    return [result,refresh];
+    },[refresh,lineupVersion]);
+    return [result?.rows,refresh,result?.lineup!==lineupVersion];
   }
 
   const metrics=[['goals','שערים'],['assists','בישולים'],['saves','הצלות']];
@@ -185,14 +188,14 @@
     return h(ReviewPanel,{...props,key:props.gameId??'all'});
   };
 
-  function ReviewPanel({db,gameId,openByDefault=false,onSummary,onPlayer,onApprove,showToast}) {
-    const [rows,refresh]=useManagerList(db,'admin_match_win_review',gameId);
+  function ReviewPanel({db,gameId,lineupVersion,openByDefault=false,onSummary,onPlayer,onApprove,showToast}) {
+    const [rows,refresh,stale]=useManagerList(db,'admin_match_win_review',gameId,lineupVersion);
     const [open,setOpen]=useState(openByDefault);
     const [saving,setSaving]=useState(null);
     const [error,setError]=useState('');
     const working=useRef(false);
     const id=window.React.useId();
-    const ready=Array.isArray(rows);
+    const ready=!stale && Array.isArray(rows);
     const count=ready?rows.filter(pending).length:0;
     useEffect(()=>{
       if(!onSummary)return;
@@ -261,7 +264,9 @@
             :rows===false?'טעינת הדיווחים נכשלה.':'טוען דיווחים…'),
           h('button',{type:'button',disabled:!!saving,onClick:refresh},'רענון')),
         error&&h('p',{role:'alert'},error),
-        ready&&open&&byGame(rows).map((game,i)=>h(GameReview,{key:game[0].game_id,rows:game,
-          initialOpen:i===0,actions:{saving,approve,assign,onPlayer,db,source:rows}}))));
+        // Keep the expanded matches while withholding the old teams until the
+        // server returns actual assignments, including manual overrides.
+        h('div',{hidden:stale},Array.isArray(rows)&&open&&byGame(rows).map((game,i)=>h(GameReview,{key:game[0].game_id,rows:game,
+          initialOpen:i===0,actions:{saving,approve,assign,onPlayer,db,source:rows}})))));
   }
 })();

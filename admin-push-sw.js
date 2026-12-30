@@ -10,6 +10,7 @@ const messages = new Map([
   ['promotion', '⚽ שחקן עלה מהספסל לסגל. לחצו להכנת הודעה אישית בוואטסאפ.'],
   ['bench', '⚽ התפנה מקום ונכנסת לסגל! לחצו לאישור הגעה למשחק.'],
   ['opening', '⚽ ההרשמה נפתחה! לחצו להכנת הודעה לקבוצה בוואטסאפ.'],
+  ['report', '⚽ המשחק הסתיים! אם שיחקתם, עדכנו שערים, בישולים, הצלות וניצחונות עד 24 שעות מסיום המשחק.'],
   ['reminder', '⚽ ההרשמה למשחק נפתחה! לחצו להרשמה']
 ]);
 
@@ -17,6 +18,7 @@ const actions = new Map([
   ['confirmation_due', { action: 'review-roster', title: 'בדיקת הסגל' }],
   ['attendance_due', { action: 'mark-attendance', title: 'סימון נוכחות' }],
   ['opening', { action: 'share-opening', title: 'הכנת הודעה לוואטסאפ' }],
+  ['report', { action: 'report-match', title: 'דיווח נתוני משחק' }],
   ['promotion', { action: 'share-promotion', title: 'הכנת הודעה לוואטסאפ' }],
   ['bench', { action: 'review-place', title: 'לאישור הגעה' }]
 ]);
@@ -42,7 +44,7 @@ self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 
 self.addEventListener('message', event => {
   if (event.data?.type === 'league-push-capabilities') {
-    event.ports?.[0]?.postMessage('league-push-receipt-v1');
+    event.ports?.[0]?.postMessage(event.data.feature === 'report' ? 'league-push-report-v1' : 'league-push-receipt-v1');
   }
 });
 
@@ -97,7 +99,7 @@ self.addEventListener('push', event => {
   if (!validId(alert?.id) || !messages.has(alert.kind)) return;
   const { id, kind } = alert;
   const action = actions.get(kind);
-  const tag = kind === 'bench' ? 'bench' : kind === 'reminder' ? 'reminder' : 'alert';
+  const tag = ['bench', 'reminder', 'report'].includes(kind) ? kind : 'alert';
   const receipt = kind === 'promotion' && alert.test === true && validId(alert.receipt) ? alert.receipt : null;
   event.waitUntil(deliver({
     body: kind === 'opening' && alert.test === true
@@ -109,15 +111,17 @@ self.addEventListener('push', event => {
     dir: 'rtl', lang: 'he',
     icon: '/league-icon.png',
     tag: 'league-' + tag + '-' + id,
-    data: kind === 'reminder' || kind === 'bench' || kind === 'promotion' ? { id, kind } : { id }
+    data: tag !== 'alert' || kind === 'promotion' ? { id, kind } : { id }
   }, receipt));
 });
 
 async function openNotification(id, kind) {
   const root = self.location.origin + '/';
-  const target = root + (kind === 'reminder' || kind === 'bench' ? '?game=' : '?alert=') + id;
-  // Recheck the live roster and confirmation even if the exact link is already open.
-  const refresh = kind === 'bench' || kind === 'promotion';
+  const query = kind === 'report' ? '?profile=1&report='
+    : kind === 'reminder' || kind === 'bench' ? '?game=' : '?alert=';
+  const target = root + query + id;
+  // Recheck eligibility and deadlines even if the exact link is already open.
+  const refresh = kind === 'bench' || kind === 'promotion' || kind === 'report';
   const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }).catch(() => []);
   const tab = windows.find(w => w.url === target) || windows.find(w => w.url === root && w.navigate);
   if (tab) {
@@ -134,7 +138,7 @@ async function openNotification(id, kind) {
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   const { id, kind } = event.notification.data || {};
-  if (validId(id) && [undefined, 'reminder', 'bench', 'promotion'].includes(kind)) {
+  if (validId(id) && [undefined, 'reminder', 'bench', 'promotion', 'report'].includes(kind)) {
     event.waitUntil(openNotification(id, kind));
   }
 });

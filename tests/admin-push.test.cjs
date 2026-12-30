@@ -240,6 +240,97 @@ test('bench opt-in requests permission only on click, binds to one player and ga
   assert.equal(d.subscribed(), true);
 });
 
+test('post-game reminders prompt only on a click and save the phone without a game or manager credential', async () => {
+  const d = device(), phone = '0501234567';
+  const registration = await d.window.navigator.serviceWorker.ready;
+  registration.active = worker().active;
+  const calls = [];
+  const db = { async rpc(name, args) {
+    calls.push([name, structuredClone(args)]);
+    return { data: name === 'league_reminder_key' ? key.toString('base64url') : true };
+  }};
+  assert.equal(await d.api.reportStatus(db, phone), 'off');
+  assert.equal(await d.api.toggleReport(db, '', 'off'), 'error');
+  assert.equal(await d.api.toggleReport(db, phone, 'busy'), 'error');
+  assert.deepEqual(d.log, []);
+  assert.deepEqual(calls, []);
+  const enabling = d.api.toggleReport(db, phone, 'off');
+  assert.deepEqual(d.log, ['request']);
+  assert.deepEqual(await Promise.all([enabling, d.api.toggleReport(db, phone, 'off')]), ['on', 'on']);
+  assert.equal(await d.api.reportStatus(db, phone), 'on');
+  assert.equal(await d.api.toggleReport(db, phone, 'on'), 'off');
+  assert.deepEqual(calls, [
+    ['league_reminder_key', undefined],
+    ['league_report_subscribe', { p_phone: phone, p_subscription: json }],
+    ['league_report_subscribed', { p_phone: phone, p_endpoint: endpoint }],
+    ['league_report_unsubscribe', { p_phone: phone, p_endpoint: endpoint }]
+  ]);
+  assert.deepEqual(d.log, ['request', 'register', 'subscribe']);
+  assert.equal(d.subscribed(), true);
+});
+
+test('report status and player disconnect use only the selected phone and keep the shared device alive', async () => {
+  const d = device({ permission: 'granted', subscribed: true });
+  const calls = [], phone = '0501234567', other = '0501234568';
+  const db = { async rpc(name, args) {
+    calls.push([name, structuredClone(args)]);
+    return { data: args.p_phone === phone };
+  }};
+  assert.equal(await d.api.reportStatus(db, other), 'off');
+  assert.equal(await d.api.reportStatus(db, phone), 'on');
+  assert.equal(await d.api.disconnectReport(db, phone), 'off');
+  assert.deepEqual(calls, [
+    ['league_report_subscribed', { p_phone: other, p_endpoint: endpoint }],
+    ['league_report_subscribed', { p_phone: phone, p_endpoint: endpoint }],
+    ['league_report_unsubscribe', { p_phone: phone, p_endpoint: endpoint }]
+  ]);
+  assert.deepEqual(d.log, []);
+  assert.ok(d.subscribed());
+});
+
+test('report subscriptions require a worker that recognizes the report link before saving', async () => {
+  const d = device({ permission: 'granted', subscribed: true }), phone = '0501234567';
+  const registration = await d.window.navigator.serviceWorker.ready;
+  const calls = [], handshakes = [];
+  registration.active = { state: 'activated', postMessage(data, [port]) {
+    handshakes.push(structuredClone(data));
+    port.postMessage('league-push-receipt-v1');
+  }};
+  registration.update = async () => { throw Error('Offline'); };
+  const db = { async rpc(name) {
+    calls.push(name);
+    return { data: name === 'league_reminder_key' ? key.toString('base64url') : true };
+  }};
+  assert.equal(await d.api.toggleReport(db, phone, 'off'), 'worker');
+  assert.deepEqual(handshakes[0], { type: 'league-push-capabilities', feature: 'report' });
+  assert.ok(!calls.includes('league_report_subscribe'));
+  registration.update = async () => { registration.active = worker().active; };
+  assert.equal(await d.api.toggleReport(db, phone, 'off'), 'on');
+  assert.equal(calls.filter(name => name === 'league_report_subscribe').length, 1);
+  assert.ok(d.subscribed());
+  assert.ok(!d.log.some(action => ['request', 'subscribe', 'unsubscribe'].includes(action)));
+});
+
+test('rejected, unavailable and invalid report subscriptions never disable other notifications', async () => {
+  const phone = '0501234567';
+  for (const [answer, expected] of [['denied','denied'],['default','off']]) {
+    const d = device({ answer });
+    assert.equal(await d.api.toggleReport(d.db, phone, 'off'), expected);
+    assert.deepEqual(d.log, ['request']);
+  }
+  for (const failure of [{ data: null }, { error: { message: 'Offline' } }]) {
+    const d = device({ subscribed: true, permission: 'granted' });
+    (await d.window.navigator.serviceWorker.ready).active = worker().active;
+    const db = { async rpc(name) {
+      return name === 'league_reminder_key' ? { data: key.toString('base64url') } : failure;
+    }};
+    assert.equal(await d.api.reportStatus(db, phone), 'error');
+    for (const state of ['on', 'off']) assert.equal(await d.api.toggleReport(db, phone, state), 'error');
+    assert.ok(d.subscribed());
+    assert.ok(!d.log.includes('unsubscribe'));
+  }
+});
+
 test('manager logout during bench enrollment cannot revoke that player subscription', async () => {
   const d = device({ subscribed: true, permission: 'granted' });
   const started = Promise.withResolvers(), resume = Promise.withResolvers();
@@ -413,6 +504,39 @@ test('a reminder uses only a validated same-origin game link and its fixed Hebre
   assert.deepEqual(w.opened, [origin + '/?game=' + id]);
 });
 
+test('the reporting worker advertises support while preserving the manager test handshake', () => {
+  const w = worker(), replies = [];
+  for (const feature of [undefined, 'report']) {
+    w.active.postMessage({ type: 'league-push-capabilities', feature }, [{ postMessage: data => replies.push(data) }]);
+  }
+  assert.deepEqual(replies, ['league-push-receipt-v1', 'league-push-report-v1']);
+});
+
+test('report notifications keep private details out and open the matching profile with or without actions', async () => {
+  for (const maxActions of [0, 2]) {
+    const w = worker([], maxActions);
+    for (const kind of ['reminder', 'bench', 'report']) {
+      await w.push(JSON.stringify({ kind, id, phone: 'private', body: 'private', url: 'https://evil.test',
+        activity: 'replacement', test: true, receipt: id }));
+    }
+    assert.equal(w.notices.length, 3);
+    const { options } = w.notices.at(-1);
+    assert.equal(options.tag, 'league-report-' + id);
+    assert.equal(new Set(w.notices.map(n => n.options.tag)).size, 3);
+    assert.match(options.body, /המשחק הסתיים.*אם שיחקתם.*שערים.*בישולים.*הצלות.*ניצחונות.*24 שעות/);
+    assert.doesNotMatch(JSON.stringify(options), /private|evil|וואטסאפ/);
+    assert.deepEqual(structuredClone(options.data), { id, kind: 'report' });
+    assert.deepEqual(structuredClone(options.actions), maxActions
+      ? [{ action: 'report-match', title: 'דיווח נתוני משחק' }] : undefined);
+    await w.click(options.data);
+    await w.click({ id: id + '&admin=1', kind: 'report' });
+    await w.push(JSON.stringify({ id: id + '#bad', kind: 'report' }));
+    assert.equal(w.notices.length, 3);
+    assert.deepEqual(w.opened, [origin + '/?profile=1&report=' + id]);
+    assert.deepEqual(w.requests, []);
+  }
+});
+
 test('malformed push payloads and forged notification IDs cannot open links', async () => {
   const w = worker();
   for (const payload of ['bad', 'null', JSON.stringify({ id, kind: 'constructor' }),
@@ -528,8 +652,9 @@ test('bench and promotion pushes only open the correct local review page, with o
   }
 });
 
-test('a promotion reopens a stale game or admin alert to check current status before responding', async () => {
-  for (const [kind, url] of [['bench', origin + '/?game=' + id], ['promotion', target]]) {
+test('a promotion or report reopens a stale page to check current status before responding', async () => {
+  for (const [kind, url] of [['bench', origin + '/?game=' + id], ['promotion', target],
+    ['report', origin + '/?profile=1&report=' + id]]) {
     const visits = [];
     const tab = { url, navigate: async next => { visits.push(next); return tab; }, focus: async () => visits.push('focus') };
     const w = worker([tab]);

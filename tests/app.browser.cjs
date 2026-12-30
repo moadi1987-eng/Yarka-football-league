@@ -19,6 +19,14 @@ auth:{getSession:async()=>getSession(),onAuthStateChange(cb){state.userEvent=cb;
 channel:()=>({on(ev,f,cb){state.callbacks[f.table]=cb;return this},subscribe(){return this}}),removeChannel(){},
 from(table){let action='',args;return {select(){return this},eq(){return this},is(){return this},single(){return this},order(){return this},limit(){return this},gte(){return this},in(){return this},lte(){return this},range(){return this},update(x){action='update';args=x;return this},then(res){if(action==='update'){state.updates.push({table,num:args.teams?.map(t=>t.players.length)});Object.assign(db[table][0],args)}return Promise.resolve({data:JSON.parse(JSON.stringify(db[table])),error:null}).then(res)}}},
 async rpc(name,args){
+ if(name==='league_reminder_key')return {data:btoa(String.fromCharCode(4)+'x'.repeat(64)).replace(/=/g,'')};
+ if(['league_report_subscribed','league_report_subscribe','league_report_unsubscribe'].includes(name)){
+   if(args.p_phone!=='0501234567'||(args.p_endpoint||args.p_subscription?.endpoint)!=='https://fcm.googleapis.com/mock')return {error:{code:'42501'}};
+   if(name==='league_report_subscribed')return {data:sessionStorage.getItem('mock-report')==='enabled'};
+   if(name==='league_report_subscribe')sessionStorage.setItem('mock-report','enabled');
+   else sessionStorage.removeItem('mock-report');
+   return {data:true};
+ }
  if(name==='league_next_match'){
    state.matchCalls=(state.matchCalls||0)+1;
    if(state.noMatchData)return {error:{message:'Lost connection'}};
@@ -119,6 +127,7 @@ async rpc(name,args){
  }
  if(name==='admin_match_win_review'){
    if(!state.admin)return {error:{code:'42501'}};
+   state.reviewReads=(state.reviewReads||0)+1;
    if(state.reviewRows)return {data:structuredClone(state.reviewRows)};
    const g=state.history?.[0];
    return {data:g?.report?[{player_id:state.member.id,full_name:state.member.full_name,...g,...g.report,
@@ -181,6 +190,7 @@ async rpc(name,args){
    if(!saved || !saved.can_restore || args.p_teams.head_id!==saved.head_id)return {error:{code:'40001'}};
    state.restore=args;
    g.teams=structuredClone(saved.teams);
+   state.afterLineup?.(g);
    return {data:true};
  }
  if(name==='admin_previous_lineup'||name==='admin_change_lineup'){
@@ -205,6 +215,7 @@ async rpc(name,args){
         p_action==='restore'&&same(previous,p_teams)&&fits(previous)))return {error:{code:'40001'}};
    if(current)history[p_game]=structuredClone(current);
    game.teams=structuredClone(p_teams);
+   state.afterLineup?.(game);
    (state.lineupChanges??=[]).push(p_action);
    return {data:true};
  }
@@ -1188,6 +1199,66 @@ test('a registered player can report at kickoff before attendance and the report
  assert.equal(await p.locator('.yfm-picker,.yfm-panes,.yl-reviews').count(),0);
 });
 
+test('report reminder opt-in follows the player across cards and disconnects on player switch',async t=>{
+ const [p,click]=await reloadPage(t);
+ await p.setViewportSize({width:320,height:850});
+ await p.addInitScript(()=>{
+   window.benchFixture=(s,db)=>{db.game_signups[0].player_id=s.member.id;};
+   const sub={endpoint:'https://fcm.googleapis.com/mock',toJSON(){return {endpoint:this.endpoint}}};
+   const registration={active:{state:'activated',postMessage(msg,ports){
+     if(msg.feature==='report')ports[0].postMessage('league-push-report-v1');
+   }},pushManager:{getSubscription:async()=>sub}};
+   const sw={register:async()=>registration,getRegistration:async()=>registration,ready:Promise.resolve(registration)};
+   Object.defineProperty(navigator,'serviceWorker',{value:sw});
+   const enabled=sessionStorage.getItem('mock-granted');
+   const mock={permission:enabled?'granted':'default',async requestPermission(){
+     sessionStorage.setItem('mock-granted','once');this.permission='granted';return 'granted';
+   }};
+   Object.defineProperty(window,'Notification',{value:mock});
+ });
+ await p.goto(base+'?game='+mainId);
+ await p.locator('#player-phone-input').fill('0501234567');await click(/המשך/);
+ const off=p.getByRole('button',{name:'תזכורת לדיווח בסיום המשחק',exact:true});
+ const on=p.getByRole('button',{name:'ביטול תזכורות לדיווח',exact:true});
+ await off.waitFor();
+ assert.equal(await p.evaluate(()=>sessionStorage.getItem('mock-granted')),null);
+ await off.click();await on.waitFor();
+ assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ assert.equal(await p.evaluate(()=>sessionStorage.getItem('mock-report')),'enabled');
+ await p.goto(base+'?profile=1');await on.waitFor();
+ await on.click();await off.waitFor();
+ assert.equal(await p.evaluate(()=>sessionStorage.getItem('mock-report')),null);
+ await off.click();await on.waitFor();
+ await click(/החלפת שחקן/);await p.locator('#player-phone-input').waitFor();
+ await p.waitForFunction(()=>!sessionStorage.getItem('mock-report'));
+});
+
+test('report reminder link after login opens only the matching editable game, without submitting',async t=>{
+ const [p,click]=await reloadPage(t);
+ await p.addInitScript(id=>{
+   window.benchFixture=s=>{
+     const g={game_date:'2026-12-26',start_time:'08:00',end_time:'10:00',state:'registered',started:true,report:null,
+       can_report:true,report_server_now:'2026-12-26T10:00:01Z',report_opens_at:'2026-12-26T06:00:00Z',report_closes_at:'2026-12-27T08:00:00Z'};
+     s.history=[{...g,game_id:'newer',start_time:'09:00'},{...g,game_id:id}];
+   };
+ },mainId);
+ await p.goto(base+'?profile=1&report='+mainId);
+ await p.locator('#player-phone-input').fill('0501234567');await click(/המשך/);
+ const form=p.locator('.yfp-report-form');
+ await form.waitFor();assert.equal(await form.count(),1);
+ assert.match(await form.locator('xpath=ancestor::li').innerText(),/08:00/);
+ assert.equal(await p.evaluate(()=>!!scenario.lastSave),false);
+ await click(/^הוספת שער$/);await click(/^הוספת ניצחון$/);await click(/^שמירת דיווח$/);
+ await p.getByText('ממתין לאישור',{exact:true}).first().waitFor();
+ assert.equal(await p.evaluate(()=>scenario.lastSave.p_game),mainId);
+ await click(/^חזרה$/);
+ assert.equal(new URL(p.url()).searchParams.has('report'),false);
+ await p.goto(base+'?profile=1&report=11111111-1111-4111-8111-111111111112');
+ await p.getByText(/המשחק מהתזכורת אינו פתוח/).waitFor();
+ assert.equal(await form.count(),0);
+ assert.equal(await p.evaluate(()=>!!scenario.lastSave),false);
+});
+
 test('check-in reminders open the correct manager section and never carry manager permissions to a new tab',async t=>{
  const [p]=await reloadPage(t,true);
  await p.waitForFunction(()=>!!scenario.callbacks.admin_alerts);
@@ -1491,6 +1562,77 @@ test('a manager can edit or restore a published lineup on a phone without redraw
  assert.equal(await p.evaluate(()=>scenario.lineupChoices),undefined);
  assert.equal(await card.locator('.yfm-reserves li').count(),2);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+});
+
+for(const focused of [true,false])test('published lineup changes refresh '+(focused?'focused':'global')+' reports without waiting for polling',async t=>{
+ const [p,click]=await reloadPage(t,true);
+ await p.clock.setFixedTime(new Date('2026-12-26T13:00:00Z'));
+ await p.evaluate(()=>{
+   const g=testdb.games[0],players=testdb.players.slice(0,12);
+   testdb.games=[g];
+   Object.assign(g,{game_date:'2026-12-26',start_time:'08:00',end_time:'10:00',status:'closed',
+     teams:['א׳','ב׳','ג׳'].map((letter,i)=>({name:'קבוצה '+letter,
+       players:players.slice(4*i,4*i+4).map(p=>({id:p.id,name:p.full_name})),...(i===1?{}:{opens_match:true})}))});
+   scenario.tasks=[{...g,drawn:true,opened:true,closed:true,started:true,ended:true,expired:true,
+     roster:12,unmarked:0,present:12,unassigned:0,pending:0,reported:1}];
+   scenario.reviewRows=players.map((r,i)=>({
+     player_id:r.id,full_name:r.full_name,game_id:g.id,game_date:g.game_date,start_time:g.start_time,
+     team_no:i===11?1:Math.floor(i/4)+1,team_count:3,conflict:false,snapshot:'before',
+     goals:i===0?1:null,assists:i===0?0:null,wins:i===0?1:null,saves:i===0?0:null,
+     revision:i===0?1:null,approved:i===0?true:null
+   }));
+   const category={total:0,best:0,leaders:[]};
+   scenario.digest={game_date:g.game_date,start_time:g.start_time,present:12,unmarked:0,unassigned:0,pending:0,approved:1,
+     stats:{goals:{total:1,best:1,leaders:['שחקן 1']},assists:category,saves:category},wins:[1,null,null]};
+   // Simulate only the state returned by the server after committing the lineup.
+   scenario.afterLineup=game=>{
+     for(const row of scenario.reviewRows){
+       if(row.player_id!=='p11')row.team_no=game.teams.findIndex(t=>t.players.some(m=>m.id===row.player_id))+1;
+       row.snapshot='after-'+game.teams[0].players[0].id;
+     }
+     Object.assign(scenario.reviewRows[0],{approved:false,revision:scenario.reviewRows[0].revision+1});
+     scenario.tasks[0].pending=1;
+     Object.assign(scenario.digest,{approved:0,pending:1,wins:[null,null,null]});
+   };
+ });
+ await click(/ניהול$/);
+ if(focused){await click(/^ניהול משחק$/);await click(/^דיווחים$/);}
+ else {await click(/כל המשחקים והוספת משחק/);await click(/דיווחי משחק לאישור/);}
+ const reviews=p.locator('.yl-reviews'),card=p.locator('#game-'+mainId),dialog=p.locator('.yfm-dialog');
+ const player=(team,n)=>reviews.locator('.yl-review-team[data-team="'+team+'"]').getByText('שחקן '+n,{exact:true});
+ const button=(root,name)=>root.getByRole('button',{name,exact:true});
+ await player(1,1).waitFor();await player(2,5).waitFor();
+ await reviews.locator('.yl-audit').waitFor();
+ if(focused){
+   await click(/^קבוצות$/);
+   await card.locator('.yt-progress').getByText('100%',{exact:true}).waitFor();
+   await click(/סיכום המשחק לוואטסאפ/);await p.locator('.ymd textarea').waitFor();
+ }else{
+   await p.locator('.league-past > summary').click();
+   await card.locator('summary').first().click();
+ }
+ const reads=await p.evaluate(()=>scenario.reviewReads);
+ await button(card,'עריכת חלוקה').click();
+ await dialog.getByText('שחקן 1',{exact:true}).click();
+ await dialog.getByText('שחקן 5',{exact:true}).click();
+ assert.equal(await p.evaluate(()=>scenario.reviewReads),reads);
+ assert.equal(await player(1,1).count(),1);
+ await button(dialog,'שמירת השינויים').click();await dialog.waitFor({state:'hidden'});
+ if(focused){
+   await card.locator('.yfm-report-count').filter({hasText:/ממתינים לאישור 1/}).waitFor();
+   await card.locator('.yt-progress').getByText('80%',{exact:true}).waitFor();
+   await p.locator('.ymd').getByText(/עדיין אין דיווחים מאושרים/).waitFor();
+   await click(/^דיווחים$/);
+ }
+ await player(2,1).waitFor();await player(1,5).waitFor();await player(1,12).waitFor();
+ await reviews.getByText('ממתין לאישור',{exact:true}).waitFor();
+ assert.equal(await player(1,1).count(),0);
+ if(focused)await click(/^קבוצות$/);
+ await button(card,'שחזור החלוקה האחרונה').click();
+ await button(dialog,'אישור השחזור').click();await dialog.waitFor({state:'hidden'});
+ if(focused)await click(/^דיווחים$/);
+ await player(1,1).waitFor();await player(2,5).waitFor();await player(1,12).waitFor();
+ assert.deepEqual(await p.evaluate(()=>scenario.lineupChanges),['edit','restore']);
 });
 
 test('manager task completion persists across reload, reopens on demand and leaves match data alone',async t=>{

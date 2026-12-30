@@ -578,8 +578,8 @@
         h('button', { type: 'button', onClick: close, disabled: saving, className: 'yfp-action' }, 'ביטול')));
   }
 
-  function GameReport({ game, isAdmin, onSaveReport, access }) {
-    const [open, setOpen] = useState(false);
+  function GameReport({ game, isAdmin, onSaveReport, access, requested }) {
+    const [open, setOpen] = useState(!!requested && !isAdmin && !game.report && !!access.editable);
     const trigger = useRef(null);
     const focus = useRef(false);
     window.React.useLayoutEffect(() => {
@@ -633,13 +633,14 @@
       onGame && icon('open'));
   }
 
-  function Games({ title, games, onGame, isAdmin, onSaveReport, historyId, windows, activeReports }) {
+  function Games({ title, games, onGame, isAdmin, onSaveReport, historyId, windows, activeReports, reportGame }) {
     const [expanded,setExpanded] = window.LeagueResume ? window.LeagueResume.useState('profile.'+title,false) : useState(false);
     return h('section', { className: 'yfp-card yfp-games' + (activeReports ? ' yfp-open-reports' : '') },
       h('h3', historyId ? { id: historyId, tabIndex: -1 } : null, title, ' ', h('span', { className: 'yfp-info' }, '(' + games.length + ')')),
       games.length ? h('ul', null, (expanded ? games : games.slice(0, 5)).map(game =>
         h('li', { key: game.game_id }, h(Game, { game, onGame, isAdmin }),
-          windows?.has(game) && h(GameReport, { game, isAdmin, onSaveReport, access: windows.get(game) }))))
+          windows?.has(game) && h(GameReport, { game, isAdmin, onSaveReport, access: windows.get(game),
+            requested: activeReports && game.game_id===reportGame }))))
         : h('p', { className: 'yfp-info' }, 'אין עדיין משחקים קודמים'),
       games.length > 5 && h('button', { type: 'button', className: 'yfp-action yfp-more',
         'aria-expanded': expanded, onClick: () => setExpanded(!expanded) },
@@ -662,6 +663,8 @@
     const past = games.filter(game => game.started).reverse();
     const windows = useReportWindows(past, isAdmin);
     const open = !isAdmin && onSaveReport ? past.filter(game => windows.get(game)?.editable) : [];
+    const requested = !isAdmin && props.reportGame && open.find(game => game.game_id===props.reportGame);
+    if (requested) open.unshift(...open.splice(open.indexOf(requested),1));
     const archive = open.length ? past.filter(game => !windows.get(game)?.editable) : past;
     const next = upcoming.find(game => game.state === 'registered' || game.state === 'waiting');
     const others = upcoming.filter(game => game !== next);
@@ -672,8 +675,12 @@
           h('button', { type: 'button', ref: edit, className: 'yfp-action yfp-accent',
             onClick: () => setEditing(true) }, icon('edit'), 'עריכת פרופיל')),
         h(Identity, { profile, isAdmin }),
+        !isAdmin && props.reportGame && !requested && h('p',{className:'yfp-info',role:'status'},
+          'המשחק מהתזכורת אינו פתוח לדיווח בפרופיל הזה. בדקו את מועד הסיום ואת השחקן שבחרתם.'),
+        requested?.report && h('p',{className:'yfp-info',role:'status'},'הדיווח למשחק הזה כבר התקבל.'),
         open.length > 0 && h(Games, { title: 'פתוח לדיווח', activeReports: true, games: open,
-          onGame, isAdmin, onSaveReport, historyId, windows }),
+          onGame, isAdmin, onSaveReport, historyId, windows, reportGame:props.reportGame }),
+        !isAdmin && profile.status==='approved' && props.reportReminder,
         !isAdmin && profile.status === 'approved' && props.onPreferences && h(Teammates, {
           onPreferences: props.onPreferences, onPreferenceMatch: props.onPreferenceMatch }),
         isAdmin && h(ManagerRating, { profile }),

@@ -57,6 +57,7 @@ window.LeagueResume = (() => {
       const url = new URL(location.href);
       const params = url.searchParams;
       if (game) params.set('game',game); else { params.delete('game'); params.delete('invite'); }
+      if (view !== 'profile') params.delete('report');
       for (const name of ['ratings','profile']) {
         if (view === name) params.set(name,'1'); else params.delete(name);
       }

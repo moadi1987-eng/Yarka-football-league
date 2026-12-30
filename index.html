@@ -2276,7 +2276,7 @@ __h("div", { className: "flex items-center gap-2" },
 showRatings && __h("span", { className: `font-num ${p.rated ? 'text-amber-300' : 'text-stone-500'}` }, window.LeagueBalance.formatRating(p.r)))))))));
 })));
 }
-const {GameCard, ManagedGamePicker, MatchManager, TeamSplitDialog, invitation, Share} = window.LeagueMatchUI({formatGameDate,buildTeamsShareText,TeamsView,TEAM_STYLES});
+const {GameCard, ManagedGamePicker, MatchManager, TeamSplitDialog, invitation, Share, lineupVersion} = window.LeagueMatchUI({formatGameDate,buildTeamsShareText,TeamsView,TEAM_STYLES});
 
 // Fetch the game in the authenticated hub. Never forward alert IDs or cached notification text.
 function OpeningInvite({game,roster,now,test}) {
@@ -2637,6 +2637,9 @@ if (data.status === 'approved') {
 return 'ok';
 }
 function signOut() {
+if(phone)window.LeaguePush?.disconnectReport?.(supabase,phone).then(result=>{
+ if(result==='error')showToast('לא ניתן לוודא שתזכורות הדיווח של השחקן הקודם נותקו מהמכשיר.','error');
+});
 setMe(null);
 setTab('games');
 setPhone('');
@@ -2925,7 +2928,8 @@ const management=()=>__h(React.Fragment,null,
  __h('button',{className:'league-progress-link',onClick:onProgress},'📊 מעקב דירוגים ושיתוף הקישור',' ←'),
  __h(window.LeaguePeerRatingShare,{db:supabase}),ranking()):__h(React.Fragment,null,
  __h('p',{className:'text-sm text-stone-300 mb-4'},'לשינוי שעת ההרשמה ולחלוקה לקבוצות, פתחו את ״ניהול המשחק״ בתאריך הרצוי.'),
- __h(window.LeagueMatchReviews,{db:supabase,onApprove:loadPlayersOnly,onPlayer:openPlayer,showToast}),
+ __h(window.LeagueMatchReviews,{db:supabase,onApprove:loadPlayersOnly,onPlayer:openPlayer,showToast,
+   lineupVersion:gameLists.map(({game})=>lineupVersion(game)).join('|')}),
  newGame(),upcoming.length===0 && blank('אין משחקים קרובים'),
  upcoming.length>2 && __h('button',{className:'league-muted','aria-expanded':more,onClick:()=>setMore(!more)},more?'הצג פחות':'הצג עוד '+(upcoming.length-2)+' משחקים עתידיים'),
  __h('div',{className:'space-y-4'},(more?upcoming:upcoming.slice(-2)).map(gameCard)),
@@ -2959,7 +2963,8 @@ return __h('div',{className:'max-w-2xl mx-auto px-4 py-8'},
  managing&&selectedGame&&selected&&alertKind==='promotion_test'?__h(window.LeagueBenchTest,{game:selected.game}):
  managing&&selectedGame?(selected?__h(React.Fragment,null,
   (alertKind==='opening'||alertKind==='opening_test')&&__h(OpeningInvite,{game:selected.game,roster:selected.roster,now,test:alertKind==='opening_test'}),
-  gameCard(selected),window.LeagueMatchDigest && __h(window.LeagueMatchDigest,{game:selected.game,db:supabase,now})):blank('המשחק אינו זמין')):managing?management():
+  gameCard(selected),window.LeagueMatchDigest && __h(window.LeagueMatchDigest,{game:selected.game,db:supabase,now,
+   lineupVersion:lineupVersion(selected.game)})):blank('המשחק אינו זמין')):managing?management():
  missingProfile(me)?null:
  ratingTab && me?.status==='approved'?__h('div',{className:'mt-6'},ranking(),__h('button',{className:'league-muted',onClick:ratingsOnly?onBack:()=>setTab('games')},selectedGame?'סיום וחזרה למשחק':'סיום הדירוג')):
  selectedGame?selected?me?.status==='approved' && __h('div',{className:'mt-4'},gameCard(selected),

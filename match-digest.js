@@ -144,15 +144,15 @@ window.LeagueMatchDigest = (() => {
       h('p',{role:'status'},busy?'בודק נתונים עדכניים…':message));
   }
 
-  function Panel({db,gameId}) {
+  function Panel({db,gameId,lineupVersion}) {
     const [open,setOpen]=window.React.useState(false);
     return h('section',{dir:'rtl',className:'ymd'},
       h('button',{type:'button',className:'ymd-title','aria-expanded':open,onClick:()=>setOpen(!open)},
         'סיכום המשחק לוואטסאפ',h('span',{'aria-hidden':true},open?'⌃':'⌄')),
-      open && h(Draft,{db,gameId}));
+      open && h(Draft,{key:lineupVersion,db,gameId}));
   }
-  return function LeagueMatchDigest({game,db,now=Date.now()}) {
+  return function LeagueMatchDigest({game,db,now=Date.now(),lineupVersion}) {
     return game?.id && !game.cancelled && !game.series_paused && now>=window.LeagueTime.ends(game)
-      ? h(Panel,{key:game.id,gameId:game.id,db}) : null;
+      ? h(Panel,{key:game.id,gameId:game.id,db,lineupVersion}) : null;
   };
 })();

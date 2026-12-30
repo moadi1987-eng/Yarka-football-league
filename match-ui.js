@@ -96,7 +96,7 @@ window.LeagueReminder = (() => {
     error: 'לא הצלחנו לבדוק אם התזכורת פעילה.'
   };
 
-  function ReminderControl({ db, gameId }) {
+  function ReminderControl({ db, gameId, phone }) {
     const { createElement: h, useState, useRef, useEffect } = window.React;
     const [state, setState] = useState('checking');
     const [busy, setBusy] = useState(false);
@@ -107,7 +107,7 @@ window.LeagueReminder = (() => {
     async function refresh() {
       if (saving.current || document.hidden) return;
       const version = ++revision.current;
-      const result = await window.LeaguePush.status(db, gameId);
+      const result = await (phone ? window.LeaguePush.reportStatus(db, phone) : window.LeaguePush.status(db, gameId));
       if (version === revision.current) {
         setState(result);
         setError('');
@@ -117,13 +117,15 @@ window.LeagueReminder = (() => {
     useEffect(() => {
       refresh();
       window.addEventListener('focus', refresh);
+      if (phone) window.addEventListener('league-report-reminder', refresh);
       document.addEventListener('visibilitychange', refresh);
       return () => {
         revision.current++;
         window.removeEventListener('focus', refresh);
+        window.removeEventListener('league-report-reminder', refresh);
         document.removeEventListener('visibilitychange', refresh);
       };
-    }, [db, gameId]);
+    }, [db, gameId, phone]);
 
     async function toggle() {
       if (saving.current) return;
@@ -136,25 +138,38 @@ window.LeagueReminder = (() => {
       revision.current++;
       setBusy(true);
       setError('');
-      const result = await window.LeaguePush.toggleReminder(db, gameId, state);
-      if (result === 'error') {
+      const result = await (phone ? window.LeaguePush.toggleReport(db, phone, state)
+        : window.LeaguePush.toggleReminder(db, gameId, state));
+      if (result === 'worker') {
+        setError('רכיב ההתראות עדיין לא התעדכן. רעננו את האתר ונסו שוב.');
+      } else if (result === 'error') {
         setError(state === 'on' ? 'ביטול התזכורת נכשל. נסו שוב.' : 'שמירת התזכורת נכשלה. נסו שוב.');
       } else {
         setState(result);
+        if (phone) window.dispatchEvent(new Event('league-report-reminder'));
       }
       saving.current = false;
       setBusy(false);
     }
 
-    const label = { on: 'ביטול התזכורת', off: 'תזכורת לפתיחת ההרשמה', error: 'ניסיון חוזר' }[state];
-    return h('div', { className: 'yfm-reminder', dir: 'rtl' },
+    const label = { on: phone ? 'ביטול תזכורות לדיווח' : 'ביטול התזכורת',
+      off: phone ? 'תזכורת לדיווח בסיום המשחק' : 'תזכורת לפתיחת ההרשמה', error: 'ניסיון חוזר' }[state];
+    const hint = phone && ({
+      off: 'הפעלה אחת במכשיר הזה לכל המשחקים שלך. נזכיר לך בסיום אם יש לך נתונים שטרם דיווחת.',
+      on: 'התזכורת פעילה במכשיר הזה לכל המשחקים שלך. אם כבר דיווחת, לא נשלח תזכורת.'
+    })[state];
+    return h('div', { className: 'yfm-reminder' + (phone ? ' yfm-report-reminder' : ''), dir: 'rtl' },
+      phone && !label && h('strong',null,'תזכורת לדיווח בסיום המשחק'),
       label && h('button', { type: 'button', onClick: toggle, disabled: busy, 'data-enabled': state === 'on' },
         h('svg', { width: 19, height: 19, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
           strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
           h('path', { d: 'M12 2v2M10 21a2.4 2.4 0 0 0 4 0M18 10a6 6 0 0 0-12 0c0 4-1 5-3 7h18c-2-2-3-3-3-7' })),
         busy ? 'מעדכן…' : label),
-      h('p', { role: error || state === 'error' ? 'alert' : 'status' }, error || hints[state]));
+      h('p', { role: error || state === 'error' ? 'alert' : 'status' }, error || hint || hints[state]));
   }
+
+  window.LeagueReportReminder = ({ db, phone }) => db && phone && window.LeaguePush?.reportStatus
+    ? window.React.createElement(ReminderControl, { key: phone, db, phone }) : null;
 
   return function LeagueReminder({ db, game, now }) {
     const { createElement: h, useState, useEffect } = window.React;
@@ -201,6 +216,10 @@ window.LeagueMatchUI = function (helpers) {
   const limit = time.capacity;
   const hours = game => [game.start_time, game.end_time].filter(Boolean).map(t => t.slice(0, 5)).join('–');
   const names = players => players.map(p => p.id).sort().join(',');
+  // Swaps leave the roster unchanged. Only persisted team membership matters,
+  // not a draft, a new object from a refetch, or the order within each side.
+  const lineupVersion = game => JSON.stringify([game.id,limit(game),
+    Array.isArray(game.teams) ? game.teams.map(t=>names(t.players || [])) : null]);
   const opening = game => formatGameDate(time.today(Date.parse(game.opens_at))) + ' בשעה ' + time.hm(game.opens_at);
   const action = (label, onClick, disabled, style = '') =>
     h('button', { type: 'button', className: 'yfm-btn ' + style, onClick, disabled }, label);
@@ -830,6 +849,7 @@ window.LeagueMatchUI = function (helpers) {
     const [reviews,setReviews]=useState(null);
     const [revision,setRevision]=useState(0);
     const [board,setBoard]=useState(false);
+    const published=lineupVersion(game);
     const key=JSON.stringify([game.id,started,names(roster),names(waitlist)]);
     const state=check?.key===key ? check.rows : null;
     const refresh=()=>setAttempt(v=>v+1);
@@ -868,7 +888,7 @@ window.LeagueMatchUI = function (helpers) {
     const sections=[['signup','הרשמה'],['roster','סגל'],['lineup','קבוצות'],['attendance','נוכחות'],['reports','דיווחים']];
     const active=sections.some(([id])=>id===pane) ? pane : 'signup';
     const dashboard=h(window.React.Fragment,null,
-      window.LeagueGameProgress && h(window.LeagueGameProgress,{gameId:game.id,db,revision,reviews,game,onPane:setPane}),
+      window.LeagueGameProgress && h(window.LeagueGameProgress,{gameId:game.id,db,revision:revision+':'+published,reviews,game,onPane:setPane}),
       h('div',{className:'yfm-metrics'},
         h(RegistrationProgress,{game,now}),
         state===false ? action('בדיקת האישורים נכשלה · ניסיון חוזר',refresh,false,'yfm-small')
@@ -893,7 +913,7 @@ window.LeagueMatchUI = function (helpers) {
         attendanceRows:started ? state : null,refresh}),
       !started && active==='reports' && h('p',{className:'league-offer'},'דיווחי השחקנים ייפתחו בשריקת הפתיחה.'),
       started && h('div',{hidden:active!=='reports'},h(window.LeagueMatchReviews,{
-        key:game.id+':'+revision,gameId:game.id,db,onApprove:props.onApprove,onPlayer:props.onOpenPlayer,
+        key:game.id+':'+revision,gameId:game.id,db,lineupVersion:published,onApprove:props.onApprove,onPlayer:props.onOpenPlayer,
         showToast:props.showToast,openByDefault:true,onSummary:setReviews
       }),window.LeagueRoundBoard && h('details',{className:'yrb-optional',onToggle:e=>setBoard(e.currentTarget.open)},
         h('summary',null,'תיעוד משחקונים ידני (רשות)'),
@@ -964,6 +984,8 @@ window.LeagueMatchUI = function (helpers) {
         : !isAdmin && open && h('div', { className: 'yfm-row yfm-rsvp' },
           action(full ? 'הצטרף לרשימת ההמתנה' : 'אני מגיע', () => onJoin(game), busy, 'yfm-primary'),
           action(meDeclined ? '✓ לא מגיע' : 'לא מגיע', () => onDecline(game), busy || meDeclined, meDeclined ? 'yfm-declined' : '')),
+      joined && !isPast && props.playerPhone && props.reminderDb &&
+        h(window.LeagueReportReminder, { db:props.reminderDb, phone:props.playerPhone }),
       !isAdmin && !joined && !open && meDeclined && h('p', { className: 'yfm-note' }, 'סימנת שלא תגיע'),
       joined && !place && onRate && h('button', { type: 'button', className: 'yfm-rate', onClick: () => onRate() },
         '★ דירוג שחקנים'),
@@ -1101,6 +1123,8 @@ window.LeagueMatchUI = function (helpers) {
           ? 'החלוקה שפורסמה תישאר באתר עד לשמירת השינויים.'
           : expected ? 'באישור השחזור החלוקה הזו תחליף את החלוקה הנוכחית. החלוקה הנוכחית תישמר לשחזור.'
           : 'באישור השחזור החלוקה הזו תפורסם שוב. סדר ההרשמה והספסל יישמרו.'),
+        !stale && Date.now()>=time.starts(game) && h('p',{className:'yfm-draft-note'},
+          'השמירה תעדכן את הקבוצות בדיווחים ותשמור על שיוכים ידניים. דיווחים מאושרים של שחקנים שיעברו קבוצה ימתינו לאישור מחדש.'),
         !restoring && !checking && !stale && h('p', { role: 'status', className: 'yfm-help' },
           selected ? 'בחרו שחקן מקבוצה אחרת להחלפה עם ' + selected.player.name : 'להחלפה ידנית בחרו שני שחקנים מקבוצות שונות.'),
         checking || (saved && stale) ? null : window.LeagueTeamPitch ? h(window.LeagueTeamPitch, { teams, teamStats:stats, isAdmin:true,
@@ -1135,5 +1159,5 @@ window.LeagueMatchUI = function (helpers) {
             save, cannotSave, 'yfm-primary'))));
   }
 
-  return { GameCard, ManagedGamePicker, MatchManager, TeamSplitDialog, invitation, Share };
+  return { GameCard, ManagedGamePicker, MatchManager, TeamSplitDialog, invitation, Share, lineupVersion };
 };
