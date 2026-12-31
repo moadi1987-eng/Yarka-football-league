@@ -1,5 +1,5 @@
 // Club administration is separate from the selected club's match management.
-// Public join links and short-lived private device links have separate flows.
+// Public links invite players. Manager devices are approved inside the app.
 (function(){
   'use strict';
   const {createElement:h,useState,useEffect,useRef}=window.React;
@@ -26,7 +26,7 @@
   function errorText(error){
     return ({
       42501:'אין לך הרשאה לפעולה הזו. יש לרענן את הדף.',
-      23505:'כבר קיים מינוי או קישור להפעלה. יש לרענן את הרשימה.',
+      23505:'כבר קיים מינוי. יש לרענן את הרשימה.',
       40001:'הנתונים השתנו. יש לרענן את הרשימה לפני ניסיון נוסף.',
       '22023':'יש לבדוק את פרטי הקבוצה או השחקן.'
     })[error?.code]||'לא התקבל אישור מהשרת. יש לרענן את הרשימה ולבדוק אם השינוי נשמר.';
@@ -90,101 +90,90 @@
           (club&&club.name===name.trim()&&club.logo===logo&&club.color===color)}),button('ביטול',cancel)));
   }
 
-  function whatsappPhone(input){
+  function internationalPhone(input){
     const digits=String(input||'').replace(/\D/g,'');
     if(!digits)return '';
     if(digits.startsWith('0'))return '972'+digits.slice(1);
     return digits.length===9?'972'+digits:digits;
   }
 
-  function PrivateInvitation({club,person,device}){
-    const phone=whatsappPhone(person.phone);
-    if(!device||!person.invite_id||person.player_id!==device.player_id||
-        whatsappPhone(device.phone)!==phone||Date.parse(device.expires_at)!==Date.parse(person.expires_at)||
-        Date.now()>=Date.parse(device.expires_at))return null;
-    const url=link(club)+'&manage=1#activate='+device.ticket;
-    const message=club.logo+' קישור אישי לניהול '+club.name+' בירכא ליג\n'+
-      'פתחו בטלפון והזינו את מספר הטלפון שלכם. הקישור חד־פעמי ובתוקף עד '+date(device.expires_at)+'. אין להעביר לאחרים.\n'+url;
-    return h('div',{className:'ycl-private'},
-      h('p',null,'שלחו את הקישור רק למספר של ',h('bdi',null,person.full_name),' ואשרו את השליחה בוואטסאפ.'),
-      h('a',{className:'ycl-btn ycl-whatsapp',target:'_blank',rel:'noopener noreferrer',
-        href:'https://api.whatsapp.com/send?phone='+phone+'&text='+encodeURIComponent(message),
-        onClick:event=>{
-          if(event.currentTarget.closest('fieldset:disabled')||Date.now()>=Date.parse(device.expires_at))
-            event.preventDefault();
-        }},
-        'שליחה פרטית בוואטסאפ'));
+  function pendingDevices(club,person){
+    if(club.frozen)return [];
+    return (person.device_requests||[]).filter(req=>Date.parse(req.expires_at)>Date.now());
+  }
+  function requestCount(club){
+    return (club.managers||[]).reduce((n,p)=>n+pendingDevices(club,p).length,0);
+  }
+
+  function ManagerCard({club,person,run}){
+    const requests=pendingDevices(club,person);
+    const appointmentId=person.user_id?null:person.invite_id||null;
+    const expired=appointmentId&&Date.parse(person.expires_at)<=Date.now();
+    function remove(){
+      const label=appointmentId?'לבטל את המינוי':'להסיר את הרשאת הניהול';
+      if(!window.confirm(label+' עבור '+person.full_name+' בקבוצה '+club.name+'?'))return;
+      run('admin_remove_club_manager',{p_club:club.id,p_user:person.user_id||null,p_invite:appointmentId},
+        appointmentId?'המינוי בוטל':'הרשאת הניהול הוסרה');
+    }
+    function decide(req,approve){
+      const question=(approve?'לאשר חיבור':'לדחות בקשת חיבור')+' של '+person.full_name+' בקבוצה '+club.name+'?';
+      const check=approve?'השוו את המזהה עם מה שמופיע במכשיר של המנהל. אשרו רק אם הוא זהה.\n':'';
+      if(!window.confirm(question+'\n'+check+'מזהה הבקשה \u2066'+req.reference+'\u2069'))return;
+      run('admin_decide_club_device',{p_club:club.id,p_request:req.id,p_approve:approve},
+        approve?'הבקשה אושרה. המנהל יכול להשלים את החיבור במכשיר שלו.':'בקשת החיבור נדחתה');
+    }
+    return h('div',{className:'ycl-person'},
+      h('div',null,h('strong',null,h('bdi',null,person.full_name)),' · ',h('bdi',{dir:'ltr'},person.phone),
+        person.user_id&&h('p',null,window.LeagueCaptain?.badge('manager'),
+          person.session_active?'חיבור הניהול פעיל':'המינוי נשמר. אין חיבור פעיל.'),
+        expired?h('p',null,'זמן ההפעלה עבר. בטלו את המינוי ובחרו מחדש.'):
+          person.awaiting_device?h('p',null,'הבקשה אושרה. ממתין לחיבור המכשיר.'):
+          appointmentId&&person.auto_device?h('p',null,'ממתין לפתיחת האתר במכשיר ההרשמה'):
+          appointmentId&&person.pair_required&&!requests.length&&h('p',null,'ממתין לבקשת חיבור מהמכשיר של המנהל.'),
+        appointmentId&&!expired&&h('p',null,'ניתן להפעיל עד '+date(person.expires_at)+'. אין צורך לשלוח קישור.')),
+      requests.length>0&&h('div',{className:'ycl-requests'},
+        h('strong',null,'בקשות חיבור ('+requests.length+')'),
+        h('p',null,'בקשו מהמנהל להראות את המזהה במכשיר שלו. אשרו רק אם ששת התווים זהים.'),
+        person.session_active&&h('p',null,'המכשיר הקודם נשאר מחובר עד לחיבור המכשיר החדש.'),
+        requests.map(req=>h('div',{className:'ycl-request',key:req.id,role:'group','aria-label':person.full_name+' · '+req.reference},
+          h('bdi',{dir:'ltr'},req.reference),h('p',null,'בתוקף עד '+date(req.expires_at)),
+          h('div',{className:'ycl-row'},
+            button('אישור חיבור',()=>decide(req,true),'ycl-primary'),
+            button('דחיית בקשה',()=>decide(req,false),'ycl-danger'))))),
+      h('div',{className:'ycl-row'},
+        (appointmentId||person.user_id)&&button(appointmentId?'ביטול מינוי':'הסרת מנהל',remove,'ycl-danger')));
   }
 
   function Managers({club,run}){
     const [search,setSearch]=useState('');
     const [selection,select]=useState(null);
-    // The ticket lives only on this card until expiry, replacement or navigation.
-    const [device,setDevice]=useState(null);
-    useEffect(()=>{
-      if(!device)return;
-      const timer=setTimeout(()=>setDevice(null),Math.max(0,Date.parse(device.expires_at)-Date.now()));
-      return ()=>clearTimeout(timer);
-    },[device]);
     const needle=search.trim().toLocaleLowerCase();
     const digits=/^[+\d\s().-]+$/.test(needle)?needle.replace(/\D/g,''):'';
     const candidates=club.candidates||[];
     const choices=candidates.filter(p=>p.full_name.toLocaleLowerCase().includes(needle)||
-      digits&&[p.phone,whatsappPhone(p.phone)].some(number=>number.includes(digits)));
-    // A refreshed roster requires an explicit choice from the new snapshot.
-    const selected=choices.includes(selection)?selection:null;
+      digits&&[p.phone,internationalPhone(p.phone)].some(number=>number.includes(digits)));
+    // Polling replaces the objects. Keep a selection only for the same player and contact details.
+    const selected=selection&&choices.find(p=>p.player_id===selection.player_id&&p.phone===selection.phone&&p.full_name===selection.full_name);
+    useEffect(()=>{if(selection&&!selected)select(null);},[selection,selected]);
+    const count=requestCount(club);
     function appoint(person){
-      if(!window.confirm('למנות את '+person.full_name+' ('+person.phone+') למנהל בקבוצה '+club.name+' בלבד?\nודאו עם השחקן שהוא נרשם מהמכשיר שלו.'))return;
+      if(!window.confirm('למנות את '+person.full_name+' ('+person.phone+') למנהל בקבוצה '+club.name+' בלבד?'))return;
       run('admin_appoint_registered_player',{p_club:club.id,p_player:person.player_id},()=>{
         select(null);setSearch('');
-        return 'המינוי נשמר. הניהול ייפתח במכשיר שבו השחקן נרשם.';
+        return 'המינוי נשמר. אין צורך לשלוח קישור.';
       });
-    }
-    function issue(person){
-      const replacing=person.invite_id||person.user_id;
-      const confirmText=(replacing?'להכין קישור חדש':'לאשר הזמנה לניהול')+' עבור '+person.full_name+
-        ' ('+person.phone+') בקבוצה '+club.name+' בלבד?';
-      if(!window.confirm(confirmText+(person.auto_device?'\nההפעלה האוטומטית במכשיר ההרשמה תבוטל.':
-          person.invite_id?'\nהקישור הקודם יבוטל.':'')))return;
-      setDevice(null);
-      run('admin_issue_club_device',{p_club:club.id,p_player:person.player_id},data=>{
-        select(null);setSearch('');
-        if(!data||data.player_id!==person.player_id||whatsappPhone(data.phone)!==whatsappPhone(person.phone)||
-            !/^[1-9]\d{8,14}$/.test(whatsappPhone(data.phone))||
-            !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(data.ticket)||
-            !(Date.parse(data.expires_at)>Date.now()))return 'יש לבדוק את מספר הטלפון ולהכין קישור חדש.';
-        setDevice(data);
-        return 'הקישור מוכן לשליחה פרטית בוואטסאפ';
-      });
-    }
-    function remove(person,invitation){
-      const label=invitation?(person.auto_device?'לבטל את המינוי':'לבטל את הקישור'):'להסיר את הרשאת הניהול';
-      if(!window.confirm(label+' עבור '+person.full_name+' בקבוצה '+club.name+'?'))return;
-      if(device?.player_id===person.player_id)setDevice(null);
-      run('admin_remove_club_manager',{p_club:club.id,p_user:invitation?null:person.user_id,p_invite:invitation?person.invite_id:null},
-        invitation?(person.auto_device?'המינוי בוטל':'הקישור בוטל'):'הרשאת הניהול הוסרה');
     }
     return h('details',{className:'ycl-section'},
-      h('summary',null,'מנהלי הקבוצה והזמנות ('+club.managers.length+')'),
+      h('summary',null,'מנהלי הקבוצה ('+club.managers.length+')',
+        count>0&&h('span',{className:'ycl-count'},'בקשות חיבור ('+count+')')),
       !club.managers.length&&h('p',null,'כרגע רק מנהל האתר מנהל את הקבוצה.'),
-      club.managers.map(person=>h('div',{className:'ycl-person',key:person.player_id},
-        h('div',null,h('strong',null,h('bdi',null,person.full_name)),' · ',h('bdi',{dir:'ltr'},person.phone),
-          person.user_id&&h('p',null,window.LeagueCaptain?.badge('manager'),'מנהל קבוצה פעיל'),
-          person.invite_id&&h('p',null,Date.parse(person.expires_at)<=Date.now()?
-            (person.auto_device?'זמן ההפעלה עבר. בטלו את המינוי ובחרו מחדש.':'הקישור פג. אפשר להכין קישור חדש.'):
-            person.auto_device?'ממתין לפתיחת האתר במכשיר ההרשמה':'ממתין להפעלה עד '+date(person.expires_at)),
-          person.auto_device&&Date.parse(person.expires_at)>Date.now()&&h('p',null,'ניתן להפעיל עד '+date(person.expires_at))),
-        !club.frozen&&!person.auto_device&&h(PrivateInvitation,{club,person,device}),
-        h('div',{className:'ycl-row'},
-          !club.frozen&&button(person.invite_id&&!person.auto_device?'קישור חדש':'הפעלה במכשיר אחר',()=>issue(person)),
-          person.invite_id&&button(person.auto_device?'ביטול מינוי':'ביטול הזמנה',()=>remove(person,true),'ycl-danger'),
-          person.user_id&&button('הסרת מנהל',()=>remove(person,false),'ycl-danger')))),
+      club.managers.map(person=>h(ManagerCard,{key:person.player_id,person,club,run})),
       !club.frozen&&(!candidates.length?
         h('p',{className:'ycl-no-candidates'},club.managers.length?'אין שחקנים מאושרים נוספים למינוי.':
           'פתחו את ״הזמנת שחקנים לקבוצה״ ושלחו קישור הצטרפות. אחרי אישור השחקן בכרטיסי השחקנים, רעננו כאן כדי למנות אותו.'):
         h('form',{className:'ycl-form',onSubmit:event=>{
           event.preventDefault();
-          if(selected)selected.device_ready?appoint(selected):issue(selected);
+          if(selected)appoint(selected);
         }},
           h('strong',null,'מינוי מנהל מתוך שחקני הקבוצה'),
           h('label',null,'חיפוש לפי שם או טלפון',
@@ -196,8 +185,8 @@
               h('option',{value:''},choices.length?'בחרו שחקן…':'לא נמצאו שחקנים'),
               choices.map(p=>h('option',{value:p.player_id,key:p.player_id},p.full_name+' · '+p.phone)))),
           selected&&h('p',null,selected.device_ready?'לשחקן יש 7 ימים לפתוח את האתר במכשיר שבו נרשם ולהפעיל את הניהול.':
-            'מכשיר ההרשמה אינו זמין. אפשר להכין קישור פרטי למספר של השחקן ולשלוח בוואטסאפ. הקישור חד־פעמי ותקף ל־30 דקות.'),
-          button(selected&&!selected.device_ready?'הפעלה במכשיר אחר':'מינוי למנהל',null,'ycl-primary',{type:'submit',disabled:!selected}))));
+            'לאחר המינוי השחקן יוכל לבקש חיבור מהאתר תוך 7 ימים. הבקשה תופיע כאן לאישורך.'),
+          button('מינוי למנהל',null,'ycl-primary',{type:'submit',disabled:!selected}))));
   }
 
   function History({db,club}){
@@ -267,7 +256,14 @@
         try{
           const res=await request(db,'admin_clubs');
           if(res.error||!res.data?.clubs?.length)throw res.error;
-          if(live)setData(res.data);
+          if(!live)return;
+          setData(res.data);
+          // Reuse the server's canonical display fields after a save or refresh.
+          const active=res.data.clubs.find(c=>c.id===current.id);
+          if(active){
+            const {id,name,logo,color}=active;
+            window.dispatchEvent(new CustomEvent('league-club-updated',{detail:{id,name,logo,color}}));
+          }
         }catch(e){
           if(live){setData(null);setError(e?.code==='42501'?errorText(e):'טעינת הקבוצות נכשלה');}
         }finally{if(live)setLoading(false);}
@@ -275,16 +271,35 @@
       load();
       return ()=>{live=false;};
     },[db,revision]);
+    // Refresh owner approvals quietly. A foreground action supersedes any pending read.
+    useEffect(()=>{
+      if(!owner||busy||loading||editing)return;
+      let live=true,polling=false;
+      async function poll(){
+        if(!live||document.hidden||polling||inFlight.current)return;
+        polling=true;
+        try{
+          const res=await request(db,'admin_clubs');
+          if(res.error)throw res.error;
+          if(live&&!inFlight.current&&res.data?.clubs?.length)setData(res.data);
+        }catch(e){
+          if(live&&!inFlight.current&&e?.code==='42501'){setData(null);setError(errorText(e));}
+        }finally{polling=false;}
+      }
+      const timer=setInterval(poll,15000);
+      document.addEventListener('visibilitychange',poll);
+      return ()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',poll);};
+    },[db,owner,busy,loading,editing,revision]);
     function reload(){setMode('view');refresh(n=>n+1);}
     async function run(rpc,args,message){
       if(inFlight.current)return false;
       inFlight.current=true;setBusy(true);setError('');
       try{
         const res=await request(db,rpc,args);
-        if(res.error)throw res.error;
+        if(res.error||(rpc==='admin_decide_club_device'&&res.data!==true))throw res.error;
         showToast(typeof message==='function'?message(res.data):message);
         if(rpc==='admin_save_club')setSelected(res.data);
-        if(['admin_freeze_club','admin_save_club'].includes(rpc)&&args.p_club===current.id){
+        if(rpc==='admin_freeze_club'&&args.p_club===current.id){
           onSwitch(current.id);
         }else reload();
         return true;
@@ -307,6 +322,8 @@
         h('strong',null,owner?'כל הקבוצות ('+data.clubs.length+')':'הקבוצה שלי'),
         button('רענון',reload,'ycl-text',{disabled:editing&&!error})),
       owner&&data.clubs.length>1&&stats(data.clubs),
+      owner&&!editing&&data.clubs.filter(c=>c.id!==club.id&&requestCount(c)>0).map(c=>
+        button(c.name+' · בקשות חיבור ('+requestCount(c)+')',()=>{setSelected(c.id);setError('');},'ycl-pending',{key:c.id})),
       error&&h('p',{role:'alert'},error),
       !editing&&h('div',{className:'ycl-row'},
         h('select',{value:club.id,'aria-label':'בחירת קבוצה לניהול',onChange:e=>{
@@ -332,6 +349,36 @@
           owner&&button(club.frozen?'הפעלה מחדש':'הקפאת הקבוצה',freeze,club.frozen?'ycl-primary':'ycl-danger')));
   }
 
+  // While the owner panel is closed, read just the total, never the club rosters.
+  function PendingDeviceCount({db}){
+    const [count,setCount]=useState(0);
+    useEffect(()=>{
+      let live=true,polling=false;
+      async function poll(){
+        if(!live||polling||document.hidden||navigator.onLine===false)return;
+        polling=true;
+        try{
+          const {data,error}=await request(db,'admin_pending_device_count');
+          if(error)throw error;
+          if(live&&Number.isInteger(data))setCount(data);
+        }catch(error){
+          if(live&&error?.code==='42501')setCount(0);
+        }finally{polling=false;}
+      }
+      poll();
+      const timer=setInterval(poll,30000);
+      document.addEventListener('visibilitychange',poll);
+      window.addEventListener('online',poll);
+      return ()=>{
+        live=false;
+        clearInterval(timer);
+        document.removeEventListener('visibilitychange',poll);
+        window.removeEventListener('online',poll);
+      };
+    },[db]);
+    return count>0?h('span',{className:'ycl-count',role:'status'},'בקשות חיבור ('+count+')'):null;
+  }
+
   window.LeagueClubsAdmin=function LeagueClubsAdmin(props){
     const current=window.LeagueClub.current();
     const [open,setOpen]=useState(false);
@@ -339,7 +386,8 @@
     return h('section',{className:'ycl-root',dir:'rtl'},
       h('h2',null,h('button',{type:'button',className:'yfa-section-toggle','aria-expanded':open,
         'aria-controls':'ycl-panel',onClick:()=>setOpen(!open)},
-        h('span',null,current.owner?'ניהול קבוצות':'הגדרות הקבוצה'),
+        h('span',{className:'ycl-title'},h('span',null,current.owner?'ניהול קבוצות':'הגדרות הקבוצה'),
+          current.owner&&!open&&h(PendingDeviceCount,{db:props.db})),
         h('span',{className:'ycl-name'},current.logo+' '+current.name),
         h('span',{'aria-hidden':true},open?'⌃':'⌄'))),
       h('div',{id:'ycl-panel',hidden:!open},open&&h(Panel,{...props,current})));

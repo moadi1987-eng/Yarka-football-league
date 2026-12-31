@@ -417,6 +417,7 @@ img,video{max-width:100%;height:auto}
 <script defer src="/player-clubs.js"></script>
 <script defer src="/clubs.js"></script>
 <script defer src="/manager-device.js"></script>
+<script defer src="/manager-access.js"></script>
 <script defer src="/clubs-admin.js"></script>
 <script defer src="/remember.js"></script>
 <script defer src="/resume.js"></script>
@@ -1351,10 +1352,16 @@ return;
 showToast('הזמנות משבועות קודמים הועברו לארכיון');
 }
 async function logout() {
+const managerOnly=!club().owner;
+if(managerOnly&&!confirm('לצאת מניהול הקבוצה במכשיר הזה? כדי לחזור לניהול יהיה צורך באישור מנהל האתר.'))return;
+if(managerOnly){
+ remember.player.clearDevice();
+ window.LeagueManagerAccess.forget(club().id);
+}
 await window.LeaguePush.disconnect(supabase);
 let error;
 try {
-({ error } = await supabase.auth.signOut());
+({ error } = await supabase.auth.signOut(managerOnly?{scope:'local'}:undefined));
 } catch (e) {
 error = e;
 }
@@ -1374,7 +1381,7 @@ approvalDialog && __h(ApprovalDialog, { reg: approvalDialog, registrations: regi
 notifyDialog && __h(NotifyDialog, { reg: notifyDialog, onClose: () => setNotifyDialog(null) }),
 rejectDialog && __h(RejectDialog, { reg: rejectDialog, onClose: () => setRejectDialog(null), onReject: rejectRegistration }),
 eventDetail && __h(EventDetailDialog, { event: eventDetail, onOpenGame: openGame, onClose: () => setEventDetail(null), isAdmin: !!user && club().owner, onApprove: () => smartApprove(eventDetail), onReject: () => { setEventDetail(null); setRejectDialog(eventDetail); }, onDelete: () => deleteRegistration(eventDetail.id), onEdit: () => { setEventDetail(null); setApprovalDialog(eventDetail); } }),
-__h(Header, { user: user,alerts:user&&__h(window.LeagueAdminAlerts,{key:user.id+':'+club().id,userId:user.id,db:supabase,onOpen:openAlert,onFieldChange:refreshRequests,showToast}), onHome: () => setView('home'), onAdmin: () => setView(user ? 'admin' : 'adminLogin'), onLogout: logout }),
+__h(Header, { user: user,alerts:user&&__h(window.LeagueAdminAlerts,{key:user.id+':'+club().id,userId:user.id,db:supabase,onOpen:openAlert,onFieldChange:refreshRequests,showToast}), onHome: () => setView('home'), onAdmin: () => { if (!user) window.dispatchEvent(new Event('league-device-ready')); setView(user ? 'admin' : 'adminLogin'); }, onLogout: logout }),
 __h('div',{className:'yfc-active',style:{borderColor:activeClub.color}},
  view==='home' && window.LeagueHomeClubSwitch ?
  __h(window.LeagueHomeClubSwitch,{club:activeClub,...(user && activeClub.owner ?
@@ -1407,7 +1414,7 @@ __h("h1", { className: "text-2xl font-black leading-none font-display text-stone
 __h("p", { className: "text-[10px] text-lime-400 uppercase tracking-widest" }, "YARKA LEAGUE"))),
 user ? (__h("div", { className: "flex items-center gap-2" }, alerts,
 __h("button", { onClick: onAdmin, className: "whitespace-nowrap text-lime-400 hover:text-lime-300 text-sm font-bold" }, "\uD83D\uDEE1\uFE0F \u05E0\u05D9\u05D4\u05D5\u05DC"),
-__h("button", { onClick: onLogout, className: "text-stone-400 hover:text-red-400 text-sm" }, "\uD83D\uDEAA"))) : (__h("button", { onClick: onAdmin, className: "text-stone-500 hover:text-lime-400 text-sm" }, "\uD83D\uDEE1\uFE0F \u05DE\u05E0\u05D4\u05DC\u05D9\u05DD")))));
+__h("button", { onClick: onLogout, 'aria-label':club().owner?'יציאה מניהול האתר':'יציאה מניהול במכשיר הזה', className: "text-stone-400 hover:text-red-400 text-sm" }, "\uD83D\uDEAA"))) : (__h("button", { onClick: onAdmin, className: "text-stone-500 hover:text-lime-400 text-sm" }, "\uD83D\uDEE1\uFE0F \u05DE\u05E0\u05D4\u05DC\u05D9\u05DD")))));
 }
 function Home({ openGame, registrations: allRegistrations, loading, loadError, onRetry, onRegister, bookingBusy, onPlayers, onRatings, onProfile, onEventClick }) {
 const today = T.today();
@@ -1763,7 +1770,7 @@ __h("button", { onClick: onBack, className: "text-stone-400 mb-6 hover:text-lime
 __h("div", { className: "bg-stone-900/60 border border-lime-500/20 rounded-lg p-6" },
 __h("div", { className: "text-5xl mb-3" }, "\uD83D\uDEE1\uFE0F"),
 __h("h2", { className: "text-3xl font-black text-stone-100 mb-2 font-display" }, "\u05DB\u05E0\u05D9\u05E1\u05EA \u05DE\u05E0\u05D4\u05DC\u05D9\u05DD"),
-__h('p',{className:'text-stone-300 text-sm mb-4'},'מנהלי קבוצה נכנסים מהמכשיר שבו נרשמו כשחקנים. אחרי המינוי פתחו את קישור הקבוצה באותו דפדפן. אם החלפתם מכשיר, בקשו ממנהל האתר קישור הפעלה פרטי.'),
+club().name&&!club().frozen&&__h(window.LeagueManagerAccess,{db:supabase,remember,club:club()}),
 __h('h3',{className:'text-lime-300 font-bold mb-2'},'כניסה למנהל האתר'),
 __h("input", { type: "email", inputMode: "email", autoComplete: "username", autoCapitalize: "none", autoCorrect: "off", spellCheck: false, className: "w-full bg-stone-950 border-2 border-lime-500/20 focus:border-lime-400 text-stone-100 px-4 py-3 rounded outline-none mb-3", placeholder: "\u05DE\u05D9\u05D9\u05DC", value: email, onChange: e => { setEmail(e.target.value); setError(''); }, dir: "ltr" }),
 __h("input", { type: showPassword ? 'text' : 'password', autoComplete: "current-password", autoCapitalize: "none", autoCorrect: "off", spellCheck: false, className: "w-full bg-stone-950 border-2 border-lime-500/20 focus:border-lime-400 text-stone-100 px-4 py-3 rounded outline-none mb-2", placeholder: "\u05E1\u05D9\u05E1\u05DE\u05D4", value: password, onChange: e => { setPassword(e.target.value); setError(''); }, onKeyDown: e => e.key === 'Enter' && handleLogin(), dir: "ltr" }),

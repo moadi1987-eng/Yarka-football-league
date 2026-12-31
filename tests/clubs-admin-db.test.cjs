@@ -1,4 +1,5 @@
 const { test }=require('node:test');
+const { randomUUID }=require('node:crypto');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const { PGlite }=require('@electric-sql/pglite');
@@ -162,7 +163,7 @@ test('club setup, private grants, delegation, freeze and audit scope',async t=>{
 
 // Exercise the real device migration after the original email-based migration.
 // The fixture supplies the Auth schema and the existing player registration RPC.
-test('manager activation requires an approved club player, owner appointment and a live bound session',async t=>{
+async function deviceFixture(t){
   const db=new PGlite();
   t.after(()=>db.close());
   const deviceSql=fs.readFileSync('supabase/migrations/20261231021000_manager_devices.sql','utf8');
@@ -216,7 +217,7 @@ test('manager activation requires an approved club player, owner appointment and
     insert into public.admin_device_tests values('${owner}','owner-device');
     insert into auth.sessions values('${first}','${manager}',null),('${second}','${manager}',null),
       ('${foreign}','${stranger}',null);
-    alter table public.players add unique(club_id,id),add column full_name text,add column phone text unique;
+    alter table public.players add unique(club_id,id),add column full_name text,add column phone text,add unique(club_id,phone);
     create function public.club_access() returns boolean language sql stable security definer as $$
       select case when auth.uid() is null then exists(select from public.clubs where id=public.club_id() and not frozen)
         else public.club_admin(public.club_id()) end
@@ -227,7 +228,7 @@ test('manager activation requires an approved club player, owner appointment and
     create function public.league_register(text,text,integer,text) returns json language plpgsql as $$
     begin
       insert into public.players(club_id,full_name,phone,status)
-        values(public.club_id(),$1,public.yfl_norm_phone($2),'pending') on conflict(phone) do nothing;
+        values(public.club_id(),$1,public.yfl_norm_phone($2),'pending') on conflict(club_id,phone) do nothing;
       return (select json_build_object('id',id,'status',status) from public.players
         where club_id=public.club_id() and phone=public.yfl_norm_phone($2));
     end $$;
@@ -235,6 +236,14 @@ test('manager activation requires an approved club player, owner appointment and
     insert into public.players(club_id,full_name,phone) values(2,'Existing','0501111111');
   `);
   await db.exec(deviceSql);
+  await db.exec(fs.readFileSync('supabase/migrations/20261231050000_manager_continuity.sql','utf8'));
+  return {device,otherDevice,first,second,foreign,phone,value,as,login,admin,run,denied,stale,register,ready,
+    club,appoint,issue,begin,finish,authorized,subscribe,assertOnlyOwnerDevices};
+}
+
+test('manager activation requires an approved club player, owner appointment and a live bound session',async t=>{
+  const {device,otherDevice,first,second,foreign,phone,value,as,login,admin,run,denied,stale,register,ready,
+    club,appoint,issue,begin,finish,authorized,subscribe,assertOnlyOwnerDevices}=await deviceFixture(t);
   await as('anon');
   const signup=await register(device);
   const pid=signup.id;
@@ -256,7 +265,8 @@ test('manager activation requires an approved club player, owner appointment and
   const existing=(await club()).candidates;
   assert.equal(existing.length,1);
   assert.equal(existing[0].device_ready,false);
-  await stale(appoint(existing[0].player_id));
+  assert.equal(await appoint(existing[0].player_id),true,'owner can appoint a player who joined before device binding');
+  assert.equal((await club()).managers[0].pair_required,true);
   const replacement=await issue(existing[0].player_id);
   assert.equal(replacement.phone,'0501111111');
   const old=(await club()).managers[0];
@@ -279,8 +289,12 @@ test('manager activation requires an approved club player, owner appointment and
   assert.equal(await ready(),false);
   await as('anon');
   assert.equal(await ready(otherDevice),false);
+  const outstandingRequest=await value('request_club_device($1,$2)',[phone,otherDevice]);
   assert.equal(await ready(device,'0501111111'),false);
-  assert.equal(await ready(device,'+972 50-1234567'),true);
+  assert.equal(await ready(device,'+972 50-1234567'),true,'a pending request cannot displace the original signup device');
+  await admin();
+  const beforeActivation=(await club()).managers[0].device_requests[0];
+  assert.equal(beforeActivation.reference,outstandingRequest.reference);
   await as('service_role');
   assert.equal(await begin(device,phone,1),null);
   assert.equal(await begin(device,'0501111111'),null);
@@ -326,6 +340,14 @@ test('manager activation requires an approved club player, owner appointment and
   assert.equal(seat.full_name,'Player Two');
   assert.equal(seat.phone,phone);
   assert.equal(seat.invite_id,null);
+  assert.equal(seat.session_active,true,'an activated manager is shown as connected to the owner');
+  assert.deepEqual(seat.device_requests,[]);
+  await stale(value('admin_decide_club_device(2,$1,true)',[beforeActivation.id]));
+  await run(`update auth.sessions set not_after=now()-interval '1 second' where id='${first}'`);
+  await admin();
+  assert.equal((await club()).managers[0].session_active,false,'a saved role alone is not a valid login');
+  await run(`update auth.sessions set not_after=null where id='${first}'`);
+  await admin();
   assert.doesNotMatch(JSON.stringify(seat),/device\.yarka|ticket|hash|session_id/);
   await stale(appoint(pid));
 
@@ -344,6 +366,8 @@ test('manager activation requires an approved club player, owner appointment and
   assert.equal(await finish(next.grant),true);
   assert.equal(await authorized(),true);
   await assertOnlyOwnerDevices();
+  await admin();
+  assert.equal((await club()).managers[0].session_active,true);
   await login(manager,first);
   assert.equal(await authorized(),false);
   await run(`update auth.sessions set not_after=now()-interval '1 minute' where id='${second}'`);
@@ -363,7 +387,8 @@ test('manager activation requires an approved club player, owner appointment and
   await admin();
   assert.equal((await club()).managers.length,0);
   assert.equal((await club()).candidates.find(p=>p.player_id===pid).device_ready,false);
-  await stale(appoint(pid));
+  assert.equal(await appoint(pid),true);
+  assert.equal((await club()).managers[0].pair_required,true,'re-appointment cannot reuse a spent signup device');
   const expired=await issue(pid);
   await run("update public.club_manager_invites set expires_at=now()-interval '1 hour'");
   await as('service_role');
@@ -420,4 +445,208 @@ test('manager activation requires an approved club player, owner appointment and
   for(const secret of [device,phone,initial.account,initial.grant,valid.ticket,'device.yarka.invalid']){
     assert.equal(log.includes(secret),false,'activation secret or alias in audit log');
   }
+});
+
+const existingPhone='0501111111';
+async function pairingFixture(t){
+  const fixture=await deviceFixture(t);
+  const {admin,as,value,club}=fixture;
+  const request=(ticket,tel=existingPhone)=>value('request_club_device($1,$2)',[tel,ticket]);
+  const status=(ticket,tel=existingPhone)=>value('club_device_request_status($1,$2)',[tel,ticket]);
+  const decide=(id,approve,cid=2)=>value('admin_decide_club_device($1,$2,$3)',[cid,id,approve]);
+  const seat=async()=> (await club()).managers.find(m=>m.phone===existingPhone);
+  const ask=async ticket=>{
+    await as('anon');
+    const {reference}=await request(ticket);
+    await admin();
+    const item=(await seat()).device_requests.find(r=>r.reference===reference);
+    assert.ok(item,'site owner sees the reference shown on the requesting device');
+    return item;
+  };
+  await admin();
+  const player=(await club()).candidates.find(p=>p.phone===existingPhone).player_id;
+  return {...fixture,request,status,decide,seat,ask,player};
+}
+
+test('new devices need a matching owner decision and can switch sessions only on successful login',async t=>{
+  const {device,otherDevice,first,second,admin,as,login,run,value,denied,stale,begin,finish,authorized,subscribe,
+    assertOnlyOwnerDevices,appoint,ready,request,status,decide,seat,ask,player}=await pairingFixture(t);
+  const checkReply=reply=>{
+    assert.deepEqual(Object.keys(reply).sort(),['expires_at','reference']);
+    assert.match(reply.reference,/^[A-Z0-9]{6}$/);
+    assert.ok(Number.isFinite(Date.parse(reply.expires_at)));
+  };
+  await as('anon');
+  await denied(value('(select count(*) from club_device_requests)'));
+  const unknown=await request(device,'0509999999');
+  checkReply(unknown);
+  assert.deepEqual(await request(device,'0509999999'),unknown,'a repeated request cannot identify an unregistered number');
+  checkReply(await request(device));
+  assert.equal(await status(device),'pending');
+  await admin();
+  assert.equal(await appoint(player),true);
+  assert.deepEqual((await seat()).device_requests,[],'an earlier request must not carry over into an appointment');
+  assert.equal((await seat()).session_active,false);
+  assert.equal((await seat()).auto_device,false);
+  await run(`insert into public.players(club_id,full_name,phone) values (1,'Other club','${existingPhone}')`);
+  await as('anon','','',1);
+  checkReply(await request(randomUUID()));
+  await as('anon');
+  const reply=await request(device,'+972 50-1111111');
+  checkReply(reply);
+  assert.deepEqual(await request(device),reply,'retrying the same request is idempotent');
+  assert.equal(await ready(device,existingPhone),false);
+  await as('service_role');
+  assert.equal(await begin(device,existingPhone),null,'an unapproved request cannot sign in');
+  await admin();
+  const list=(await seat()).device_requests;
+  assert.equal(list.length,1);
+  assert.deepEqual(Object.keys(list[0]).sort(),['created_at','expires_at','id','reference']);
+  assert.equal(list[0].reference,reply.reference);
+  assert.equal(list[0].expires_at,reply.expires_at);
+  assert.equal(await value('admin_pending_device_count()'),1);
+  assert.doesNotMatch(JSON.stringify(await seat()),/ticket|hash|session_id/);
+  assert.equal(JSON.stringify(await seat()).includes(device),false);
+  const id=list[0].id;
+  await stale(decide(id,true,1));
+  await as('anon');
+  await denied(decide(id,true));
+  await denied(value('admin_pending_device_count()'));
+  await login(stranger);
+  await denied(decide(id,true));
+  await denied(value('admin_pending_device_count()'));
+  await denied(value('(select count(*) from club_device_requests)'));
+  await admin();
+  assert.equal(await decide(id,false),true);
+  assert.equal(await value('admin_pending_device_count()'),0);
+  await stale(decide(id,true));
+  assert.deepEqual((await seat()).device_requests,[]);
+  await as('anon');
+  assert.equal(await status(device),'rejected');
+  await as('service_role');
+  assert.equal(await begin(device,existingPhone),null);
+
+  const accepted=await ask(otherDevice);
+  assert.equal(await decide(accepted.id,true),true);
+  await stale(decide(accepted.id,true));
+  await as('anon','','',1);
+  assert.equal(await status(otherDevice),'pending','approval is private to the selected club');
+  await as('anon');
+  assert.equal(await status(otherDevice,'0509999999'),'pending');
+  assert.equal(await status(otherDevice),'approved');
+  await run("update public.club_device_requests set expires_at=now()+interval '45 seconds' where state='approved'");
+  await as('service_role');
+  assert.equal(await begin(otherDevice,existingPhone,1),null);
+  assert.equal(await begin(otherDevice,'0509999999'),null);
+  const initial=await begin(otherDevice,existingPhone);
+  assert.ok(initial.grant && initial.account);
+  assert.equal(await begin(otherDevice,existingPhone),null,'an approved request is single use');
+  await run('');
+  assert.equal(await value(`(select i.claim_until<=r.expires_at from club_manager_invites i
+    join club_device_requests r on r.id=i.approval_id where i.player_id=$1)`,[player]),true,
+    'a grant issued near expiry cannot extend the approval window');
+  await run(`update auth.users set email='club-${initial.account}@device.yarka.invalid' where id='${manager}'`);
+  await login(manager,first);
+  assert.equal(await finish(initial.grant),true);
+  assert.equal(await authorized(),true);
+  await subscribe();
+  const next=randomUUID(),parallel=randomUUID();
+  const losingRequest=await ask(parallel);
+  const winningRequest=await ask(next);
+  assert.equal((await seat()).device_requests.length,2);
+  await login(manager,first);
+  await denied(decide(winningRequest.id,true));
+  await denied(value('admin_pending_device_count()'));
+  assert.equal((await value('admin_clubs()')).clubs[0].managers,undefined);
+  await admin();
+  assert.equal(await decide(winningRequest.id,true),true);
+  await stale(decide(losingRequest.id,true));
+  assert.deepEqual((await seat()).device_requests,[]);
+  assert.equal((await seat()).session_active,true);
+  await login(manager,first);
+  assert.equal(await authorized(),true,'approval alone does not sign out the old device');
+  await as('service_role');
+  assert.equal(await begin(parallel,existingPhone),null);
+  const change=await begin(next,existingPhone);
+  assert.equal(change.auth_id,manager);
+  await login(manager,first);
+  assert.equal(await authorized(),true,'old session remains valid during the exchange');
+  await run('');
+  assert.equal(await value('(select count(*) from admin_push_devices where owner_id=$1)',[manager]),2);
+  await login(manager,second);
+  assert.equal(await authorized(),false);
+  assert.equal(await finish(change.grant),true);
+  assert.equal(await finish(change.grant),false);
+  assert.equal(await authorized(),true);
+  await assertOnlyOwnerDevices();
+  await login(manager,first);
+  assert.equal(await authorized(),false);
+  await admin();
+  assert.equal((await seat()).session_active,true);
+  const log=JSON.stringify(await value('admin_club_history(2)'));
+  for(const secret of [device,otherDevice,parallel,next,existingPhone,winningRequest.reference]){
+    assert.equal(log.includes(secret),false,'no claim data in history');
+  }
+});
+
+test('expired, frozen, revoked and changed registrations invalidate outstanding device requests',async t=>{
+  const {admin,run,value,as,begin,appoint,decide,seat,ask,player,status,request,stale}=await pairingFixture(t);
+  const expired=randomUUID(),frozen=randomUUID(),revoked=randomUUID(),changed=randomUUID();
+  assert.equal(await appoint(player),true);
+  const outdated=await ask(expired);
+  await run("update public.club_device_requests set created_at=now()-interval '16 minutes',expires_at=now()-interval '1 minute'");
+  await admin();
+  assert.deepEqual((await seat()).device_requests,[]);
+  assert.equal(await value('admin_pending_device_count()'),0);
+  await stale(decide(outdated.id,true));
+
+  const granted=randomUUID();
+  const expiring=await ask(granted);
+  assert.equal(await decide(expiring.id,true),true);
+  assert.equal((await seat()).awaiting_device,true);
+  await run("update public.club_device_requests set created_at=now()-interval '16 minutes',expires_at=now()-interval '1 minute'");
+  assert.equal(await value('(select expires_at>now() from club_manager_invites where player_id=$1)',[player]),true);
+  await as('anon');
+  assert.equal(await status(granted),'expired');
+  await as('service_role');
+  assert.equal(await begin(granted,existingPhone),null,'the appointment cannot extend the lifetime of an approved device request');
+  await admin();
+  assert.equal((await seat()).awaiting_device,false);
+
+  const interruptedLogin=randomUUID();
+  const beforeTimeout=await ask(interruptedLogin);
+  assert.equal(await decide(beforeTimeout.id,true),true);
+  await as('service_role');
+  assert.ok((await begin(interruptedLogin,existingPhone)).grant);
+  await run("update public.club_manager_invites set claim_until=now()-interval '1 second'");
+  await admin();
+  assert.ok(Date.parse((await seat()).expires_at)>Date.now(),'a failed transfer does not expire an active appointment');
+  await as('anon');
+  assert.equal(await status(interruptedLogin),'expired');
+  // After a failed exchange the device can submit a fresh request immediately.
+  const interrupted=await ask(frozen);
+  await value('admin_freeze_club(2,true)');
+  await value('admin_freeze_club(2,false)');
+  assert.equal(await appoint(player),true);
+  await stale(decide(interrupted.id,true));
+  const previouslyGranted=await ask(revoked);
+  assert.equal(await decide(previouslyGranted.id,true),true);
+  await value('admin_remove_club_manager(2,null,$1)',[(await seat()).invite_id]);
+  await as('service_role');
+  assert.equal(await begin(revoked,existingPhone),null);
+
+  await admin();
+  assert.equal(await appoint(player),true);
+  const wrongNumber=await ask(changed);
+  await run(`update public.players set phone='0505555555' where id='${player}';
+    update public.players set phone='${existingPhone}' where id='${player}'`);
+  await admin();
+  assert.equal(await appoint(player),true);
+  await stale(decide(wrongNumber.id,true));
+  assert.deepEqual((await seat()).device_requests,[]);
+
+  await as('anon');
+  for(let n=0;n<7;n++)await request(randomUUID());
+  await admin();
+  assert.equal((await seat()).device_requests.length,5,'repeated requests are bounded per appointed player');
 });

@@ -70,7 +70,15 @@
   justify-content:space-between; padding:9px 0; border-bottom:1px solid #29392e; font-size:.93rem;
 }
 .ycl-root .ycl-person>div {flex:1 1 155px; min-width:0;}
-.ycl-root .ycl-person>div.ycl-private {flex-basis:100%;display:grid;gap:8px;background:#102a20;border:1px solid #2f664c;border-radius:10px;padding:10px;}
+.ycl-root .ycl-person>div.ycl-requests {
+  flex-basis:100%; display:grid; gap:6px; background:#102a20; border:1px solid #2f664c; border-radius:10px; padding:10px;
+}
+.ycl-root .ycl-request {display:grid; gap:5px; border-top:1px solid #355b49; padding-top:6px;}
+.ycl-root .ycl-request bdi {color:#c4f882; font:700 1.4rem monospace; letter-spacing:.12em;}
+.ycl-root .ycl-count,.ycl-root .ycl-pending {color:#ffdf88; background:#392f18; border-color:#755a21;}
+.ycl-root .ycl-count {display:inline-block; margin-inline-start:6px; padding:3px 8px; border-radius:12px; font-size:.85rem;}
+.ycl-root .ycl-title {display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px;}
+.ycl-root .ycl-title .ycl-count {margin-inline-start:0; font-size:.8rem;}
 .ycl-root .ycl-person>.ycl-row {flex-basis:100%;}
 .ycl-root .ycl-no-candidates {padding:8px 0 12px;}
 .ycl-root .ycl-form label select {display:block;margin-top:6px;font-weight:400;}

@@ -92,11 +92,22 @@ window.LeagueClub = (() => {
       const initial=setTimeout(()=>{if(!serial && active)setResult({failed:true});},18000);
       const recheck=()=>{if(!document.hidden && checked && Date.now()-checked>30000)refresh(account,false);};
       const refreshCaptain=()=>{if(checked)refresh(account,false);};
+      // A rename is a display update, never a switch, sign-in or role change.
+      const refreshBrand=({detail})=>{
+        if(!checked||!account||!club.manager||detail?.id!==id)return;
+        const {name,logo,color}=detail;
+        if(![name,logo,color].every(value=>typeof value==='string'))return;
+        if(name===club.name&&logo===club.logo&&color===club.color)return;
+        club={...club,name,logo,color};
+        setResult(previous=>previous?.ready?{...previous}:previous);
+      };
       window.addEventListener('league-captains-changed',refreshCaptain);
+      window.addEventListener('league-club-updated',refreshBrand);
       const interval=setInterval(recheck,60000);
       window.addEventListener('focus',recheck);
       return ()=>{active=false;clearInterval(interval);clearTimeout(initial);sub.subscription.unsubscribe();window.removeEventListener('focus',recheck);
-        window.removeEventListener('league-captains-changed',refreshCaptain);};
+        window.removeEventListener('league-captains-changed',refreshCaptain);
+        window.removeEventListener('league-club-updated',refreshBrand);};
     },[db]);
     if(result?.ready)return h(window.LeagueManagerDevice,{db,remember,user:result.user,club},
       window.LeagueCaptain?h(window.LeagueCaptain.Provider,{club,db},h(App,{user:result.user})):h(App,{user:result.user}));

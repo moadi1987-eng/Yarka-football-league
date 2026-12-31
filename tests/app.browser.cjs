@@ -20,6 +20,8 @@ window.supabase={createClient(url,key,options){state.scope=options.global.header
  return {
 auth:{getSession:async()=>getSession(),onAuthStateChange(cb){state.userEvent=cb;return {data:{subscription:{unsubscribe(){}}}}},
  async signInWithOtp({options}){state.loginRedirect=options.emailRedirectTo;return {error:null};},
+ async signOut(args){state.signOutCalls=(state.signOutCalls||0)+1;state.signOutScope=args?.scope;
+   state.admin=false;state.userEvent('SIGNED_OUT',null);return {error:null};},
  async setSession(){state.admin=true;const session=getSession().data.session;state.userEvent('SIGNED_IN',session);return {data:{session}};}},
 functions:{async invoke(name,{body}){
  state.deviceCalls=(state.deviceCalls||0)+1;
@@ -45,6 +47,7 @@ from(table){
  }
  let action='',args;return {upsert,select(){return this},eq(){return this},is(){return this},single(){return this},order(){return this},limit(){return this},gte(){return this},in(){return this},lte(){return this},range(){return this},update(x){action='update';args=x;return this},then(res){if(action==='update'){state.updates.push({table,num:args.teams?.map(t=>t.players.length)});Object.assign(db[table][0],args)}return Promise.resolve({data:JSON.parse(JSON.stringify(db[table])),error:null}).then(res)}}},
 async rpc(name,args){
+ if(window.pairFixture&&['request_club_device','club_device_request_status'].includes(name))return window.pairFixture(name,args);
  if(name==='set_owner_captain' && window.captainFixture)return window.captainFixture(args);
  if(name==='club_booking_options'){
    state.bookingReads=(state.bookingReads||0)+1;
@@ -53,8 +56,14 @@ async rpc(name,args){
  if(name==='owner_home_clubs'||name==='admin_clubs')state.clubAdminQueries=(state.clubAdminQueries||0)+1;
  if(name==='club_context')return {data:window.clubFixture?.(args) || {id:1,owner:state.admin,manager:state.admin,name:'ירכא ליג',logo:'⚽',color:'#bbf76a',frozen:false}};
  if(name==='owner_home_clubs')return {data:window.homeClubs || [LeagueClub.current()]};
- if(name==='admin_clubs')return {data:{owner:LeagueClub.current().owner,clubs:[{...LeagueClub.current(),players:15,games:2,
+ if(name==='admin_clubs' && state.clubReadError)return {error:{message:'offline'}};
+ if(name==='admin_clubs')return {data:{owner:LeagueClub.current().owner,clubs:[{...LeagueClub.current(),...state.editedClub,players:15,games:2,
    requests:db.club_field_requests.filter(row=>row.status==='pending').length,managers:[]}]}};
+ if(name==='admin_save_club'){
+   if(state.saveFailure)return {error:{code:'40001'}};
+   state.editedClub={name:args.p_name,logo:args.p_logo,color:args.p_color};
+   return {data:args.p_club};
+ }
  if(name==='club_field_decide'){
    (state.decisions||=[]).push(args);
    const request=db.club_field_requests.find(r=>r.id===args.p_id);
@@ -140,6 +149,7 @@ async rpc(name,args){
    for(const a of state.alerts)if(args.p_ids.includes(a.id))a.read_at=new Date().toISOString();
    return {data:null};
  }
+ if(name==='club_device_ready'&&window.deviceReadyFixture)return window.deviceReadyFixture(args);
  if(name==='club_device_ready')return {data:!!state.expectedDevice && args.p_device===state.expectedDevice};
  if(name==='league_register'||name==='league_register_device'){
    const {p_device,...signup}=args;state.sent=signup;state.registeredDevice=p_device;
@@ -490,6 +500,55 @@ test('site owner changes clubs directly from home with a fresh scoped calendar, 
  assert.equal(await picker.evaluate(el=>el.selectedOptions[0].label),'מועדון 1');
  assert.equal(await p.evaluate(()=>scenario.scope),'yarka-club/1');
 });
+test('a manager readiness check in progress does not swallow a tap on Managers after appointment',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:355,height:790}});p.setDefaultTimeout(5000);
+ await routeFixture(p);
+ await p.addInitScript(ticket=>{
+   localStorage.setItem('ym_player_phone:club:2','0501234567');
+   localStorage.setItem('ym_player_registration_device:club:2',ticket);
+   window.clubFixture=()=>({id:2,manager:scenario.admin,owner:false,name:'קבוצת הדגמה',logo:'⚽',color:'#bbf76a'});
+   window.deviceReadyFixture=({p_device})=>window.finishOldCheck
+     ? {data:p_device===scenario.expectedDevice}
+     : new Promise(resolve=>{window.finishOldCheck=()=>resolve({data:false});});
+ },mainId);
+ await p.goto(base+'?club=2');
+ await p.waitForFunction(()=>!!window.finishOldCheck);
+ await p.evaluate(ticket=>{scenario.expectedDevice=ticket;},mainId);
+ await p.getByRole('button',{name:/מנהלים$/}).first().click();
+ await p.evaluate(()=>window.finishOldCheck());
+ await p.locator('.yfc-active .yfc-captain-manager').waitFor();
+ await p.getByRole('heading',{name:'פאנל ניהול'}).waitFor();
+ assert.equal(await p.evaluate(()=>scenario.deviceCalls),1);
+ assert.equal(await p.evaluate(()=>LeagueRemember(window).player.device()),null);
+});
+
+test('a failed manager activation can retry a temporary network error on the original device',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:340,height:740}});p.setDefaultTimeout(5000);
+ await routeFixture(p);
+ await p.addInitScript(ticket=>{
+   localStorage.setItem('ym_player_phone:club:2','0501234567');
+   localStorage.setItem('ym_player_registration_device:club:2',ticket);
+   window.clubFixture=()=>({id:2,manager:scenario.admin,owner:false,name:'קבוצת הדגמה',logo:'⚽',color:'#bbf76a'});
+   window.deviceReadyFixture=()=>scenario.networkDown?{error:{message:'offline'}}:{data:true};
+ },mainId);
+ await p.goto(base+'?club=2');
+ const retry=p.getByRole('button',{name:'בדיקת המינוי מחדש'});
+ await retry.waitFor();
+ assert.equal(await p.evaluate(()=>scenario.admin),false);
+ assert.equal(await p.evaluate(()=>LeagueRemember(window).player.device()),mainId);
+ await p.evaluate(()=>{scenario.networkDown=true;});
+ await retry.click();
+ await p.getByText(/לא ניתן לבדוק את המינוי/).waitFor();
+ assert.equal(await p.evaluate(()=>scenario.deviceCalls),1);
+ await p.evaluate(ticket=>{scenario.networkDown=false;scenario.expectedDevice=ticket;},mainId);
+ await retry.click();
+ await p.locator('.yfc-active .yfc-captain-manager').waitFor();
+ assert.equal(await retry.count(),0);
+ assert.equal(await p.evaluate(()=>scenario.deviceCalls),2);
+});
+
 test('the appointed player gets management only in the original registration browser using no email',async t=>{
  const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
  const p=await b.newPage({viewport:{width:355,height:790}});p.setDefaultTimeout(6500);
@@ -521,6 +580,91 @@ test('the appointed player gets management only in the original registration bro
  assert.equal(await p.getByLabel('קישור להצטרפות שחקנים').inputValue(),base+'?club=2');
  assert.equal(await p.getByText(/מינוי מנהל מתוך/).count(),0);
  assert.equal(await p.locator('input[type=email]').count(),0);
+});
+
+async function newDevicePage(t){
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>browser.close());
+ const p=await browser.newPage({viewport:{width:330,height:760}});p.setDefaultTimeout(5200);
+ await routeFixture(p);
+ await p.addInitScript(()=>{
+   window.clubFixture=()=>({id:2,manager:scenario.admin,owner:false,name:'מועדון לדוגמה',color:'#bbf76a',logo:'⚽'});
+   window.pairFixture=(name,args)=>{
+     if(name==='request_club_device'){
+       scenario.request=args;
+       return {data:{reference:'E18FA2',expires_at:new Date(Date.now()+900000).toISOString()}};
+     }
+     scenario.statusArgs=args;
+     return scenario.offline?{error:true}:{data:scenario.decision||'pending'};
+   };
+ });
+ await p.goto(base+'?club=2&manage=1');
+ await p.getByRole('button',{name:'בקשת חיבור למכשיר הזה'}).click();
+ await p.getByLabel('מספר הטלפון שנרשמת איתו').fill('+972 50-123-4567');
+ await p.getByRole('button',{name:'שליחת בקשת חיבור'}).click();
+ await p.getByText('E18FA2').waitFor();
+ return p;
+}
+
+test('new device request survives refresh privately and needs owner approval to sign in',async t=>{
+ const p=await newDevicePage(t);
+ const proof=await p.evaluate(()=>scenario.request);
+ assert.equal(proof.p_phone,'0501234567');
+ assert.match(proof.p_device,/^[0-9a-f-]{36}$/);
+ assert.equal(await p.evaluate(()=>scenario.deviceCalls||0),0);
+ assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ assert.ok(!p.url().includes(proof.p_device));
+ assert.ok(!(await p.evaluate(()=>JSON.stringify(localStorage))).includes(proof.p_device));
+ await p.reload();
+ await p.getByText('E18FA2').waitFor();
+ await p.waitForFunction(()=>scenario.statusArgs);
+ assert.deepEqual(await p.evaluate(()=>scenario.statusArgs),proof);
+ await p.evaluate(()=>{scenario.offline=true;window.dispatchEvent(new Event('focus'));});
+ await p.getByText(/לא הצלחנו לבדוק/).waitFor();
+ await p.evaluate(ticket=>{scenario.offline=false;scenario.decision='approved';scenario.expectedDevice=ticket;
+   window.dispatchEvent(new Event('online'));},proof.p_device);
+ await p.getByRole('heading',{name:'פאנל ניהול'}).waitFor();
+ assert.equal(await p.evaluate(()=>scenario.deviceCalls),1);
+ assert.ok(!(await p.evaluate(()=>JSON.stringify(sessionStorage))).includes(proof.p_device));
+});
+
+test('new device request cannot sign in after rejection or expiry',async t=>{
+ const p=await newDevicePage(t);
+ for(const status of ['rejected','expired']){
+   if(status==='expired'){
+     await p.getByRole('button',{name:'שליחת בקשת חיבור'}).click();
+     await p.getByText('E18FA2').waitFor();
+   }
+   await p.evaluate(state=>{scenario.decision=state;window.dispatchEvent(new Event('focus'));},status);
+   await p.getByText(status==='rejected'?/הבקשה נדחתה/:/פג תוקף הבקשה/).waitFor();
+   assert.equal(await p.evaluate(()=>scenario.deviceCalls||0),0);
+   assert.ok(!(await p.evaluate(()=>JSON.stringify(sessionStorage))).includes('E18FA2'));
+   await p.evaluate(()=>{scenario.decision=null;});
+ }
+});
+
+test('a club manager can cancel an accidental sign out and deliberately leave this browser only',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>browser.close());
+ const p=await browser.newPage({viewport:{width:350,height:760}});p.setDefaultTimeout(4300);
+ await routeFixture(p);
+ await p.addInitScript(()=>{
+   window.startAsManager=[];
+   window.clubFixture=()=>({id:2,manager:scenario.admin,owner:false,name:'קבוצת ניסיון',color:'#bbf76a',logo:'⚽'});
+ });
+ await p.goto(base+'?club=2&manage=1');
+ const panel=p.getByRole('heading',{name:'פאנל ניהול'});
+ await panel.waitFor();
+ let asked=false;
+ p.once('dialog',async d=>{asked=true;await d.dismiss()});
+ await p.locator('header button').filter({hasText:'🚪'}).first().click();
+ assert.ok(asked,'logout requires explicit confirmation before disconnecting this manager');
+ assert.ok(await panel.isVisible());
+ assert.equal(await p.evaluate(()=>scenario.signOutCalls),undefined);
+ p.once('dialog',d=>d.accept());
+ await p.getByRole('button',{name:'יציאה מניהול במכשיר הזה'}).click();
+ await p.locator('.yfc-active .yfc-captain-manager').waitFor({state:'detached'});
+ assert.equal(await p.evaluate(()=>scenario.signOutCalls),1);
+ assert.equal(await p.evaluate(()=>scenario.signOutScope),'local');
+ assert.equal(await panel.count(),0);
 });
 
 test('a private replacement link needs a phone and explicit activation, never consumes on preview or on an owner device',async t=>{
@@ -653,6 +797,69 @@ test('club manager on a phone sees only local controls and can request, never ap
  await click(/בקשה למשחק חדש/);
  await p.getByRole('button',{name:/שליחה לאישור/}).waitFor();
  assert.equal(await p.getByRole('button',{name:/פתח לרישום/}).count(),0);
+ assert.deepEqual(errors,[]);
+});
+
+for (const role of ['manager','owner']) test('renaming the active club in place keeps the '+role+' on the same panel',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>browser.close());
+ const p=await browser.newPage({viewport:{width:340,height:760}});p.setDefaultTimeout(5500);
+ const errors=[],documents=[];
+ p.on('pageerror',err=>errors.push(err.message));
+ p.on('request',req=>{if(req.resourceType()==='document')documents.push(req.url());});
+ await routeFixture(p);
+ await p.addInitScript(owner=>{
+   window.startAsManager=[];
+   window.clubFixture=()=>{
+     if(!owner && scenario.editedClub)throw new TypeError('context unavailable after save');
+     return {id:2,manager:true,owner,name:'קבוצת ניסיון',color:'#bbf76a',logo:'⚽',...scenario.editedClub};
+   };
+ },role==='owner');
+ const start=base+'?club=2&manage=1&entry=panel';
+ await p.goto(start);
+ const click=name=>p.getByRole('button',{name}).first().click();
+ const panel=p.locator('.ycl-root h2 button');
+ await panel.click();
+ await click(/עריכת פרטי הקבוצה/);
+ const field=p.getByLabel('שם הקבוצה',{exact:true});
+ await field.fill('שם חדש');
+ await click(/בחירת סמל 🏆/);
+ await click(/בחירת צבע #ffd459/);
+ await p.evaluate(()=>{scenario.saveFailure=true;});
+ await click(/^שמירת שינויים$/);
+ await p.locator('.ycl-body [role=alert]').filter({hasText:'הנתונים השתנו'}).waitFor();
+ assert.equal(await field.inputValue(),'שם חדש');
+ assert.equal(await p.evaluate(()=>LeagueClub.current().name),'קבוצת ניסיון');
+ await p.evaluate(failRead=>{scenario.saveFailure=false;scenario.clubReadError=failRead;},role==='manager');
+ await click(/^שמירת שינויים$/);
+ if(role==='manager'){
+   // The change was saved, but the list read timed out. Retry only the list.
+   await p.locator('.ycl-body [role=alert]').filter({hasText:'טעינת הקבוצות נכשלה'}).waitFor();
+   assert.equal(await panel.getAttribute('aria-expanded'),'true');
+   assert.equal(await p.evaluate(()=>LeagueClub.current().name),'קבוצת ניסיון');
+   await p.evaluate(()=>{scenario.clubReadError=false;});
+   await click(/^רענון הרשימה$/);
+ }
+ await p.getByRole('button',{name:/עריכת פרטי הקבוצה/}).waitFor();
+ assert.deepEqual(documents,[start]);
+ assert.equal(p.url(),start);
+ await p.locator('.yfc-active').filter({hasText:'שם חדש'}).waitFor();
+ assert.equal(await panel.getAttribute('aria-expanded'),'true');
+ assert.match(await panel.innerText(),/🏆 שם חדש/);
+ assert.equal(await p.locator('.ycl-card .ycl-brand b').textContent(),'שם חדש');
+ assert.deepEqual(await p.evaluate(()=>{
+   const {id,name,logo,color,manager,owner}=LeagueClub.current();
+   return {id,name,logo,color,manager,owner};
+ }),{id:2,name:'שם חדש',logo:'🏆',color:'#ffd459',manager:true,owner:role==='owner'});
+ assert.equal(await p.getByRole('heading',{name:'פאנל ניהול'}).count(),1);
+ if(role==='manager'){
+   // Updating display fields cannot grant access or suppress a later session denial.
+   await p.evaluate(()=>{
+     window.clubFixture=()=>({denied:true});
+     scenario.userEvent('TOKEN_REFRESHED',{user:{id:'local-admin'}});
+   });
+   await p.getByText(/לחשבון הזה אין הרשאת ניהול/).waitFor();
+   assert.equal(await p.locator('.ycl-root').count(),0);
+ }
  assert.deepEqual(errors,[]);
 });
 
