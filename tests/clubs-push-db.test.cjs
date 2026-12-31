@@ -77,6 +77,46 @@ async function setup(db) {
   `);
 }
 
+// Add the current manager/session checks and the real court request, audit,
+// calendar and exclusion triggers to the original push fixture.
+async function setupRequests(db) {
+  const league = migration('20261219211000_league');
+  const admins = migration('20261231011000_clubs_admin');
+  const devices = migration('20261231021000_manager_devices');
+  const players = migration('20261231023000_multi_club_players');
+  await db.exec(`
+    delete from club_managers;
+    create function auth.jwt() returns jsonb language sql stable as $$
+      select jsonb_build_object('session_id',current_setting('request.jwt.claim.sid',true)) $$;
+    create table auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz);
+    insert into auth.sessions(id,user_id) values
+      ('${id(191)}','${id(91)}'),('${id(192)}','${id(92)}'),('${id(193)}','${id(93)}');
+    ${devices.slice(devices.indexOf('alter table public.club_managers'),devices.indexOf('alter table public.club_manager_invites'))}
+    ${devices.slice(devices.indexOf('create or replace function public.club_admin'),devices.indexOf('create function public.club_revoke_player_access'))}
+    ${devices.slice(devices.indexOf('create function public.club_detach_device'),devices.indexOf('-- Bind a key only'))}
+    insert into club_managers(club_id,user_id,session_id,player_id) values
+      (1,'${id(91)}','${id(191)}','${id(1)}'),
+      (2,'${id(92)}','${id(192)}','${id(2)}'),(2,'${id(93)}','${id(193)}','${id(3)}');
+    ${admins.slice(admins.indexOf('create function public.club_audit_action'),admins.indexOf('do $$'))}
+    ${league.slice(league.indexOf('create table public.league_series'),league.indexOf('alter table public.games'))}
+    alter table league_series add column club_id bigint;
+    alter table games alter column id set default gen_random_uuid(),add column field text,
+      add column opening_custom boolean default false, add column series_id uuid,add column occurrence date,
+      add unique(series_id,occurrence);
+    alter table registrations alter column id set default gen_random_uuid(),add unique(game_id),
+      add column match_date date,add column scheduled_day text,add column scheduled_time text,
+      add column scheduled_end_time text,add column scheduled_field text,add column preferred_day text,
+      add column preferred_time text,add column preferred_end_time text,add column preferred_field text,
+      add column approved_at timestamptz;
+    ${league.slice(league.indexOf('create function public.league_day'),league.indexOf('create function public.league_date'))}
+    ${league.slice(league.indexOf('alter table public.registrations add constraint league_court_slot'),league.indexOf('create function public.league_game_booking'))}
+    ${players.slice(players.indexOf('CREATE OR REPLACE FUNCTION public.club_context'),players.lastIndexOf('commit;'))}
+  `);
+  await db.exec(migration('20261231012000_clubs_field'));
+  await db.exec(`create trigger league_game_booking after insert on games
+    for each row execute function public.league_game_booking();`);
+}
+
 test('club isolation for private alerts and browser reminders', async t => {
   const db = new PGlite();
   t.after(() => db.close());
@@ -86,6 +126,7 @@ test('club isolation for private alerts and browser reminders', async t => {
     args.map((_,i)=>'$'+(i+1)).join(',')+') as value',args))[0].value;
   const as = (user,club=1) => db.exec(`reset role; set request.headers='{"x-client-info":"yarka-club/${club}"}';
     set request.jwt.claim.sub='${typeof user==='number'?id(user):''}';
+    set request.jwt.claim.sid='${typeof user==='number'?id(user+100):''}';
     set role ${typeof user==='number'?'authenticated':user}`);
   const check = async (name,fn) => t.test(name,async () => {
     await db.exec('begin');
@@ -322,5 +363,221 @@ test('club isolation for private alerts and browser reminders', async t => {
       assert.deepEqual(result,probe.id===second.id?[]:[{id:first.id}]);
     }
     assert.deepEqual(await rows("select game_id from admin_alerts where kind='promotion_test'"),[{game_id:id(12)}]);
+  });
+
+  await setupRequests(db);
+  await db.exec(migration('20261231030000_club_field_alerts'));
+  const [{day,weekday}] = await rows("select (current_date+5)::text as day,extract(dow from current_date+5)::int as weekday");
+  const request = (date=day) => rpc('club_field_request',date,3,'17:00','19:00','12:00','Private title','Private field');
+  const decide = (rid,approve) => rpc('club_field_decide',rid,approve);
+  const notice = async (rid,kind,user) => {
+    const found = await rows(`select a.id,a.owner_id,t.token from admin_alerts a
+      left join admin_push_tokens t on t.alert_id=a.id where a.club_id=2 and a.field_request_id=$1 and a.kind=$2`,
+      [rid,kind]);
+    assert.deepEqual(found.map(a=>a.owner_id),[id(user)]);
+    return found[0];
+  };
+  const inbox = aid => rows(`select kind,target_id,name,status,game_date::text,weekday,start_time,end_time
+    from admin_recent_alerts($1)`,[aid]);
+  const details = weekly => ({club:'Second club',club_id:2,date:weekly?null:day,
+    weekday:weekly?3:weekday,start:'17:00',end:'19:00'});
+  const delivery = async (alert,kind,users,weekly=false) => {
+    await as('service_role');
+    const delivered = await claim(alert.token);
+    assert.deepEqual(delivered.map(r=>r.subscription.endpoint).sort(),users.map(n=>device(n).endpoint).sort());
+    for (const row of delivered) {
+      assert.equal(row.id,alert.id);
+      assert.equal(row.kind,kind);
+      assert.deepEqual(row.field_request,details(weekly));
+    }
+    assert.deepEqual(await claim(alert.token),[]);
+  };
+
+  await check('a new pitch request goes only to the site owner, with a single ticket for all devices',async () => {
+    await as('anon',2);
+    await denied(()=>request());
+    await as(91,2);
+    await denied(()=>request());
+    await as(90,1);
+    await rpc('admin_push_subscribe',device(190));
+    await as(92,2);
+    const rid = await request();
+    await denied(()=>request());
+    await denied(()=>decide(rid,true));
+    await denied(()=>rpc('club_dispatch_field_alerts',rid));
+    await denied(()=>rows('select requested_by from club_field_requests'));
+    assert.deepEqual(await rows('select id,status from club_field_requests'),[{id:rid,status:'pending'}]);
+    await as('postgres');
+    assert.deepEqual(await rows('select requested_by from club_field_requests where id=$1',[rid]),[{requested_by:id(92)}]);
+    const alert = await notice(rid,'field_request',90);
+    assert.deepEqual(await rows('select payload from net.calls'),[{payload:{token:alert.token}}]);
+    for (const [user,club] of [[91,1],[92,2],[93,2],[90,1]]) {
+      await as(user,club);
+      assert.deepEqual(await inbox(alert.id),[]);
+      assert.deepEqual(await rows('select id from admin_alerts where id=$1',[alert.id]),[]);
+      await rpc('admin_alerts_read',[alert.id]);
+    }
+    assert.deepEqual(await rpc('club_context',null,alert.id),{redirect:2});
+    await as(90,2);
+    assert.deepEqual(await inbox(alert.id),[{kind:'field_request',target_id:rid,name:'Second club',status:'pending',
+      game_date:day,weekday,start_time:'17:00',end_time:'19:00'}]);
+    await denied(()=>claim(alert.token));
+    await delivery(alert,'field_request',[90,190]);
+  });
+
+  for (const weekly of [false,true]) for (const approve of [true,false]) {
+    const status = approve?'approved':'rejected';
+    const kind = 'field_'+status;
+    const sender = weekly?93:92;
+    await check((weekly?'weekly':'single')+' request '+status+' reaches only its requester',async () => {
+      await as(sender,2);
+      const rid = await request(weekly?null:day);
+      await as('postgres');
+      const original = await notice(rid,'field_request',90);
+      await as(90,1);
+      await denied(()=>decide(rid,approve));
+      await as(90,2);
+      await decide(rid,approve);
+      await denied(()=>decide(rid,!approve));
+      assert.deepEqual(await rows(`select status,read_at is not null as handled from admin_recent_alerts($1)`,
+        [original.id]),[{status,handled:true}]);
+      await as('postgres');
+      const decision = await notice(rid,kind,sender);
+      assert.equal((await rows('select id from admin_alerts where field_request_id=$1',[rid])).length,2);
+      assert.equal((await rows("select id from registrations where status='approved'")).length>0,approve);
+      assert.deepEqual(await recipients('booking'),[]);
+      await as('service_role');
+      assert.deepEqual(await claim(original.token),[]);
+      for (const user of [90,weekly?92:93]) {
+        await as(user,2);
+        assert.deepEqual(await inbox(decision.id),[]);
+      }
+      await as(sender,2);
+      assert.deepEqual(await inbox(decision.id),[{kind,target_id:rid,name:'Second club',status,
+        game_date:weekly?null:day,weekday:weekly?3:weekday,start_time:'17:00',end_time:'19:00'}]);
+      await delivery(decision,kind,[sender],weekly);
+    });
+  }
+
+  await check('a conflicting reservation keeps its request pending and never announces approval',async () => {
+    await as(92,2);
+    const rid = await request();
+    await as(91,1);
+    const other = await rpc('club_field_request',day,null,'18:30','19:45','12:00','Busy','');
+    await as(90,1);
+    await decide(other,true);
+    await as(90,2);
+    await denied(()=>decide(rid,true));
+    assert.deepEqual(await rows('select status from club_field_requests where id=$1',[rid]),[{status:'pending'}]);
+    await as('postgres');
+    assert.deepEqual(await rows('select kind from admin_alerts where field_request_id=$1',[rid]),[{kind:'field_request'}]);
+  });
+
+  await check('both inbox entries are created even without any browser subscriptions',async () => {
+    await db.exec('delete from admin_push_devices');
+    await as(92,2);
+    const rid = await request();
+    await as(90,2);
+    await decide(rid,false);
+    await as('postgres');
+    await rpc('club_dispatch_field_alerts');
+    assert.equal((await notice(rid,'field_request',90)).token,null);
+    assert.equal((await notice(rid,'field_rejected',92)).token,null);
+    assert.deepEqual(await rows('select payload from net.calls'),[]);
+  });
+
+  await check('failed network dispatch keeps the request and decision available for retry',async () => {
+    await db.exec('alter table net.calls add constraint simulate_outage check (false)');
+    await as(92,2);
+    const rid = await request();
+    await as('postgres');
+    const original = await notice(rid,'field_request',90);
+    await as(90,2);
+    await decide(rid,true);
+    await as('postgres');
+    const decision = await notice(rid,'field_approved',92);
+    assert.deepEqual(await rows('select payload from net.calls'),[]);
+    await db.exec('alter table net.calls drop constraint simulate_outage');
+    await rpc('club_dispatch_field_alerts');
+    assert.deepEqual(await rows('select payload from net.calls'),[{payload:{token:decision.token}}]);
+    await delivery(decision,'field_approved',[92]);
+    assert.deepEqual(await claim(original.token),[]);
+  });
+
+  await check('a delayed retry reuses the original ticket and skips read or expired entries',async () => {
+    await as(92,2);
+    const rid = await request();
+    await as('postgres');
+    const original = await notice(rid,'field_request',90);
+    await rpc('club_dispatch_field_alerts');
+    assert.equal((await rows('select payload from net.calls')).length,1);
+    await db.exec("update admin_push_tokens set opening_attempt_at=now()-interval '3 minutes'");
+    await rpc('club_dispatch_field_alerts');
+    await rpc('club_dispatch_field_alerts');
+    assert.deepEqual(await rows('select payload from net.calls'),Array(2).fill({payload:{token:original.token}}));
+    await as(90,2);
+    await rpc('admin_alerts_read',[original.id]);
+    await as('service_role');
+    assert.deepEqual(await claim(original.token),[]);
+    await as(90,2);
+    await decide(rid,false);
+    await as('postgres');
+    const decision = await notice(rid,'field_rejected',92);
+    await db.exec("update admin_push_tokens set created_at=now()-interval '11 minutes',opening_attempt_at=null");
+    await rpc('club_dispatch_field_alerts');
+    assert.equal((await rows('select payload from net.calls')).length,3);
+    await as('service_role');
+    assert.deepEqual(await claim(decision.token),[]);
+  });
+
+  await check('a request without an identified author can be resolved without guessing a recipient',async () => {
+    const [{id:rid}] = await rows(`insert into club_field_requests(club_id,weekday,start_time,end_time,opening_time,requested_by)
+      values(2,3,'17:00','19:00','12:00',null) returning id`);
+    await as(90,2);
+    await decide(rid,false);
+    assert.deepEqual(await rows('select status from club_field_requests where id=$1',[rid]),[{status:'rejected'}]);
+    await as('postgres');
+    assert.deepEqual(await recipients('field_rejected'),[]);
+  });
+
+  await check('revoking a requester never transfers the decision to another manager',async () => {
+    await as(92,2);
+    const rid = await request(null);
+    await as('postgres');
+    await rows('delete from club_managers where user_id=$1',[id(92)]);
+    await as(90,2);
+    await decide(rid,false);
+    await as('postgres');
+    assert.deepEqual(await recipients('field_rejected'),[]);
+  });
+
+  for (const [reason,sql] of [
+    ['session expires',`update auth.sessions set not_after=now()-interval '1 second' where user_id='${id(92)}'`],
+    ['club freezes','update clubs set frozen=true where id=2'],
+    ['player loses approval',`update players set status='blocked' where id='${id(2)}'`]
+  ]) await check('decision delivery rechecks access when '+reason,async () => {
+    await as(92,2);
+    const rid = await request();
+    await as(90,2);
+    await decide(rid,false);
+    await as('postgres');
+    const decision = await notice(rid,'field_rejected',92);
+    await db.exec(sql);
+    await as('service_role');
+    assert.deepEqual(await claim(decision.token),[]);
+    await as(92,2);
+    assert.deepEqual(await inbox(decision.id),[]);
+  });
+
+  await check('ordinary pitch alerts keep their own routing and carry no manager request metadata',async () => {
+    await db.exec(`insert into registrations(team_name,status,club_id) values ('Pitch','pending',2)`);
+    assert.deepEqual(await recipients('booking'),[id(90)]);
+    const [{token}] = await rows(`select token from admin_push_tokens t join admin_alerts a on a.id=t.alert_id
+      where a.kind='booking'`);
+    await as('service_role');
+    const [record] = await claim(token);
+    assert.equal(record.kind,'booking');
+    assert.equal(record.field_request,null);
+    assert.deepEqual(await claim(token),[]);
   });
 });

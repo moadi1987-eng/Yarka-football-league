@@ -2,6 +2,8 @@
 (() => {
   'use strict';
   const titles = { member: 'משתמש חדש באתר', player: 'שחקן חדש בליגה', booking: 'בקשה חדשה לשריון המגרש' };
+  const fieldKinds = new Set(['field_request','field_approved','field_rejected']);
+  const weekdays = ['יום ראשון','יום שני','יום שלישי','יום רביעי','יום חמישי','יום שישי','שבת'];
   const gameTitles = {
     confirmation_due: 'חסר אישור הגעה מהספסל', attendance_due: 'חסרים סימוני נוכחות במשחק',
     signup: 'הרשמה חדשה למשחק', bench_signup: 'הרשמה חדשה לספסל',
@@ -10,6 +12,18 @@
   };
 
   function describe(row) {
+    if (fieldKinds.has(row.kind)) {
+      // An owner can open a request someone has already handled. Show its current outcome.
+      const status = row.status || row.kind.slice(6);
+      const decided = status === 'approved' || status === 'rejected';
+      const title = status === 'approved' ? 'בקשת השריון אושרה' :
+        status === 'rejected' ? 'בקשת השריון נדחתה' : 'בקשת שריון חדשה';
+      const date = row.game_date ? row.game_date.split('-').reverse().join('/') :
+        weekdays[row.weekday] && 'כל ' + weekdays[row.weekday];
+      const range = row.start_time && row.end_time && '\u2066'+row.start_time.slice(0,5)+'–'+row.end_time.slice(0,5)+'\u2069';
+      return { ...row, read: !!row.read_at, title, body:[row.name,date,range].filter(Boolean).join(' · '),
+        fieldAction:decided?'לצפייה בהחלטה':'לבדיקת הבקשה' };
+    }
     if (row.kind === 'promotion_test') {
       return { ...describe({ ...row, kind: 'promotion', status: 'pending', name: 'דני ביטל ואורי עלה מהספסל' }),
         test: true, title: '⚽ בדיקת החלפה מהספסל' };
@@ -32,7 +46,7 @@
     return window.React.createElement(Inbox, {...props,club,key:props.userId+':'+club});
   };
 
-  function Inbox({db, userId, club, onOpen, showToast}) {
+  function Inbox({db, userId, club, onOpen, showToast, onFieldChange}) {
     const { createElement: h, useState, useEffect, useRef } = window.React;
     const [openTest] = useState(()=>new URLSearchParams(location.search).get('pushTest')==='1' && !window.LeagueAlertId());
     const [items, setItems] = useState([]);
@@ -72,6 +86,7 @@
       let seen = new Set();
       try { seen = new Set(JSON.parse(localStorage.getItem(key)||'[]')); } catch {}
       let requested = window.LeagueAlertId();
+      let fieldSnapshot = '';
       async function sync(){
         if (!live) return;
         if (running) { again = true; return; }
@@ -89,6 +104,11 @@
             if (extra.data?.length) selected = describe(extra.data[0]);
           }
           const unread = new Map(rows.filter(r=>!r.read).map(r=>[r.id,r]));
+          const snapshot = rows.filter(r=>r.fieldAction).map(r=>r.id+':'+r.status).join(',');
+          if(snapshot!==fieldSnapshot){
+            fieldSnapshot=snapshot;
+            onFieldChange?.();
+          }
           const recent = rows.filter(r=>!r.read && !seen.has(r.id) && r.id!==requested);
           seen = new Set(rows.map(r=>r.id));
           try {localStorage.setItem(key, JSON.stringify([...seen]));} catch {}
@@ -125,6 +145,7 @@
       document.addEventListener('visibilitychange',resume);
       window.addEventListener('online',resume);
       window.addEventListener('focus',resume);
+      window.addEventListener('league-field-decided',sync);
       return ()=>{
         live=false;refresh.current=null;
         db.removeChannel(channel);
@@ -132,8 +153,9 @@
         document.removeEventListener('visibilitychange',resume);
         window.removeEventListener('online',resume);
         window.removeEventListener('focus',resume);
+        window.removeEventListener('league-field-decided',sync);
       };
-    },[db,userId,club]);
+    },[db,userId,club,onFieldChange]);
 
     function toggle(){
       if(pushState==='busy')return;

@@ -240,7 +240,7 @@
         more&&button('פעולות קודמות',()=>setBefore(rows.at(-1).id)));
   }
 
-  function Panel({db,showToast,onSwitch,current}){
+  function Panel({db,showToast,onSwitch,current,requestRevision}){
     const [data,setData]=useState(null);
     const [selected,setSelected]=useState(current.id);
     const [mode,setMode]=useState('view');
@@ -252,6 +252,13 @@
     const owner=data?.owner===true;
     const club=data?.clubs.find(c=>c.id===selected)||data?.clubs.find(c=>c.id===current.id);
     const editing=mode!=='view';
+    // Keep pending counts current while preserving any in-progress club edit.
+    const loadedRequests=useRef(requestRevision);
+    useEffect(()=>{
+      if(editing||busy||loading||loadedRequests.current===requestRevision)return;
+      loadedRequests.current=requestRevision;
+      refresh(n=>n+1);
+    },[requestRevision,editing,busy,loading]);
     useEffect(()=>{
       let live=true;
       setLoading(true);

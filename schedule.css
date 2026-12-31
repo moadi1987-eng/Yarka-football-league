@@ -50,6 +50,8 @@
   border-radius: 9px;
   min-width: 0;
 }
+.ys-request-focus {border-color:var(--ys-lime); background:#1b2b1d; scroll-margin-block:5rem;}
+.ys-request-focus small {display:block; color:#bef264; font-weight:700; margin-bottom:6px;}
 .ys-row, .ys-opening, .ys-actions {
   display: flex;
   align-items: center;

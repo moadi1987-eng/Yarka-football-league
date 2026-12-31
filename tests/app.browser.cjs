@@ -14,11 +14,12 @@ state.alerts=[];
 if(window.startAsManager){state.admin=true;state.alerts=window.startAsManager;}
 if(window.benchFixture)window.benchFixture(state,db);
 const getSession=()=>({data:{session:state.admin?{user:{id:'local-admin'}}:null}});
-db.club_field_requests=[];
+db.club_field_requests=window.fieldRequestRows||[];
 window.supabase={createClient(url,key,options){state.scope=options.global.headers['x-client-info'];
  if(window.sessionFixture)window.sessionFixture(state,options.auth);
  return {
 auth:{getSession:async()=>getSession(),onAuthStateChange(cb){state.userEvent=cb;return {data:{subscription:{unsubscribe(){}}}}},
+ async signInWithOtp({options}){state.loginRedirect=options.emailRedirectTo;return {error:null};},
  async setSession(){state.admin=true;const session=getSession().data.session;state.userEvent('SIGNED_IN',session);return {data:{session}};}},
 functions:{async invoke(name,{body}){
  state.deviceCalls=(state.deviceCalls||0)+1;
@@ -27,6 +28,15 @@ functions:{async invoke(name,{body}){
 }},
 channel:()=>({on(ev,f,cb){state.callbacks[f.table]=cb;return this},subscribe(){return this}}),removeChannel(){},
 from(table){
+ if(table==='club_field_requests'){
+   const filter={};
+   return {
+     select(columns){(state.requestColumns||=[]).push(columns);return this;},
+     eq(k,v){filter[k]=v;return this;},order(){return this;},limit(){return this;},
+     then(res){return Promise.resolve({data:db[table].filter(r=>Object.entries(filter).every(([k,v])=>r[k]===v))
+       .slice(0,window.pageSize).map(r=>({...r})),error:null}).then(res);}
+   };
+ }
  if(table==='app_settings')state.rawSettings=(state.rawSettings||0)+1;
  async function upsert(row,opts){
    state.settingWrite={table,row,opts};
@@ -42,7 +52,15 @@ async rpc(name,args){
  if(name==='owner_home_clubs'||name==='admin_clubs')state.clubAdminQueries=(state.clubAdminQueries||0)+1;
  if(name==='club_context')return {data:window.clubFixture?.(args) || {id:1,owner:state.admin,manager:state.admin,name:'ירכא ליג',logo:'⚽',color:'#bbf76a',frozen:false}};
  if(name==='owner_home_clubs')return {data:window.homeClubs || [LeagueClub.current()]};
- if(name==='admin_clubs')return {data:{owner:LeagueClub.current().owner,clubs:[{...LeagueClub.current(),players:15,games:2,requests:0,managers:[]}]}};
+ if(name==='admin_clubs')return {data:{owner:LeagueClub.current().owner,clubs:[{...LeagueClub.current(),players:15,games:2,
+   requests:db.club_field_requests.filter(row=>row.status==='pending').length,managers:[]}]}};
+ if(name==='club_field_decide'){
+   (state.decisions||=[]).push(args);
+   const request=db.club_field_requests.find(r=>r.id===args.p_id);
+   request.status=args.p_approve?'approved':'rejected';
+   for(const row of state.alerts)if(row.target_id===request.id)row.status=request.status;
+   return {error:null};
+ }
  if(name==='claim_club_management')return {data:0};
  if(name==='club_member_lookup')return {data:db.members.find(row=>row.phone===args.p_phone)||null};
  if(name==='club_busy_slots')return {data:window.busySlots||[]};
@@ -1008,6 +1026,124 @@ test('manager alerts distinguish roster and bench activity and open the matching
  assert.doesNotMatch(await pop.innerText(),/וואטסאפ|אורי מיכאל לוי/);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  assert.deepEqual(errors,[]);
+});
+
+test('field request alerts refresh the owner queue and lead to a single explicit decision',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>browser.close());
+ const p=await browser.newPage({viewport:{width:320,height:710}});p.setDefaultTimeout(4500);
+ await routeFixture(p);
+ await p.addInitScript(()=>{
+   window.startAsManager=[];
+   window.clubFixture=()=>({id:2,owner:true,manager:true,name:'קבוצה שנייה',color:'#bbf76a',logo:'⚽'});
+ });
+ await p.goto(base+'?club=2&manage=1');
+ const requests=p.getByRole('button',{name:/בקשות למשחקים/});
+ await requests.click();
+ await p.getByText('אין בקשות ממתינות.').waitFor();
+ await p.getByRole('button',{name:/ניהול קבוצות/}).click();
+ const count=p.locator('.ycl-stats div').filter({hasText:'בקשות למגרש בהמתנה'}).locator('dd').first();
+ await count.waitFor();assert.equal(await count.innerText(),'0');
+ const id='dddddddd-0000-4000-8000-000000000002';
+ await p.evaluate(id=>{
+   const row={id,club_id:2,game_date:'2099-03-27',weekday:5,start_time:'18:10',end_time:'19:20',opening_time:'12:00',status:'pending',title:'משחק ערב'};
+   testdb.club_field_requests.push({...row,id:'other',title:'משחק אחר'},row);
+   const event={...row,id:'a0000000-0000-4000-8000-000000000002',kind:'field_request',name:'קבוצה שנייה',target_id:id,created_at:new Date().toISOString()};
+   scenario.alerts.unshift(event);
+   scenario.callbacks.admin_alerts({});
+ },id);
+ const pop=p.locator('.yfa-toast');
+ await pop.waitFor();
+ assert.match(await pop.innerText(),/בקשת שריון.*קבוצה שנייה.*27\/03\/2099.*18:10–19:20/s);
+ await p.getByText('בקשות למשחקים (2)').waitFor();
+ await count.filter({hasText:'2'}).waitFor();
+ assert.ok(await pop.locator('p').evaluate(el=>el.scrollHeight<=el.clientHeight+1));
+ await pop.getByRole('button',{name:'לבדיקת הבקשה'}).click();
+ const card=p.locator('#league-field-request-'+id);
+ await card.waitFor();
+ await p.waitForFunction(id=>document.activeElement?.id==='league-field-request-'+id,id);
+ assert.equal(await requests.getAttribute('aria-expanded'),'true');
+ assert.match(await card.innerText(),/משחק ערב/);
+ assert.equal(await p.evaluate(()=>scenario.decisions?.length||0),0);
+ assert.equal(await p.getByText(/משחק ערב/).count(),1);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ p.once('dialog',d=>d.dismiss());
+ await card.getByRole('button',{name:'אישור ושריון'}).click();
+ assert.equal(await p.evaluate(()=>scenario.decisions?.length||0),0);
+ p.once('dialog',d=>d.accept());
+ await card.getByRole('button',{name:'אישור ושריון'}).click();
+ await card.getByText('אושרה',{exact:true}).waitFor();
+ assert.deepEqual(await p.evaluate(()=>scenario.decisions),[{p_id:id,p_approve:true}]);
+ await p.locator('.yfa-bell').click();
+ const item=p.locator('.yfa-event').filter({hasText:'קבוצה שנייה'});
+ await item.getByText('לצפייה בהחלטה',{exact:false}).waitFor();
+ await item.click();
+ await card.getByText('אושרה',{exact:true}).waitFor();
+ assert.equal(await card.locator('button').count(),0);
+});
+
+test('field request push after login opens the exact request in the selected club, never decides it',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>browser.close());
+ const p=await browser.newPage({viewport:{width:360,height:760}});p.setDefaultTimeout(4500);
+ await routeFixture(p);
+ const id='a0000000-0000-4000-8000-000000000002',request='b0000000-0000-4000-8000-000000000002';
+ await p.addInitScript(({id,request})=>{
+   window.clubFixture=()=>({id:2,owner:scenario.admin,manager:scenario.admin,name:'מועדון שני',color:'#bbf76a',logo:'⚽'});
+   const entry={id:request,club_id:2,game_date:null,weekday:6,start_time:'08:00',end_time:'10:00',opening_time:'12:00',title:'אימון בוקר',status:'pending'};
+   window.fieldRequestRows=[entry];
+   window.pendingAlert={...entry,id,kind:'field_request',target_id:request,name:'מועדון שני',created_at:new Date().toISOString()};
+ },{id,request});
+ await p.goto(base+'?club=2&alert='+id);
+ await p.locator('input[type=password]').waitFor();
+ assert.equal(await p.locator('#ys-requests-content').count(),0);
+ assert.equal(new URL(p.url()).searchParams.get('alert'),id);
+ await p.locator('input[type=email]').fill('local-owner@example.invalid');
+ await p.getByRole('button',{name:'שליחת קישור כניסה למייל'}).click();
+ const loginLink=new URL(await p.evaluate(()=>scenario.loginRedirect));
+ assert.equal(loginLink.searchParams.get('alert'),id);
+ assert.equal(loginLink.searchParams.get('club'),'2');
+ await p.goto(loginLink.href);
+ await p.locator('input[type=password]').waitFor();
+ await p.evaluate(()=>{
+   scenario.admin=true;scenario.alerts=[pendingAlert];scenario.userEvent('SIGNED_IN',{user:{id:'local-admin'}});
+ });
+ const card=p.locator('#league-field-request-'+request);
+ await card.waitFor();
+ await card.getByRole('button',{name:'דחייה'}).waitFor();
+ assert.match(await card.innerText(),/כל שבת.*08:00–10:00/s);
+ assert.equal(await p.evaluate(()=>scenario.scope),'yarka-club/2');
+ assert.equal(new URL(p.url()).searchParams.has('alert'),false);
+ assert.ok(await p.evaluate(()=>scenario.alerts[0].read_at));
+ assert.equal(await p.evaluate(()=>scenario.decisions?.length||0),0);
+});
+
+test('field decisions open read-only from push and bell, including older requests outside the first page',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>browser.close());
+ for(const [status,title] of [['approved','אושרה'],['rejected','נדחתה']]){
+   const p=await browser.newPage({viewport:{width:320,height:710}});p.setDefaultTimeout(4500);
+   await routeFixture(p);
+   const id='a0000000-0000-4000-8000-000000000002',request='b0000000-0000-4000-8000-000000000002';
+   await p.addInitScript(({id,request,status})=>{
+     window.clubFixture=()=>({id:2,owner:false,manager:true,name:'קבוצה שנייה',color:'#bbf76a',logo:'⚽'});
+     const entry={id:request,club_id:2,game_date:null,weekday:3,start_time:'20:00',end_time:'22:00',opening_time:'12:00',title:'רביעי מיוחד',status};
+     window.fieldRequestRows=[...Array.from({length:12},(_,i)=>({...entry,id:'old'+i,title:'אחר '+i})),entry];
+     if(status==='rejected')window.pageSize=10;
+     window.startAsManager=[{...entry,id,kind:'field_'+status,name:'קבוצה שנייה',target_id:request,created_at:new Date().toISOString()}];
+   },{id,request,status});
+   await p.goto(base+'?club=2&alert='+id);
+   const card=p.locator('#league-field-request-'+request);
+   await card.waitFor();await card.getByText(title,{exact:true}).waitFor();
+   assert.match(await card.innerText(),/רביעי מיוחד/);
+   assert.equal(await card.locator('button').count(),0);
+   assert.equal(await p.evaluate(()=>scenario.decisions?.length||0),0);
+   await p.locator('.yfa-bell').click();
+   const event=p.locator('.yfa-event');
+   assert.match(await event.innerText(),new RegExp(title+'.*קבוצה שנייה.*כל יום רביעי.*20:00–22:00','s'));
+   await event.click();
+   await p.waitForFunction(id=>document.activeElement?.id==='league-field-request-'+id,request);
+   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   assert.ok(await p.evaluate(()=>scenario.requestColumns.every(cols=>!cols.includes('*')&&!cols.includes('requested_by'))));
+   await p.close();
+ }
 });
 
 test('a device alert link resolves only for an authenticated administrator',async t=>{

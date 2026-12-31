@@ -925,6 +925,7 @@ const [eventId,setEventId] = useState(()=>initial?.view==='home'?initial.data?.e
 const eventDetail=view==='home' && eventId && registrations.find(r=>r.id===eventId && r.status!=='archived');
 const [notifyDialog, setNotifyDialog] = useState(null);
 const [rejectDialog, setRejectDialog] = useState(null);
+const [requestRevision,refreshRequests]=React.useReducer(n=>n+1,0);
 const gameAlerts=['opening','opening_test','promotion','promotion_test','replacement',
  'signup','bench_signup','withdrawal','bench_withdrawal','attendance_due','confirmation_due',
  'task_lineup','task_roster','task_attendance','task_reports'];
@@ -940,7 +941,8 @@ function openAlert(item) {
    return;
  }
  const hub=item.kind==='player';
- setFocusAlert({kind:item.kind,target:item.target_id,view:hub?'players':'admin',nonce:Date.now()});
+ setFocusAlert({kind:item.kind,target:item.target_id,requestId:item.fieldAction?item.target_id:null,
+   view:hub?'players':'admin',nonce:Date.now()});
  if(hub) openGame(null,true);
  else {
    setView('admin');
@@ -952,7 +954,8 @@ useEffect(()=>{
  if(!focusAlert||!authReady)return;
  if(!user || view!==focusAlert.view){setFocusAlert(null);return;}
  const signup=focusAlert.kind==='signup';
- if(!signup && gameAlerts.includes(focusAlert.kind))return;
+ // The request panel handles its own asynchronous loading and focus.
+ if(focusAlert.requestId || (!signup && gameAlerts.includes(focusAlert.kind)))return;
  const id=(signup?'game-':'league-'+focusAlert.kind+'-')+focusAlert.target;
  let frame;
  const observer=new MutationObserver(find);
@@ -1368,7 +1371,7 @@ approvalDialog && __h(ApprovalDialog, { reg: approvalDialog, registrations: regi
 notifyDialog && __h(NotifyDialog, { reg: notifyDialog, onClose: () => setNotifyDialog(null) }),
 rejectDialog && __h(RejectDialog, { reg: rejectDialog, onClose: () => setRejectDialog(null), onReject: rejectRegistration }),
 eventDetail && __h(EventDetailDialog, { event: eventDetail, onOpenGame: openGame, onClose: () => setEventDetail(null), isAdmin: !!user && club().owner, onApprove: () => smartApprove(eventDetail), onReject: () => { setEventDetail(null); setRejectDialog(eventDetail); }, onDelete: () => deleteRegistration(eventDetail.id), onEdit: () => { setEventDetail(null); setApprovalDialog(eventDetail); } }),
-__h(Header, { user: user,alerts:user&&__h(window.LeagueAdminAlerts,{key:user.id+':'+club().id,userId:user.id,db:supabase,onOpen:openAlert,showToast}), onHome: () => setView('home'), onAdmin: () => setView(user ? 'admin' : 'adminLogin'), onLogout: logout }),
+__h(Header, { user: user,alerts:user&&__h(window.LeagueAdminAlerts,{key:user.id+':'+club().id,userId:user.id,db:supabase,onOpen:openAlert,onFieldChange:refreshRequests,showToast}), onHome: () => setView('home'), onAdmin: () => setView(user ? 'admin' : 'adminLogin'), onLogout: logout }),
 __h('div',{className:'yfc-active',style:{borderColor:activeClub.color}},
  view==='home' && window.LeagueHomeClubSwitch ?
  __h(window.LeagueHomeClubSwitch,{club:activeClub,...(user && activeClub.owner ?
@@ -1388,7 +1391,7 @@ __h("button", { type: "button", onClick: switchMember, className: "block mx-auto
 view === 'booking' && wantBooking && __h('p',{className:'league-offer',role:'status'},'טוען את אפשרויות ההזמנה…'),
 view === 'booking' && !wantBooking && __h(RegisterForm, { onSwitchMember: switchMember, registrations: registrations, settings: settings, member: currentMember, onBack: () => { setView('home'); setCurrentMember(null); }, onSubmit: submitRegistration }),
 view === 'adminLogin' && __h(AdminLogin, { onBack: () => setView('home'), onLogin: login }),
-readyForView && view === 'admin' && user && __h(AdminPanel, { key:focusAlert?.nonce||'admin', focusAlert, onRequest:openAlert, pending: pending, approved: approved, rejected: rejected, archived: archived, members: members, settings: settings, onApprove: smartApprove, onReject: (r) => setRejectDialog(r), onDelete: deleteRegistration, onEdit: (r) => setApprovalDialog(r), onResetWeek: resetWeek, onApproveMember: approveMember, onBlockMember: blockMember, onUnblockMember: unblockMember, onDeleteMember: deleteMember, onSaveSetting: saveSetting, onPlayers: () => manageMatch(null), onCards:()=>openGame(null,true,true), onProgress:()=>setView("progress"), showToast, onChanged: () => loadData(true), onManage:manageMatch }))),
+readyForView && view === 'admin' && user && __h(AdminPanel, { key:focusAlert?.nonce||'admin', focusAlert, requestRevision, onRequest:openAlert, pending: pending, approved: approved, rejected: rejected, archived: archived, members: members, settings: settings, onApprove: smartApprove, onReject: (r) => setRejectDialog(r), onDelete: deleteRegistration, onEdit: (r) => setApprovalDialog(r), onResetWeek: resetWeek, onApproveMember: approveMember, onBlockMember: blockMember, onUnblockMember: unblockMember, onDeleteMember: deleteMember, onSaveSetting: saveSetting, onPlayers: () => manageMatch(null), onCards:()=>openGame(null,true,true), onProgress:()=>setView("progress"), showToast, onChanged: () => loadData(true), onManage:manageMatch }))),
 __h("footer", { className: "border-t border-stone-800 mt-16 py-6 text-center text-xs text-stone-600" }, "\u26BD ירכא ליג")));
 }
 function Header({ user, alerts, onHome, onAdmin, onLogout }) {
@@ -1732,8 +1735,9 @@ async function emailLink() {
  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address))return setError('הזינו כתובת דוא״ל תקינה');
  setLoading(true);setSent(false);setError('');
  try {
+  const alertId=window.LeagueAlertId();
   const {error}=await withTimeout(supabase.auth.signInWithOtp({email:address,
-   options:{emailRedirectTo:location.origin+'/?club='+club().id+'&manage=1'}}),20000);
+   options:{emailRedirectTo:location.origin+'/?club='+club().id+'&manage=1'+(alertId?'&alert='+alertId:'')}}),20000);
   if(error)throw error;
   setSent(true);
  } catch {setError('לא הצלחנו לשלוח קישור כניסה. נסו שוב בעוד דקה.');}
@@ -1796,7 +1800,7 @@ return __h('section',{className:'yfa-group'},
  __h('div',{id:'admin-group-'+id,hidden:!open,className:'yfa-group-body space-y-3'},
   open && (items?.length===0 ? __h('p',{className:'text-stone-400 text-center'},'אין כרגע') : children)));
 }
-function AdminPanel({ showToast, onChanged, onProgress, onCards, onManage, onRequest, focusAlert, pending, approved, rejected, archived, members, settings, onApprove, onReject, onDelete, onEdit, onResetWeek, onApproveMember, onBlockMember, onUnblockMember, onDeleteMember, onSaveSetting, onPlayers }) {
+function AdminPanel({ showToast, onChanged, onProgress, onCards, onManage, onRequest, focusAlert, requestRevision, pending, approved, rejected, archived, members, settings, onApprove, onReject, onDelete, onEdit, onResetWeek, onApproveMember, onBlockMember, onUnblockMember, onDeleteMember, onSaveSetting, onPlayers }) {
 const [revision,refreshGames]=useState(0);
 const [now,setNow]=useState(Date.now);
 useEffect(()=>{
@@ -1817,11 +1821,12 @@ const approvedMembers = members.filter(m => m.status === 'approved');
 const blockedMembers = members.filter(m => m.status === 'blocked');
 return (__h("div", { className: "yfa-dashboard px-4 py-8" },
 __h("h1", { className: "text-5xl font-black text-stone-100 mb-4 font-display" }, "פאנל ניהול"),
-__h(window.LeagueClubsAdmin,{db:supabase,showToast,onSwitch:Clubs.switchTo}),
+__h(window.LeagueClubsAdmin,{db:supabase,showToast,onSwitch:Clubs.switchTo,requestRevision:requestRevision+':'+revision}),
 window.LeagueTaskCenter && __h(window.LeagueTaskCenter,{db:supabase,onManage,onRequest,
  revision:[revision,pending.length,pendingMembers.length].join('/')}),
 __h(ManagedGamePicker,{db:supabase,onChoose:onManage,onAllGames:onPlayers,revision,now}),
-__h(SchedulePanel,{showToast,onChanged:()=>{refreshGames(n=>n+1);return onChanged()}}),
+__h(SchedulePanel,{showToast,requestRevision,requestId:focusAlert?.requestId,
+ onChanged:()=>{refreshGames(n=>n+1);return onChanged()}}),
 __h(AdminGroup,{id:'players',title:'שחקנים ודירוגים'},
 __h("button", { onClick:onCards, className:"league-progress-link yfl-cards-button" },
 __h("div",null,__h("strong",null,"כרטיסי שחקנים"),

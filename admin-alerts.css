@@ -163,10 +163,16 @@
 }
 .yfa-message strong { color: #ecfccb; font-size: 16px; line-height: 1.4; }
 .yfa-message p { color: #e2e3dc; margin-top: 3px; }
+.yfa-field-toast .yfa-message p {display:block; overflow:visible;}
+.yfa-field-toast .yfa-open {white-space:nowrap;}
+.yfa-field-action {font-weight:700; color:var(--yfa-accent);}
 @media (max-width: 420px) {
   .yfa-toast { grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px; padding-inline: 10px 4px; }
   .yfa-toast-icon { display: none; }
   .yfa-open { padding-inline: 10px; }
+  .yfa-field-toast {grid-template-columns:minmax(0,1fr) auto;}
+  .yfa-field-toast .yfa-close {grid-area:1/2;}
+  .yfa-field-toast .yfa-open {grid-column:1/-1; margin-inline-end:6px;}
 }
 @media (hover: hover) {
   .yfa-close:hover, .yfa-event:hover { background: #34352c; }

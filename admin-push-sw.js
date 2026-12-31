@@ -39,6 +39,34 @@ function validId(id) {
   return typeof id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
 }
 
+const fieldMessages = new Map([
+  ['field_request', 'בקשת שריון חדשה'],
+  ['field_approved', 'בקשת השריון אושרה'],
+  ['field_rejected', 'בקשת השריון נדחתה']
+]);
+const weekdays = ['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
+
+function validClub(id) {
+  return Number.isSafeInteger(id) && id > 0 && id < 1e15;
+}
+
+function fieldNotification({ id, activity, field_request }) {
+  const { club, club_id, date, weekday, start, end } = field_request || {};
+  const time = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  if (!validClub(club_id) || typeof club !== 'string' || !club.trim() || [...club].length > 60 ||
+      /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(club) ||
+      !Number.isInteger(weekday) || !weekdays[weekday] ||
+      typeof start !== 'string' || typeof end !== 'string' || !time.test(start) || !time.test(end) || start >= end ||
+      (date !== null && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)))) return;
+  const when = date === null ? 'בכל יום ' + weekdays[weekday] : '\u2066' + date.split('-').reverse().join('/') + '\u2069';
+  return {
+    body: fieldMessages.get(activity) + ' · \u2068' + club + '\u2069\n' + when + ' · \u2066' + start + '–' + end + '\u2069',
+    action: activity === 'field_request' ? { action: 'review-request', title: 'לבדיקת הבקשה' }
+      : { action: 'view-decision', title: 'לצפייה בהחלטה' },
+    data: { id, kind: 'booking', club_id }
+  };
+}
+
 // Activate new alert types even when a league tab stays open.
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 
@@ -98,7 +126,10 @@ self.addEventListener('push', event => {
   }
   if (!validId(alert?.id) || !messages.has(alert.kind)) return;
   const { id, kind } = alert;
-  const action = actions.get(kind);
+  const isField = kind === 'booking' && fieldMessages.has(alert.activity);
+  const field = isField ? fieldNotification(alert) : null;
+  if (isField && !field) return;
+  const action = field?.action || actions.get(kind);
   const tag = ['bench', 'reminder', 'report'].includes(kind) ? kind : 'alert';
   const receipt = kind === 'promotion' && alert.test === true && validId(alert.receipt) ? alert.receipt : null;
   event.waitUntil(deliver({
@@ -106,22 +137,23 @@ self.addEventListener('push', event => {
       ? '⚽ בדיקת התראה לפתיחת ההרשמה. לחצו להכנת הודעה לקבוצה בוואטסאפ.'
       : kind === 'promotion' && alert.test === true
       ? '⚽ בדיקה בלבד · דני ביטל ואורי עלה מהספסל. לחצו להכנת הודעה בוואטסאפ.'
-      : activityMessages.get(kind)?.get(alert.activity) ?? messages.get(kind),
+      : field?.body ?? activityMessages.get(kind)?.get(alert.activity) ?? messages.get(kind),
     ...(action && self.Notification?.maxActions > 0 ? { actions: [action] } : {}),
     dir: 'rtl', lang: 'he',
     icon: '/league-icon.png',
     tag: 'league-' + tag + '-' + id,
-    data: tag !== 'alert' || kind === 'promotion' ? { id, kind } : { id }
+    data: field?.data ?? (tag !== 'alert' || kind === 'promotion' ? { id, kind } : { id })
   }, receipt));
 });
 
-async function openNotification(id, kind) {
+async function openNotification(id, kind, clubId) {
   const root = self.location.origin + '/';
-  const query = kind === 'report' ? '?profile=1&report='
+  const query = kind === 'booking' ? '?club=' + clubId + '&alert='
+    : kind === 'report' ? '?profile=1&report='
     : kind === 'reminder' || kind === 'bench' ? '?game=' : '?alert=';
   const target = root + query + id;
   // Recheck eligibility and deadlines even if the exact link is already open.
-  const refresh = kind === 'bench' || kind === 'promotion' || kind === 'report';
+  const refresh = kind === 'booking' || kind === 'bench' || kind === 'promotion' || kind === 'report';
   const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }).catch(() => []);
   const tab = windows.find(w => w.url === target) || windows.find(w => w.url === root && w.navigate);
   if (tab) {
@@ -137,8 +169,9 @@ async function openNotification(id, kind) {
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const { id, kind } = event.notification.data || {};
-  if (validId(id) && [undefined, 'reminder', 'bench', 'promotion', 'report'].includes(kind)) {
-    event.waitUntil(openNotification(id, kind));
+  const { id, kind, club_id } = event.notification.data || {};
+  if (validId(id) && (kind === 'booking' ? validClub(club_id) :
+      [undefined, 'reminder', 'bench', 'promotion', 'report'].includes(kind))) {
+    event.waitUntil(openNotification(id, kind, club_id));
   }
 });

@@ -41,7 +41,7 @@
       return () => clearTimeout(timer);
     }, [focused, hovered]);
 
-    return h('div', { className: 'yfa-toast',
+    return h('div', { className: item.fieldAction ? 'yfa-toast yfa-field-toast' : 'yfa-toast',
       onFocus: () => setFocused(true),
       onBlur: e => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); },
       onPointerEnter: e => { if (e.pointerType === 'mouse') setHovered(true); },
@@ -51,8 +51,8 @@
     h('div', { role: 'status', 'aria-atomic': true, className: 'yfa-message' },
       h('strong', null, item.title),
       item.body && h('p', null, item.body)),
-    h('button', { type: 'button', className: 'yfa-open', 'aria-label': draft ? 'הכנת הודעה לוואטסאפ' : 'פתיחת ההתראה',
-      onClick: () => onOpen(item) }, draft ? 'לוואטסאפ' : 'פתיחה'),
+    h('button', { type: 'button', className: 'yfa-open', 'aria-label': item.fieldAction || (draft ? 'הכנת הודעה לוואטסאפ' : 'פתיחת ההתראה'),
+      onClick: () => onOpen(item) }, item.fieldAction || (draft ? 'לוואטסאפ' : 'פתיחה')),
     h('button', { type: 'button', className: 'yfa-close', 'aria-label': 'סגירת ההתראה',
       onClick: () => onDismiss() }, '×'));
   }
@@ -145,6 +145,7 @@
               !item.read && h('span', { className: 'yfa-dot', role: 'img', 'aria-label': 'לא נקראה' }),
               h('strong', null, item.title),
               item.body && h('span', null, item.body),
+              item.fieldAction && h('span', { className: 'yfa-field-action' }, item.fieldAction + ' ←'),
               hasDraft(item) && h('span', { className: 'yfa-draft' }, 'הכנת הודעה לוואטסאפ ←'),
               Number.isFinite(date) && h('time', { dateTime: item.created_at, dir: 'ltr' }, timestamp.format(date))));
         }))));

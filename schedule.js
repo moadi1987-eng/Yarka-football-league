@@ -206,8 +206,17 @@
           series.active ? 'השהיה' : 'הפעלה מחדש'));
     }
 
-    function RequestCard({ request, save, busy, frozen }) {
+    function RequestCard({ request, save, busy, frozen, focused }) {
       const { id, game_date, start_time, end_time, status, title, field, opening_time } = request;
+      const card = useRef(null);
+      useEffect(() => {
+        if (!focused) return;
+        const frame = requestAnimationFrame(() => {
+          card.current?.focus({ preventScroll: true });
+          card.current?.scrollIntoView({ block: 'center' });
+        });
+        return () => cancelAnimationFrame(frame);
+      }, [focused, id]);
       const pending = status === 'pending';
       const label = { pending: 'ממתינה לאישור', approved: 'אושרה', rejected: 'נדחתה' }[status];
       const date = game_date ? game_date.split('-').reverse().join('/') : 'כל ' + displayDay(request.weekday);
@@ -219,7 +228,9 @@
         save('club_field_decide', { p_id: id, p_approve: approve },
           approve ? 'הבקשה אושרה והמשחק נוסף ללוח' : 'הבקשה נדחתה');
       }
-      return h('article', { className: 'ys-card' },
+      return h('article', { className: focused ? 'ys-card ys-request-focus' : 'ys-card',
+        ref: card, id: 'league-field-request-' + id, tabIndex: focused ? -1 : undefined },
+        focused && h('small', null, 'הבקשה מההתראה'),
         h('div', { className: 'ys-row' },
           h('h3', null, date, ' · ', h('bdi', { dir: 'ltr' }, range)),
           h('span', { className: status === 'approved' ? 'ys-active' : 'ys-paused' }, label)),
@@ -231,12 +242,14 @@
           h('button', { type: 'button', disabled: busy, onClick: () => decide(false) }, 'דחייה')));
     }
 
-    function RequestPanel({ rows, failed, load, save, busy, club }) {
-      const [open, setOpen] = useState(false);
+    function RequestPanel({ rows, failed, load, save, busy, club, requestId }) {
+      const [open, setOpen] = useState(!!requestId);
       const [adding, setAdding] = useState(false);
+      const selected = requestId && rows?.find(r => r.id === requestId);
       const pending = rows?.filter(r => r.status === 'pending') || [];
-      const decided = rows?.filter(r => r.status !== 'pending').slice(0, 10) || [];
-      const card = request => h(RequestCard, { key: request.id, request, busy, save, frozen: club.frozen });
+      const decided = rows?.filter(r => r.status !== 'pending' && r !== selected).slice(0, 10) || [];
+      const card = request => h(RequestCard, { key: request.id, request, busy, save,
+        frozen: club.frozen, focused: request === selected });
       async function submit(form) {
         const ok = await save('club_field_request', requestParams(form), 'הבקשה נשלחה למנהל האתר');
         if (ok) setAdding(false);
@@ -254,7 +267,9 @@
           caption(owner() ? 'אישור בקשה מוסיף את המשחק ללוח ושומר את המועד לקבוצה.'
             : 'המגרש יישמר רק אחרי אישור מנהל האתר. לבקשה שבועית פתחו את ״משחקים קבועים״.'),
           failed ? alert('לא ניתן לטעון את הבקשות. נסו לרענן שוב.')
-            : !rows ? caption('טוען בקשות…') : pending.length > 0 ? pending.map(card) : caption('אין בקשות ממתינות.'),
+            : !rows ? caption('טוען בקשות…') : h(window.React.Fragment, null,
+              requestId && (selected ? card(selected) : alert('הבקשה מההתראה אינה זמינה בקבוצה הזו.')),
+              pending.length > 0 ? pending.filter(r => r !== selected).map(card) : caption('אין בקשות ממתינות.')),
           !owner() && !club.frozen && (adding
             ? h(GameFields, { oneOff: true, busy, onCancel: () => setAdding(false), onSubmit: submit })
             : h('button', { type: 'button', className: 'ys-primary', onClick: () => setAdding(true), disabled: busy },
@@ -268,7 +283,7 @@
       return h(ClubSchedule, { ...props, club, key: club?.id });
     }
 
-    function ClubSchedule({ showToast, onChanged, club }) {
+    function ClubSchedule({ showToast, onChanged, club, requestId, requestRevision }) {
       const [open, setOpen] = window.LeagueResume?.useState
         ? window.LeagueResume.useState('admin.recurring', false) : useState(false);
       const [items, setItems] = useState(null);
@@ -283,13 +298,24 @@
         if (!club) return;
         const n = ++sequence.current;
         try {
-          const { data, error } = await supabase.from('club_field_requests').select('*')
-            .eq('club_id', club.id)
+          const selectRequests = () => supabase.from('club_field_requests')
+            .select('id,club_id,created_at,game_date,weekday,start_time,end_time,opening_time,title,field,status,decided_at')
+            .eq('club_id', club.id);
+          const { data, error } = await selectRequests()
             .order('decided_at', { ascending: false, nullsFirst: true })
             .order('created_at', { ascending: false });
           if (error) throw error;
+          if (n !== sequence.current) return;
+          // Older decisions may have fallen outside the first page. Do not trust
+          // the notification for status or reuse its details as approval data.
+          let rows = data;
+          if (requestId && !rows.some(r => r.id === requestId)) {
+            const result = await selectRequests().eq('id', requestId).limit(1);
+            if (result.error) throw result.error;
+            if (result.data?.length) rows = rows.concat(result.data);
+          }
           if (n === sequence.current) {
-            setRequests(data);
+            setRequests(rows);
             setRequestError(false);
           }
         } catch {
@@ -313,8 +339,8 @@
         if (!club) return;
         loadRequests();
         window.addEventListener('focus', loadRequests);
-        return () => window.removeEventListener('focus', loadRequests);
-      }, []);
+        return () => { sequence.current++; window.removeEventListener('focus', loadRequests); };
+      }, [requestId, requestRevision]);
 
       async function save(name, args, message) {
         if (busy) return false;
@@ -329,6 +355,7 @@
           return false;
         }
         showToast(message);
+        if (name === 'club_field_decide') window.dispatchEvent(new Event('league-field-decided'));
         await Promise.all([load(), loadRequests()]);
         try {
           await onChanged();
@@ -350,7 +377,7 @@
       }
 
       return h(window.React.Fragment, null,
-        club && h(RequestPanel, { rows: requests, failed: requestError, load: loadRequests, save, busy, club }),
+        club && h(RequestPanel, { rows: requests, failed: requestError, load: loadRequests, save, busy, club, requestId }),
         h('section', { dir: 'rtl', className: 'ys-panel', 'aria-labelledby': 'ys-schedule-heading' },
         h('h2', { id: 'ys-schedule-heading' },
           h('button', {

@@ -433,6 +433,67 @@ test('worker handles real push and click events and never includes personal payl
   }
 });
 
+const fieldSlot = {club:'אריות ירכא',club_id:2,date:'2027-01-06',weekday:3,start:'20:00',end:'22:00'};
+const fieldTarget = origin + '/?club=2&alert=' + id;
+test('a field request and both decisions open the correct club with no league tab, even without buttons', async () => {
+  for (const [activity, message] of [
+    ['field_request', /בקשת שריון חדשה/], ['field_approved', /אושרה/], ['field_rejected', /נדחתה/]
+  ]) {
+    for (const date of [fieldSlot.date,null]) {
+      for (const maxActions of [0,2]) {
+        const w = worker([],maxActions);
+        await w.push(JSON.stringify({ id, kind:'booking', activity, url:'https://evil.test', name:'private',
+          field_request:{...fieldSlot,date,phone:'private',title:'private'} }));
+        assert.equal(w.notices.length,1);
+        const {options}=w.notices[0];
+        assert.match(options.body,message);
+        assert.match(options.body,/אריות ירכא/);
+        assert.match(options.body,date ? /06\/01\/2027/ : /בכל יום רביעי/);
+        assert.match(options.body,/\u206620:00–22:00\u2069/);
+        assert.doesNotMatch(JSON.stringify(options),/private|evil/);
+        assert.deepEqual(structuredClone(options.data),{id,kind:'booking',club_id:2});
+        assert.equal(options.actions?.[0].title,maxActions
+          ? activity==='field_request' ? 'לבדיקת הבקשה' : 'לצפייה בהחלטה' : undefined);
+        await w.click(options.data);
+        assert.deepEqual(w.opened,[fieldTarget]);
+        assert.deepEqual(w.requests,[]);
+      }
+    }
+  }
+});
+
+test('field request clicks revalidate the club and alert IDs and reload stale decisions', async () => {
+  const visits=[];
+  const tab={url:fieldTarget,navigate:async url=>{visits.push(url);return tab;},focus:async()=>visits.push('focus')};
+  const w=worker([tab],2);
+  for (const club_id of [undefined,null,0,-5,'2&manage=1',[2],1.1,1e15]) {
+    await w.click({id,kind:'booking',club_id});
+    await w.push(JSON.stringify({id,kind:'booking',activity:'field_request',field_request:{...fieldSlot,club_id}}));
+  }
+  await w.click({id:id+'&approve=1',kind:'booking',club_id:2});
+  assert.deepEqual(w.notices,[]);
+  assert.deepEqual(w.opened,[]);
+  assert.deepEqual(visits,[]);
+  await w.click({id,kind:'booking',club_id:2});
+  assert.deepEqual(visits,[fieldTarget,'focus']);
+  assert.deepEqual(w.requests,[]);
+});
+
+test('field request navigation remains available when the device rejects action buttons', async () => {
+  const w=worker([],2),seen=[];
+  w.registration.showNotification=async (_,options)=>{
+    seen.push(options);
+    if(options.actions)throw Error('unsupported actions');
+  };
+  await w.push(JSON.stringify({id,kind:'booking',activity:'field_rejected',field_request:fieldSlot}));
+  assert.equal(seen.length,2);
+  assert.equal(seen[1].actions,undefined);
+  assert.match(seen[1].body,/נדחתה/);
+  await w.click(seen[1].data);
+  assert.deepEqual(w.opened,[fieldTarget]);
+  assert.deepEqual(w.requests,[]);
+});
+
 test('private confirmation and attendance actions open the matching manager alert', async () => {
   for (const [kind,body,label] of [
     ['confirmation_due',/עדיין לא אישרו/, 'בדיקת הסגל'], ['attendance_due',/חסרים סימוני נוכחות/, 'סימון נוכחות']

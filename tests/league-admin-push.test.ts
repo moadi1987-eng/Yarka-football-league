@@ -154,6 +154,42 @@ Deno.test("roster and bench alerts use compatible manager kinds and no player de
   }
 });
 
+const slot = { club: "אריות ירכא", club_id: 2, date: "2027-01-06", weekday: 3, start: "20:00", end: "22:00" };
+
+Deno.test("field request and decision pushes expose only the club and slot with a compatible booking kind", async () => {
+  for (const activity of ["field_request", "field_approved", "field_rejected"]) {
+    for (const date of [slot.date, null]) {
+      const field_request = { ...slot, date };
+      const delivery = {
+        ...row(endpoint, activity),
+        field_request: { ...field_request, manager_id: token, title: "private", phone: "private", url: "private" },
+      };
+      const { handler, calls, payloads } = fixture([delivery]);
+      const result = await handler(post());
+      check(result.status === 204 && calls.length === 2 && calls[1].url === endpoint, "missing field request notification");
+      const payload = JSON.parse(payloads[0]);
+      check(payload.id === id && payload.kind === "booking" && payload.activity === activity, "unexpected fallback");
+      check(Object.keys(payload).length === 4, "extra payload field");
+      check(JSON.stringify(payload.field_request) === JSON.stringify(field_request), "incorrect or private slot data");
+      check(calls[1].headers.get("Urgency") === "high" && calls[1].headers.get("TTL") === "3600", "delivery priority");
+    }
+  }
+  const plain = fixture([{ ...row(endpoint, "booking"), field_request: slot }]);
+  check((await plain.handler(post())).status === 204, "ordinary booking failed");
+  check(plain.payloads[0] === JSON.stringify({ id, kind: "booking" }), "ordinary booking included manager metadata");
+});
+
+Deno.test("malformed field request details cannot produce a notification or be supplied by callers", async () => {
+  const delivery = row(endpoint, "field_request");
+  const rows = [delivery, ...[
+    { club_id: 0 }, { club_id: "2&manage=1" }, { club: "" }, { club: "name\nspoof" },
+    { weekday: 7 }, { date: "2027-02-30" }, { start: "25:00" }, { end: "19:00" }, { end: "22:00 text" },
+  ].map((patch) => ({ ...delivery, field_request: { ...slot, ...patch } }))];
+  const { handler, calls, payloads } = fixture(rows);
+  check((await handler(post(JSON.stringify({ token, field_request: slot })))).status === 400, "caller supplied data");
+  check((await handler(post())).status === 502 && calls.length === 1 && !payloads.length, "invalid details forwarded");
+});
+
 Deno.test("untrusted destinations and invalid event data never receive a request", async () => {
   const rows = [
     "http://fcm.googleapis.com/test",
