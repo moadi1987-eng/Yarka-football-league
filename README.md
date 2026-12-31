@@ -4,6 +4,10 @@ A Hebrew, right-to-left site for court reservations and futsal attendance. Verce
 
 ## Clubs and permissions
 
+The site owner wears a gold captain's armband with a crown. Appointed club managers wear a white armband in their club. To link the gold armband to an approved player in the selected club, the owner opens ניהול ← שחקנים ודירוגים ← כרטיסי שחקנים, opens their own player profile and chooses זה הכרטיס שלי · שיוך סרט זהב. The same control can remove the link. Armbands identify appointments, independently of whether the device is currently signed in. They have no effect on access, ratings or team selection.
+
+Apply `20261231040000_club_captains.sql` for the club-specific player badges. The club context returns approved player IDs with their display roles. The shared image uses only the band color. A phone change, blocked profile or removal clears the link. Names and phone numbers never determine which shirt gets the badge.
+
 The home screen shows the current club name in the owner's club selector. The adjacent WhatsApp button prepares a public invitation to that club. Under ניהול → ניהול קבוצות create a club, rename it, choose its badge and color, freeze or reactivate it, and manage appointments. מעבר לניהול הקבוצה opens the selected club’s dashboard. Club 1 holds the original league and retains the original row IDs. Teams within a match and permanent clubs are separate concepts.
 
 Share the public player link under הזמנת שחקנים לקבוצה. The player opens הרשמה לליגה and signs up with the same number in each club. A new player always starts pending, including approved court-booking users. Approve each membership separately under שחקנים ודירוגים → כרטיסי שחקנים. Each club has its own player ID, profile, ratings, match registrations, reports and device proof. Blocking or changing a player in one club leaves the others unchanged. A phone number alone grants no management privileges.

@@ -45,6 +45,7 @@ from(table){
  }
  let action='',args;return {upsert,select(){return this},eq(){return this},is(){return this},single(){return this},order(){return this},limit(){return this},gte(){return this},in(){return this},lte(){return this},range(){return this},update(x){action='update';args=x;return this},then(res){if(action==='update'){state.updates.push({table,num:args.teams?.map(t=>t.players.length)});Object.assign(db[table][0],args)}return Promise.resolve({data:JSON.parse(JSON.stringify(db[table])),error:null}).then(res)}}},
 async rpc(name,args){
+ if(name==='set_owner_captain' && window.captainFixture)return window.captainFixture(args);
  if(name==='club_booking_options'){
    state.bookingReads=(state.bookingReads||0)+1;
    return {data:db.app_settings.filter(s=>['open_registration','field_name','teams'].includes(s.key))};
@@ -298,6 +299,59 @@ async function routeFixture(p){
  });
 }
 const mainId='11111111-1111-4111-8111-111111111111';
+test('captain armbands follow club identity, allow only owner to link a player and never follow names',async t=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH}); t.after(()=>b.close());
+ const p=await b.newPage({viewport:{width:330,height:760}});p.setDefaultTimeout(4800);
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));
+ await routeFixture(p);
+ await p.addInitScript(()=>{
+   window.startAsManager=[];
+   window.benchFixture=(_,db)=>{db.players[0].full_name=db.players[1].full_name;};
+   window.clubFixture=()=>{
+     const id=LeagueClub.current().id;
+     return {id,manager:true,owner:id===1,name:'מועדון '+id,logo:'⚽',color:'#bdf775',frozen:false,
+       captains:id===1?(window.badges||{p1:'manager'}):{p0:'manager'}};
+   };
+   window.captainFixture=({p_player})=>{
+     if(window.failCaptain)return {error:{code:'42501'}};
+     window.badges=p_player?{p1:'manager',[p_player]:'owner'}:{p1:'manager'};
+     return {data:null};
+   };
+ });
+ const click=name=>p.getByRole('button',{name}).first().click();
+ const openPlayer=async()=>{
+   await click(/^שחקנים ודירוגים$/);await click(/כרטיסי שחקנים/);
+   await p.locator('#league-player-p0').getByRole('button',{name:/כרטיס שחקן/}).click();
+   await p.locator('.yfp-identity').waitFor();
+ };
+ await p.goto(base);
+ await p.locator('.yfc-active .yfc-captain-owner').waitFor();
+ assert.equal(await p.locator('.yfc-active .yfc-captain-manager').count(),0);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await click(/ניהול$/);await openPlayer();
+ const band=p.locator('.yfp-identity .yfc-captain-owner');
+ assert.equal(await band.count(),0);
+ p.on('dialog',d=>d.accept());
+ await p.evaluate(()=>window.failCaptain=true);
+ await click(/שיוך סרט זהב/);
+ await p.locator('.yfc-captain-settings [role=alert]').waitFor();
+ assert.equal(await band.count(),0);
+ await p.evaluate(()=>window.failCaptain=false);
+ await click(/שיוך סרט זהב/);
+ await band.waitFor();await click(/^חזרה$/);
+ await p.locator('#league-player-p0 .yfc-captain-owner').waitFor();
+ await p.locator('#league-player-p1 .yfc-captain-manager').waitFor();
+ assert.equal(await p.locator('[id^="league-player-p"] .yfc-captain').count(),2);
+ await p.locator('#league-player-p0').getByRole('button',{name:/כרטיס שחקן/}).click();
+ await click(/הסרת סרט הזהב/);await band.waitFor({state:'detached'});
+ await p.goto(base+'?club=2&manage=1');
+ await p.locator('.yfc-active .yfc-captain-manager').waitFor();
+ await openPlayer();
+ await p.locator('.yfp-identity .yfc-captain-manager').waitFor();
+ assert.equal(await p.locator('.yfc-captain-owner,.yfc-captain-settings').count(),0);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ assert.deepEqual(errors,[]);
+});
 test('one phone registers in a second club independently and switches back via a fresh player link',async t=>{
  const b=await chromium.launch({executablePath:process.env.CHROME_PATH});t.after(()=>b.close());
  const p=await b.newPage({viewport:{width:330,height:760}});p.setDefaultTimeout(5500);

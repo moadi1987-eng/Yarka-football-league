@@ -62,6 +62,7 @@
         invite),
       club.frozen&&h('b',{className:'yfh-frozen'},'מוקפאת'),
       h('small',null,'קבוצה '+club.id+role),
+      window.LeagueCaptain?.account(club),
       children);
   }
 

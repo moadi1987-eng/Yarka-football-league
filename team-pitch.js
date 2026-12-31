@@ -81,7 +81,7 @@
         players.map(player => h(onSelect ? 'button' : 'div', {
           key:player.id, className:'yfpitch-player',
           ...(onSelect && { type:'button', disabled, 'aria-pressed':selectedId === player.id, onClick:()=>onSelect(player,index) })
-        }, h(Shirt), h('bdi', { className:'yfpitch-name' }, player.name),
+        }, h(Shirt), window.LeagueCaptain?.player?.(player.id), h('bdi', { className:'yfpitch-name' }, player.name),
         onSelect && h('bdi', { dir:'ltr',className:'yfpitch-score' }, display(player.r,2) + (player.rated ? ' ★' : ' *'))))));
   }
 

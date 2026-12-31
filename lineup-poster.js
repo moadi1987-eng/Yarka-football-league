@@ -140,6 +140,23 @@ window.LeagueLineupPoster = (() => {
     c.restore();
   }
 
+  function armband(c,x,y,band){
+    const gold=band==='gold';
+    const outline='#0d201a', accent=gold?'#422502':outline;
+    c.save();c.translate(x,y);
+    if(gold){
+      const crown=new Path2D('M-13 -14L-17 -29L-7 -23L0 -34L7 -23L17 -29L13 -14Z');
+      c.lineJoin='round';c.lineWidth=5;c.strokeStyle=outline;c.stroke(crown);
+      c.fillStyle='#ffd456';c.fill(crown);
+    }
+    box(c,-29,-18,58,37,6,outline);
+    box(c,-26,-15,52,31,4,gold?'#ffd456':'#f5faf8');
+    c.fillStyle=accent;
+    c.fillRect(-21,-15,3,31);c.fillRect(18,-15,3,31);
+    label(c,'C',0,1,29,27,accent,900,'center','ltr');
+    c.restore();
+  }
+
   function turf(c,y,h){
     c.save();box(c,margin,y,width,h,18,'#13513c');c.clip();
     const gradient=c.createRadialGradient(W/2,y+h/2,8,W/2,y+h/2,675);
@@ -191,7 +208,7 @@ window.LeagueLineupPoster = (() => {
     const rows=n<=3 ? [team.players] : [team.players.slice(0,Math.ceil(n/2)),team.players.slice(Math.ceil(n/2))];
     return rows.map(group=>{
       const step=(width-40)/group.length;
-      const names=group.map(player=>fitName(c,player.name,step-37,38));
+      const names=group.map(player=>({...fitName(c,player.name,step-37,38),band:player.band}));
       const height=119+Math.max(...names.map(n=>n.lines.length*n.size));
       return {step,names,height};
     });
@@ -217,9 +234,10 @@ window.LeagueLineupPoster = (() => {
     turf(c,y,rows.reduce((sum,r)=>sum+r.height,0)+30);
     y+=15;
     for(const row of rows){
-      row.names.forEach(({size,lines},index)=>{
+      row.names.forEach(({size,lines,band},index)=>{
         const x=W/2+row.step*((row.names.length-1)/2-index);
         shirt(c,x,y+51,color);
+        if(band==='gold'||band==='white')armband(c,x+48,y+40,band);
         c.font=font(size);
         const w=Math.min(row.step-12,Math.max(98,...lines.map(s=>c.measureText(s).width))+24);
         box(c,x-w/2,y+100,w,lines.length*size+10,12,'#081c18f2');

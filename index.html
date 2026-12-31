@@ -411,6 +411,8 @@ img,video{max-width:100%;height:auto}
 <script defer src="/rating-input.js"></script>
 <link rel="stylesheet" href="/clubs-admin.css">
 <link rel="stylesheet" href="/home-club-switch.css">
+<link rel="stylesheet" href="/captain.css">
+<script defer src="/captain.js"></script>
 <script defer src="/home-club-switch.js"></script>
 <script defer src="/player-clubs.js"></script>
 <script defer src="/clubs.js"></script>
@@ -1364,7 +1366,8 @@ else showToast('יצאת בהצלחה');
 const activeClub=club();
 const clubLabel=__h(React.Fragment,null,
  __h('span',null,activeClub.logo),__h('strong',null,activeClub.name),
- __h('small',null,'קבוצה '+activeClub.id+(activeClub.frozen?' · מוקפאת':activeClub.owner?' · מנהל האתר':activeClub.manager?' · מנהל קבוצה':'')));
+ __h('small',null,'קבוצה '+activeClub.id+(activeClub.frozen?' · מוקפאת':activeClub.owner?' · מנהל האתר':activeClub.manager?' · מנהל קבוצה':'')),
+ window.LeagueCaptain?.account(activeClub));
 return (__h("div", { className: "min-h-screen relative" },
 toast && (__h("div", { className: `toast fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-3 rounded-lg shadow-2xl font-bold max-w-sm text-center ${toast.type === 'error' ? 'bg-red-500 text-white' : 'bg-lime-400 text-stone-950'}` }, toast.msg)),
 approvalDialog && __h(ApprovalDialog, { reg: approvalDialog, registrations: registrations, onClose: () => setApprovalDialog(null), onApprove: approveRegistration }),
@@ -2227,7 +2230,7 @@ __h("div", { className: "flex items-start justify-between gap-3" },
 __h("div", { className: "min-w-0" },
 __h("div", { className: "text-lg font-black text-stone-100 truncate" },
 "\u05E9\u05DC\u05D5\u05DD ",
-me.full_name,
+me.full_name,window.LeagueCaptain?.player(me.id),
 " \uD83D\uDC4B"),
 __h("span",{className:"text-xs"},st.label)),
 __h("button", { onClick: () => { setInput(''); setRegPhone(null); setError(''); onSignOut(); }, className: "text-xs text-stone-400 hover:text-stone-200 whitespace-nowrap" }, "\u05DC\u05D0 \u05D0\u05EA\u05D4? \u05D4\u05D7\u05DC\u05E3")),
@@ -2432,7 +2435,7 @@ function RankingList({isAdmin,players,me,phone,onSaved,showToast,onOpenPlayer}) 
      return __h('article',{key:p.id,'data-rating-id':p.id,'aria-label':p.full_name,className:'league-rating-card'},
        __h('div',{className:'league-rating-head'},
          __h('span',{className:'league-rating-rank'},isAdmin&&!hasRating(p)?'–':i+1),
-         __h('strong',null,p.full_name,self?' (אתה)':''),
+         __h('strong',null,p.full_name,self?' (אתה)':'',window.LeagueCaptain?.player(p.id)),
          isAdmin&&__h('div',{'data-average':true,className:'league-rating-mean'},
            hasRating(p)?__h(React.Fragment,null,
              __h('bdi',{dir:'ltr'},window.LeagueBalance.formatRating(p.rating)+' ★'),
@@ -2449,7 +2452,7 @@ const waLink = player.status === 'approved' ? buildWhatsAppPlayerApproveLink(pla
 return (__h("div", { id:'league-player-'+player.id, className: `${style.bg} border ${style.border} rounded-lg p-3` },
 __h("div", { className: "flex items-start justify-between gap-2" },
 __h("div", { className: "flex-1 min-w-0" },
-__h("div", { className: `text-base font-bold ${style.text}` }, player.full_name),
+__h("div", { className: `text-base font-bold ${style.text}` }, player.full_name, window.LeagueCaptain?.player(player.id)),
 __h("div", { className: "text-stone-400 text-xs mt-0.5", dir: "ltr" }, player.phone),
 __h("div",{className:"text-stone-300 text-sm mt-1"},[playerAge(player,T.today())?'גיל '+playerAge(player,T.today()):'חסר גיל',
   FOOT_LABELS[player.strong_foot]?'רגל חזקה · '+FOOT_LABELS[player.strong_foot]:'חסרה רגל חזקה'].join(' · '))),

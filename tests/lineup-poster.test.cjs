@@ -127,3 +127,20 @@ test('long multilingual names, small teams and 24 substitutes remain in bounds',
  assert.match(labels,/م|لاعب/);
  assert.ok(labels.includes(data.bench.at(-1)));
 });
+test('captain marks follow the corresponding shirts in either row and ignore unknown colors',async()=>{
+ const data=structuredClone(fixture);
+ data.teams[0].players[0].band='gold';
+ data.teams[1].players[5].band='white';
+ data.teams[2].players[1].band='other';
+ const labels=await draw(data);
+ assert.doesNotMatch(labels,/gold|white|other|secret|private/);
+ const entries=await page.evaluate(()=>entries);
+ const marks=entries.filter(e=>e.text==='C');
+ assert.equal(marks.length,2);
+ assert.notEqual(marks[0].color,marks[1].color);
+ for(const [i,name] of ['שם 1','שם 12'].entries()){
+   const label=entries.find(e=>e.text===name);
+   const delta=(marks[i].x+marks[i].end-label.x-label.end)/2;
+   assert.ok(delta>0 && delta<120 && label.y>marks[i].y && label.y-marks[i].y<155);
+ }
+});

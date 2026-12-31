@@ -184,7 +184,7 @@
         h('div', null,
           h('p', { className: 'yfp-kicker' }, isAdmin ? 'כרטיס שחקן' : 'הפרופיל שלי',
             status === 'pending' && ' · ממתין לאישור', status === 'blocked' && ' · חסום'),
-          h('h2', null, h('bdi', null, full_name)),
+          h('h2', null, h('bdi', null, full_name), window.LeagueCaptain?.player(profile.id)),
           h('p', { className: 'yfp-contact' }, h('bdi', { dir: 'ltr' }, phone),
             date && Number.isFinite(date.getTime()) && h('span', null, 'בליגה מ־', h('bdi', { dir: 'ltr' }, joined.format(date)))))),
       h('dl', { className: 'yfp-facts' }, item('גיל', age ?? '—'), item('רגל חזקה', feet[strong_foot] || '—'),
@@ -316,7 +316,7 @@
             selected.length > 0 && h('div', { className: 'yfp-picked' }, data.choices.filter(p => selected.includes(p.id)).map(p =>
               h('button', { type: 'button', key: p.id, className: 'yfp-action yfp-accent',
                 'aria-label': 'הסרת ' + p.full_name, onClick: () => change(selected.filter(key => key !== p.id)) },
-                h('bdi', null, p.full_name), '×'))),
+                h('bdi', null, p.full_name, window.LeagueCaptain?.player(p.id)), '×'))),
             !!source?.length && h('input', { type: 'search', value: search, className: 'league-profile-input', autoComplete: 'off',
               'aria-label': 'חיפוש שחקן לפי שם', placeholder: 'חיפוש שחקן לפי שם', onChange: e => setSearch(e.target.value) }),
             choices && h('div', { className: 'yfp-pick-list' }, choices.length ? choices.map(p => {
@@ -324,7 +324,7 @@
               return h('button', { key: p.id, type: 'button', className: 'yfp-action', 'aria-pressed': picked,
                 disabled: !picked && selected.length >= 3,
                 onClick: () => change(picked ? selected.filter(key => key !== p.id) : [...selected, p.id]) },
-                h('bdi', null, p.full_name), match && p.bench && h('small', null, 'בספסל'),
+                h('bdi', null, p.full_name, window.LeagueCaptain?.player(p.id)), match && p.bench && h('small', null, 'בספסל'),
                 h('span', { 'aria-hidden': true }, picked ? '✓' : '+'));
             }) : h('p', { className: 'yfp-info' }, source.length ? 'לא נמצאו שחקנים בשם הזה.'
               : game?.registered ? 'עדיין לא נרשמו שחקנים נוספים למשחק.' : 'עדיין לא נרשמו שחקנים למשחק.')),
@@ -675,6 +675,7 @@
           h('button', { type: 'button', ref: edit, className: 'yfp-action yfp-accent',
             onClick: () => setEditing(true) }, icon('edit'), 'עריכת פרופיל')),
         h(Identity, { profile, isAdmin }),
+        isAdmin && window.LeagueCaptain && h(window.LeagueCaptain.OwnerControl,{profile}),
         !isAdmin && props.reportGame && !requested && h('p',{className:'yfp-info',role:'status'},
           'המשחק מהתזכורת אינו פתוח לדיווח בפרופיל הזה. בדקו את מועד הסיום ואת השחקן שבחרתם.'),
         requested?.report && h('p',{className:'yfp-info',role:'status'},'הדיווח למשחק הזה כבר התקבל.'),

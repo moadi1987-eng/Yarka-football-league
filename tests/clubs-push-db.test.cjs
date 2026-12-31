@@ -580,4 +580,102 @@ test('club isolation for private alerts and browser reminders', async t => {
     assert.equal(record.field_request,null);
     assert.deepEqual(await claim(token),[]);
   });
+
+  await db.exec(migration('20261231040000_club_captains'));
+  const context = () => rpc('club_context');
+  const markOwner = player => rpc('set_owner_captain',player);
+  const secondBadges = { [id(2)]:'manager', [id(3)]:'manager' };
+
+  await check('captain badges only identify approved players in the selected club',async () => {
+    await db.exec(`insert into players values ('${id(4)}','First','approved','0500000001',2)`);
+    await as('anon',1);
+    assert.deepEqual((await context()).captains,{[id(1)]:'manager'});
+    await as('anon',2);
+    assert.deepEqual((await context()).captains,secondBadges);
+    await denied(()=>markOwner(id(4)));
+    await denied(()=>rows('select * from club_owner_captains'));
+    await as(91,2);
+    assert.deepEqual(await context(),{denied:true,home:1});
+    await as(92,2);
+    assert.deepEqual(await rpc('club_context',id(11)),{redirect:1});
+    assert.deepEqual((await context()).captains,secondBadges);
+    await denied(()=>markOwner(id(2)));
+    await denied(()=>markOwner(null));
+    await denied(()=>rows('select * from club_owner_captains'));
+    await denied(()=>rows('insert into club_owner_captains(club_id,player_id,owner_id) values(2,$1,$2)',[id(2),id(90)]));
+  });
+
+  await check('gold takes precedence and can move or clear without changing permissions',async () => {
+    await db.exec(`insert into players values ('${id(4)}','Fourth','approved','0500000004',2)`);
+    await as(90,1);
+    await markOwner(id(1));
+    await as(90,2);
+    await markOwner(id(2));
+    await as(92,2);
+    const manager = await context();
+    assert.deepEqual(manager.captains,{[id(2)]:'owner',[id(3)]:'manager'});
+    assert.equal(manager.owner,false);
+    assert.equal(manager.manager,true);
+    await denied(()=>markOwner(null));
+    await as(90,2);
+    await markOwner(id(4));
+    await as('anon',2);
+    const visitor = await context();
+    assert.deepEqual(visitor.captains,{...secondBadges,[id(4)]:'owner'});
+    assert.equal(visitor.owner,false);
+    assert.equal(visitor.manager,false);
+    await as('postgres');
+    assert.deepEqual(await rows('select player_id from club_managers where club_id=2 order by player_id'),
+      [{player_id:id(2)},{player_id:id(3)}]);
+    await as(90,2);
+    await markOwner(null);
+    assert.deepEqual((await context()).captains,secondBadges);
+    await as('anon',1);
+    assert.deepEqual((await context()).captains,{[id(1)]:'owner'});
+  });
+
+  await check('wrong-club, unknown and unapproved selections preserve the existing badge',async () => {
+    await db.exec(`insert into players values ('${id(4)}','Pending','pending','0500000004',2),
+      ('${id(5)}','Blocked','blocked','0500000005',2)`);
+    await as(90,2);
+    await markOwner(id(2));
+    for (const n of [1,4,5,999]) await denied(()=>markOwner(id(n)));
+    assert.deepEqual((await context()).captains,{[id(2)]:'owner',[id(3)]:'manager'});
+    await as('postgres');
+    await rows("update players set status='blocked' where id=$1",[id(2)]);
+    await as('anon',2);
+    assert.deepEqual((await context()).captains,{[id(3)]:'manager'});
+  });
+
+  await check('blocking or reassigning a player permanently clears the gold band',async () => {
+    await db.exec(`insert into players values ('${id(4)}','Fourth','approved','0500000004',2)`);
+    for (const change of ["status='blocked'","phone='0500000005'"]) {
+      await as(90,2);
+      await markOwner(id(4));
+      assert.equal((await context()).captains[id(4)],'owner');
+      await as('postgres');
+      await rows('update players set '+change+' where id=$1',[id(4)]);
+      await rows("update players set status='approved',phone='0500000004' where id=$1",[id(4)]);
+      await as('anon',2);
+      assert.deepEqual((await context()).captains,secondBadges);
+    }
+  });
+
+  await check('a captain marks an appointment, independent of device sessions, until revocation',async () => {
+    await rows('delete from auth.sessions where user_id=$1',[id(91)]);
+    await as(91,1);
+    assert.equal((await context()).denied,true);
+    await as('anon',1);
+    assert.deepEqual((await context()).captains,{[id(1)]:'manager'});
+    await as('postgres');
+    await rows('delete from club_managers where club_id=1');
+    await as('anon',1);
+    assert.deepEqual((await context()).captains,{});
+    await as('postgres');
+    await rows('update clubs set frozen=true where id=2');
+    await as('anon',2);
+    assert.deepEqual(await context(),{denied:true,home:null});
+    await as(90,2);
+    await denied(()=>markOwner(id(2)));
+  });
 });

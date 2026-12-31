@@ -268,16 +268,23 @@ window.LeagueMatchUI = function (helpers) {
     };
   }
 
-  // Only names, team summaries and public game details reach the image renderer.
-  function lineupPoster(game, teams, waitlist, stats, ratings, draft) {
+  // A captain mark belongs to the current club. Only the public band color
+  // crosses the share boundary, never the player ID or the lookup itself.
+  function lineupPoster(game, teams, waitlist, stats, ratings, draft, captainRole) {
     if (teams.length !== time.teamCount(game) || !teams.every(t => t.players?.length)) return null;
     const shareAges = stats.ages === stats.total && teams.every(t => t.players.length >= 2);
+    function kit({id,name}) {
+      const role = captainRole?.(id);
+      if (role === 'owner') return { name, band:'gold' };
+      if (role === 'manager') return { name, band:'white' };
+      return { name };
+    }
     return {
       draft, date:game.game_date, dateLabel:formatGameDate(game.game_date), time:hours(game),
       field:game.field || '', bench:waitlist.map(p=>p.full_name),
       openingPair:openingPair(teams),
       teams:teams.map((t,i) => ({
-        name:t.name, rating:ratings.scores[i], players:t.players.map(p => ({ name:p.name }))
+        name:t.name, rating:ratings.scores[i], players:t.players.map(kit)
       })),
       ratingGap:ratings.ratingGap,
       ageGap:shareAges && Number.isFinite(stats.ageGap) ? stats.ageGap.toFixed(1) : null
@@ -285,9 +292,10 @@ window.LeagueMatchUI = function (helpers) {
   }
 
   function ManagerTeamShare({ game, teams, waitlist, stats, draft = false }) {
+    const captainRole = window.LeagueCaptain?.useRoleLookup?.();
     const ratings = sharedRatings(stats);
     const averages = ratings.scores.some(Boolean) && ratings.labels;
-    const poster = window.LeagueLineupShare && lineupPoster(game, teams, waitlist, stats, ratings, draft);
+    const poster = window.LeagueLineupShare && lineupPoster(game, teams, waitlist, stats, ratings, draft, captainRole);
     const note = averages
       ? 'בשיתוף יוצג דירוג משוקלל כמו במסך האיזון, כולל המשקל הכפול לדירוג שלך ובונוס על דיווחים מאושרים. הציונים האישיים נשארים פרטיים.'
       : 'ממוצע יוצג כשיהיו בקבוצה לפחות שני שחקנים מדורגים.';
@@ -382,6 +390,10 @@ window.LeagueMatchUI = function (helpers) {
           onFocus: event => event.target.select(), className: 'yfm-input' })));
   }
 
+  function playerName(player) {
+    return h('bdi', null, player.full_name, window.LeagueCaptain?.player?.(player.id));
+  }
+
   function PlayerList({ players, me, waiting }) {
     return h('section', { className: 'yfm-roster' + (waiting ? ' yfm-bench' : '') },
       h('h4', null, waiting ? 'ספסל · רשימת המתנה' : 'נרשמו למשחק', ' (' + players.length + ')'),
@@ -389,7 +401,7 @@ window.LeagueMatchUI = function (helpers) {
         ? h('ol', null, players.map((p, i) =>
           h('li', { key: p.id, className: me?.id === p.id ? 'yfm-me' : '' },
             h('span', { className: 'yfm-number' }, i + 1),
-            h('bdi', null, p.full_name))))
+            playerName(p))))
         : h('p', { className: 'yfm-note' }, 'עדיין אין נרשמים'));
   }
 
@@ -431,8 +443,8 @@ window.LeagueMatchUI = function (helpers) {
             h('li', { key: player.id, value: index + 1 },
               h('span', { className: 'yfm-number', 'aria-hidden': true }, index + 1),
               onOpenPlayer
-                ? h('button', { type:'button', onClick: () => onOpenPlayer(player.id) }, h('bdi', null, player.full_name))
-                : h('bdi', null, player.full_name),
+                ? h('button', { type:'button', onClick: () => onOpenPlayer(player.id) }, playerName(player))
+                : playerName(player),
               status && h('span', { className: 'yfm-vote-state', 'data-complete': !status.left }, status.label)))));
     }
     return h('section', { className: 'yfm-overview', 'aria-label': 'נרשמים ודירוגי הליגה' },
@@ -534,8 +546,8 @@ window.LeagueMatchUI = function (helpers) {
       return h('div', { key: p.id, className: 'yfm-checkin', role: 'group', 'aria-label': p.full_name },
         h('div', { className: 'yfm-checkin-name' },
           onOpenPlayer
-            ? h('button', { type: 'button', onClick: () => onOpenPlayer(p.id) }, h('bdi', null, p.full_name))
-            : h('bdi', null, p.full_name),
+            ? h('button', { type: 'button', onClick: () => onOpenPlayer(p.id) }, playerName(p))
+            : playerName(p),
           p.saving && h('span', { role: 'status', className: 'yfm-note' }, 'שומר…')),
         h('div', { className: 'yfm-marks' },
           choice('present', 'הגיע'), !p.bench && choice('absent', 'לא הגיע'), choice(null, 'ללא סימון')),
@@ -1139,7 +1151,7 @@ window.LeagueMatchUI = function (helpers) {
               type: 'button', key: p.id, className: 'yfm-player', disabled:disabled || restoring,
               onClick: () => select(p, i), 'aria-pressed': p.id === selected?.player.id
             },
-            h('bdi', null, p.name),
+            h('bdi', null, p.name, window.LeagueCaptain?.player?.(p.id)),
             h('span', { className: p.rated ? 'yfm-rating' : 'yfm-note', dir: 'ltr' }, balance.formatRating(p.r) + (p.rated ? '' : '*'))))))),
         !window.LeagueTeamPitch && stats.ratingGap !== null && h('p', { className: 'yfm-note' }, 'הפרש בין ממוצעי הקבוצות · ' + stats.ratingGap.toFixed(2) + ' ★'),
         !window.LeagueTeamPitch && unrated > 0 && h('p', { className: 'yfm-note' }, '* לשחקנים ללא דירוג ניתן ממוצע המדורגים, או 3 אם אין דירוגים.')),

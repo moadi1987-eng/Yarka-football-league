@@ -16,9 +16,10 @@ before(async () => {
   for (const lib of ['react','react-dom']) {
     await page.addScriptTag({path:path.join(path.dirname(require.resolve(lib)),'umd',lib+'.production.min.js')});
   }
-  for (const file of ['schedule.js','balance.js','team-pitch.js','match-ui.js']) {
+  for (const file of ['schedule.js','balance.js','captain.js','team-pitch.js','match-ui.js']) {
     await page.addScriptTag({path:local(file)});
   }
+  for (const file of ['captain.css','team-pitch.css']) await page.addStyleTag({path:local(file)});
   await page.evaluate(() => {
     const h = React.createElement, root = ReactDOM.createRoot(document.querySelector('main'));
     // Intercept the data at the share boundary, before any drawing or OS share action.
@@ -41,9 +42,10 @@ before(async () => {
     const teams = [[0,1],[2,3],[4,5]].map(pair=>({avg:4.88,avgAge:74,players:pair.map(i=>({
       id:players[i].id,name:players[i].full_name,r:4.88,age:74
     }))}));
-    window.show = (draft,overrides={}) => ReactDOM.flushSync(()=>root.render(h(draft?TeamSplitDialog:GameCard,{
-      isAdmin:true,game:draft?game:{...game,teams},roster:active,waitlist,...overrides
-    })));
+    window.show = (draft,overrides={},club={}) => ReactDOM.flushSync(()=>root.render(
+      h(LeagueCaptain.Provider,{club},h(draft?TeamSplitDialog:GameCard,{
+        isAdmin:true,game:draft?game:{...game,teams},roster:active,waitlist,...overrides
+      }))));
     window.showLocked = rows => {
       const roster=[];
       const saved = rows.map(row=>({players:row.map(([rating,age])=>{
@@ -185,4 +187,40 @@ test('an unrated draft cannot expose the only real rating via neutral fallback s
   const result=await poster();
   assert.deepEqual(result.teams.map(team=>team.rating),[null,null,null]);
   assert.equal(result.ratingGap,null);
+});
+
+test('captain bands follow the current player ID across duplicate names, rosters, swaps and the share boundary',async()=>{
+  await page.evaluate(()=>{
+    window.club = {captains:{'private-1':'owner','private-3':'manager','private-6':'manager'}};
+    show(false,{},club);
+  });
+  const model=await page.evaluate(()=>captured);
+  assert.deepEqual(model.teams.map(t=>t.players),[
+    [{name:'אורי',band:'gold'},{name:'גדי'}],
+    [{name:'אורי',band:'white'},{name:'דוד'}],
+    [{name:'חיים'},{name:'חסן'}]
+  ]);
+  assert.doesNotMatch(JSON.stringify(model),/private-|owner|manager/);
+  assert.deepEqual(model.bench,['תומר','אדם']);
+  assert.equal(await page.locator('.yfm-participants .yfc-captain').count(),3);
+  await page.evaluate(()=>show(false,{isAdmin:false},club));
+  assert.equal(await page.locator('.yfm-roster .yfc-captain').count(),3);
+  const bands=page.locator('.yfpitch-player .yfc-captain');
+  assert.equal(await bands.count(),2);
+  assert.ok(await bands.evaluateAll(nodes=>nodes.every(node=>{
+    const box=node.getBoundingClientRect(), card=node.parentElement;
+    return box.right<=card.getBoundingClientRect().right && box.bottom<=card.querySelector('.yfpitch-name').getBoundingClientRect().top;
+  })));
+  await page.evaluate(()=>show(false,{pane:'attendance',attendanceDb:{},attendanceRows:active,now:Date.UTC(2100,0,1)},club));
+  await page.locator('.yfm-checkin-name .yfc-captain').first().waitFor();
+  assert.equal(await page.locator('.yfm-checkin-name .yfc-captain').count(),2);
+  await page.evaluate(()=>show(true,{},club));
+  const owner=page.locator('.yfpitch-player:has(.yfc-captain-owner)');
+  const before=await page.evaluate(()=>captured.teams.findIndex(t=>t.players.some(p=>p.band==='gold')));
+  await owner.click();
+  await page.locator('.yfpitch-field').nth((before+1)%3).getByRole('button').first().click();
+  assert.equal(await page.evaluate(()=>captured.teams.findIndex(t=>t.players.some(p=>p.band==='gold'))),(before+1)%3);
+  await page.evaluate(()=>show(false));
+  await poster();
+  assert.equal(await page.locator('.yfc-captain').count(),0);
 });

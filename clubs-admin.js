@@ -169,7 +169,7 @@
       !club.managers.length&&h('p',null,'כרגע רק מנהל האתר מנהל את הקבוצה.'),
       club.managers.map(person=>h('div',{className:'ycl-person',key:person.player_id},
         h('div',null,h('strong',null,h('bdi',null,person.full_name)),' · ',h('bdi',{dir:'ltr'},person.phone),
-          person.user_id&&h('p',null,'מנהל קבוצה פעיל'),
+          person.user_id&&h('p',null,window.LeagueCaptain?.badge('manager'),'מנהל קבוצה פעיל'),
           person.invite_id&&h('p',null,Date.parse(person.expires_at)<=Date.now()?
             (person.auto_device?'זמן ההפעלה עבר. בטלו את המינוי ובחרו מחדש.':'הקישור פג. אפשר להכין קישור חדש.'):
             person.auto_device?'ממתין לפתיחת האתר במכשיר ההרשמה':'ממתין להפעלה עד '+date(person.expires_at)),

@@ -34,7 +34,7 @@
       const list = players.filter(p => p.id !== player.id && done.has(p.id) === already);
       return h('section', null,
         h('h4', null, title + ' (' + list.length + ')'),
-        list.length ? h('ul', null, list.map(p => h('li', { key: p.id }, h('bdi', null, p.name))))
+        list.length ? h('ul', null, list.map(p => h('li', { key: p.id }, h('bdi', null, p.name, window.LeagueCaptain?.player(p.id)))))
           : h('p', null, already ? 'אין עדיין דירוגים' : 'אין דירוגים חסרים'));
     }
 
@@ -42,7 +42,7 @@
       h('button', { type: 'button', className: 'yfpr-player-toggle', onClick: onToggle,
         'aria-expanded': open, 'aria-controls': open ? detailsId : undefined,
         'aria-label': player.name + (given ? ' · דירג ' : ' · קיבל דירוג מ־') + count + ' מתוך ' + others + ' · ' + status },
-        h('bdi', null, player.name),
+        h('bdi', null, player.name, window.LeagueCaptain?.player(player.id)),
         h('span', { className: 'yfpr-fraction', dir: 'ltr' }, count + '/' + others),
         h('span', { className: 'yfpr-bar' }, h('span', { style: { width: (100 * count / others) + '%' } })),
         h('span', { className: 'yfpr-left' }, status),

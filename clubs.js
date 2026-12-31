@@ -91,12 +91,15 @@ window.LeagueClub = (() => {
       }).catch(()=>{if(!received && active)setResult({failed:true});});
       const initial=setTimeout(()=>{if(!serial && active)setResult({failed:true});},18000);
       const recheck=()=>{if(!document.hidden && checked && Date.now()-checked>30000)refresh(account,false);};
+      const refreshCaptain=()=>{if(checked)refresh(account,false);};
+      window.addEventListener('league-captains-changed',refreshCaptain);
       const interval=setInterval(recheck,60000);
       window.addEventListener('focus',recheck);
-      return ()=>{active=false;clearInterval(interval);clearTimeout(initial);sub.subscription.unsubscribe();window.removeEventListener('focus',recheck);};
+      return ()=>{active=false;clearInterval(interval);clearTimeout(initial);sub.subscription.unsubscribe();window.removeEventListener('focus',recheck);
+        window.removeEventListener('league-captains-changed',refreshCaptain);};
     },[db]);
     if(result?.ready)return h(window.LeagueManagerDevice,{db,remember,user:result.user,club},
-      h(App,{user:result.user}));
+      window.LeagueCaptain?h(window.LeagueCaptain.Provider,{club,db},h(App,{user:result.user})):h(App,{user:result.user}));
     if(login && result?.denied && !result.account && id)
       return h(AdminLogin,{onBack:()=>setLogin(false)});
     const action={className:'league-offer'};
