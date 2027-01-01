@@ -739,6 +739,10 @@ window.LeagueMatchUI = function (helpers) {
           h('span',null,h('strong',null,'קבוצה רביעית'),
             h('small',null,locked?'כדי לשנות את מספר הקבוצות יש לבטל את החלוקה.':
               count+' קבוצות · עד '+limit(game)+' שחקנים במשחק הזה'))),
+        teamText && (lineup && !started || people && toAdd) && h('p', { className:'yfm-note' },
+          roster.length < limit(game)
+            ? 'שחקן נוסף ישובץ אוטומטית לקבוצה עם הכי מעט שחקנים. שאר השיבוצים יישמרו.'
+            : 'הסגל מלא. שחקן נוסף ייכנס לספסל והחלוקה תישמר.'),
         lineup && locked && teamText && onSplit && action('עריכת חלוקה', () => onSplit(game, 'edit'), busy, 'yfm-primary'),
         lineup && (expanded || pane) && lineupDb && h(RestoreLineup, {
           key:JSON.stringify([game.id, count, names(roster), game.teams]), db:lineupDb, game, onSplit, busy
@@ -949,6 +953,12 @@ window.LeagueMatchUI = function (helpers) {
     const joined = !isAdmin && (!!place || roster.some(p => p.id === me?.id));
     const teams = Array.isArray(game.teams) && game.teams.length ? game.teams.map(publicTeam) : null;
     const stale = teams && names(teams.flatMap(team => team.players || [])) !== names(roster);
+    // The two reads can straddle a signup. Recheck once per mismatch, and
+    // show the player's assignment only when both records agree.
+    useEffect(() => {
+      if (stale) props.onRefreshGame?.();
+    }, [game.id, stale]);
+    const myTeam = joined && !place && !stale && teams?.find(t => t.players.some(p => p.id === me.id));
     const teamText = teams && !stale && lineupMessage(game, teams, waitlist);
     const stats = isAdmin && teams && !stale && balance.teamStats(teams, roster);
     const status = started ? (isPast ? 'המשחק הסתיים' : 'המשחק התחיל')
@@ -957,7 +967,8 @@ window.LeagueMatchUI = function (helpers) {
       : full ? 'הסגל מלא · ההרשמה להמתנה פתוחה' : 'ההרשמה פתוחה';
 
     const answer = joined && h('div', { className: 'yfm-answer' },
-      h('strong', null, place ? 'מקום ' + place + ' ברשימת ההמתנה' : '✓ נרשמת למשחק'),
+      h('strong', null, place ? 'מקום ' + place + ' ברשימת ההמתנה' : '✓ נרשמת למשחק',
+        myTeam && h('bdi', null, ' · ' + myTeam.name)),
       open && action(place ? 'ביטול המתנה' : 'ביטול הגעה', () => onLeave(game), busy, 'yfm-small'));
     return h('article', { className: 'yfm-card' + (joined ? ' yfm-joined' : '') + (isAdmin && isPast ? ' yfm-finished' : ''), dir: 'rtl',
       id: 'game-' + game.id, 'data-game-id': game.id, 'aria-labelledby': 'yfm-date-' + game.id },
@@ -1002,7 +1013,8 @@ window.LeagueMatchUI = function (helpers) {
       joined && !place && onRate && h('button', { type: 'button', className: 'yfm-rate', onClick: () => onRate() },
         '★ דירוג שחקנים'),
       (!pane || pane==='lineup') && teams && (stale
-        ? h('p', { className: 'yfm-warning' }, 'רשימת השחקנים השתנתה. הקבוצות יופיעו לאחר חלוקה מחדש.')
+        ? h('div', { className: 'yfm-warning' }, 'הסגל והחלוקה עדיין לא תואמים. ',
+            props.onRefreshGame && action('רענון הסגל והחלוקה', () => props.onRefreshGame(), busy, 'yfm-small'))
         : h('section', { className: 'yfm-published' },
           h('h4', null, 'הקבוצות למשחק'),
           h(OpeningMatch, { teams }),

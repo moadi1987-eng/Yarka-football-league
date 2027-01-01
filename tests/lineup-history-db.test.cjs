@@ -7,8 +7,8 @@ const sql = name => fs.readFileSync('supabase/migrations/' + name + '.sql', 'utf
 const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
 const player = n => ({id:id(n),name:'Player '+n});
 const denied = {code:'42501'}, stale = {code:'40001'}, invalid = {code:'22023'};
-const draw = sizes => {
-  let n = 0;
+const draw = (sizes,offset=0) => {
+  let n = offset;
   return sizes.map((size,i) => ({
     name:'קבוצה '+'אבגד'[i]+'׳', ...(i===0 || i===2 ? {opens_match:true} : {}),
     players:Array.from({length:size},()=>player(++n))
@@ -60,17 +60,22 @@ test('manager edits and lineup recovery', async t => {
       $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
     create table league_rating_admins(user_id uuid primary key);
     insert into league_rating_admins values ('${id(99)}');
-    create table players(id uuid primary key,full_name text,status text);
-    insert into players select ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
-      'Player '||n,'approved' from generate_series(1,22) n;
+    create function yfl_norm_phone(text) returns text language sql as $$select $1$$;
+    create table players(id uuid primary key,full_name text,status text,phone text,club_id bigint not null default 1,
+      unique(club_id,id));
+    insert into players(id,full_name,status,phone) select ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
+      'Player '||n,'approved','050'||lpad(n::text,7,'0') from generate_series(1,25) n;
     create table games(id uuid primary key,game_date date default current_date+1,
-      start_time text default '08:00',end_time text default '10:00',max_players int,
-      status text default 'open',cancelled boolean default false,series_paused boolean default false,teams jsonb);
+      start_time text default '08:00',end_time text default '10:00',max_players int,opens_at timestamptz,
+      status text default 'open',cancelled boolean default false,series_paused boolean default false,teams jsonb,
+      club_id bigint not null default 1,unique(club_id,id));
     insert into games(id,max_players) values ('${game}',18),('${other}',24);
-    create table game_signups(game_id uuid references games on delete cascade,player_id uuid references players,
-      queue_no bigint generated always as identity,primary key(game_id,player_id));
+    create table game_signups(game_id uuid,player_id uuid,club_id bigint not null default 1,
+      queue_no bigint generated always as identity,primary key(game_id,player_id),
+      foreign key(club_id,game_id) references games(club_id,id) on delete cascade,
+      foreign key(club_id,player_id) references players(club_id,id));
     insert into game_signups(game_id,player_id) select g.id,p.id from games g cross join players p
-      where g.id='${other}' or p.id<='${id(20)}' order by p.id;
+      where p.id<=case when g.id='${other}' then '${id(22)}'::uuid else '${id(20)}'::uuid end order by p.id;
     create table league_declines(game_id uuid,player_id uuid);
     create table league_attendance(game_id uuid,player_id uuid,status text,team_no smallint);
     grant select on games,game_signups to authenticated;
@@ -80,7 +85,8 @@ test('manager edits and lineup recovery', async t => {
   const league = sql('20261219211000_league'), four = sql('20261222170000_four_teams');
   const profile = sql('20261220081000_private_profile'), wins = sql('20261223100000_team_wins');
   await db.exec(league.slice(league.indexOf('create function public.league_roster'),league.indexOf('create function public.league_respond')));
-  await db.exec(four.slice(four.indexOf('create function public.league_match_capacity'),four.indexOf('create or replace function public.league_respond')));
+  await db.exec(four.slice(four.indexOf('create function public.league_match_capacity'),four.indexOf('create or replace function public.league_attendance_roster')));
+  await db.exec(league.slice(league.indexOf('revoke all on function public.league_respond'),league.indexOf('create or replace function public.game_leave')));
   await db.exec(profile.slice(profile.indexOf('create function public.league_manager'),profile.indexOf('create policy profile_manager_only')));
   await db.exec(wins.slice(wins.indexOf('create function public.league_lineup_team'),wins.indexOf('update public.league_attendance a set team_no=')));
   await db.exec(wins.slice(wins.indexOf('create function public.league_fill_played_teams'),wins.indexOf('revoke all on function public.league_lineup_team')));
@@ -94,6 +100,7 @@ test('manager edits and lineup recovery', async t => {
   await db.query('insert into games(id,max_players) values($1,18)', [legacyGame]);
   await db.query('insert into league_lineup_history(game_id,teams) values ($1,$2)',[legacyGame,json(edited)]);
   await db.exec(sql('20261227120000_lineup_versions'));
+  await db.exec(sql('20270101231000_lineup_late_signup'));
 
   const check = (name,run) => t.test(name, async () => {
     await db.exec('begin');
@@ -103,6 +110,140 @@ test('manager edits and lineup recovery', async t => {
     } finally {
       await db.exec('rollback');
     }
+  });
+
+  const join = async (fixture,...numbers) => {
+    await db.exec("reset role; set request.jwt.claim.sub=''");
+    await rows(`insert into game_signups(game_id,player_id,club_id)
+      select g.id,pid,g.club_id from games g cross join unnest($2::uuid[]) with ordinality as q(pid,n)
+      where g.id=$1 order by q.n`,
+      [fixture,numbers.map(id)]);
+    await role();
+  };
+  const shortGame = async sizes => {
+    const fixture=id(104);
+    await db.exec('reset role');
+    await rows('insert into games(id,max_players) values ($1,18)',[fixture]);
+    const teams=draw(sizes);
+    await join(fixture,...Array.from({length:sizes.reduce((a,b)=>a+b)},(_,i)=>i+1));
+    await publish(fixture,teams);
+    return {fixture,teams};
+  };
+
+  await check('signup helpers are private to the database trigger', async () => {
+    for(const entry of ['public.league_append_signups(public.games)','public.league_refresh_teams()']){
+      for(const client of ['anon','authenticated']){
+        assert.equal(await scalar("has_function_privilege($1::name,$2::text,'EXECUTE')",[client,entry]),false);
+      }
+    }
+  });
+
+  await check('the 18th signup fills the short side without redrawing or changing the opener',async () => {
+    const {fixture,teams}=await shortGame([6,5,6]);
+    const expected=structuredClone(teams);
+    expected[1].players.push(player(18));
+    const signup = async n => {
+      await role(0,'anon');
+      const position=await scalar('game_join($1,$2)',['050'+String(n).padStart(7,'0'),fixture]);
+      await role();
+      return position;
+    };
+    assert.deepEqual(await signup(18),{ok:true,position:18,bench:0});
+    assert.deepEqual(await current(fixture),expected);
+    assert.deepEqual(await previous(fixture),{teams,can_restore:false});
+    const history=await versions(fixture);
+    assert.deepEqual(history.map(v=>v.teams),[teams]);
+    await assert.rejects(restore(fixture,expected,history[0]),invalid);
+    assert.deepEqual(await signup(18),{ok:true,position:18,bench:0});
+    assert.deepEqual(await signup(19),{ok:true,position:19,bench:1});
+    assert.deepEqual(await current(fixture),expected);
+    assert.deepEqual(await versions(fixture),history);
+    assert.deepEqual(await current(game),original);
+    assert.deepEqual(await previous(game),none);
+  });
+
+  await check('four teams fill in original team order on a tie and stop at 24', async () => {
+    const start=draw([6,5,5,6]), next=structuredClone(start);
+    await publish(other,start);
+    await join(other,23);
+    next[1].players.push(player(23));
+    assert.deepEqual(await current(other),next);
+    const full=structuredClone(next);
+    full[2].players.push(player(24));
+    await join(other,24);
+    assert.deepEqual(await current(other),full);
+    await join(other,25);
+    assert.deepEqual(await current(other),full);
+    assert.deepEqual((await versions(other)).map(v=>v.teams),[next,start]);
+    assert.equal((await queue(other)).at(-1).player_id,id(25));
+  });
+
+  await check('a multi-row signup fills open places in queue order without adding a substitute',async () => {
+    const {fixture,teams}=await shortGame([5,5,5]);
+    const expected=structuredClone(teams);
+    for(const [i,n] of [22,17,20].entries())expected[i].players.push(player(n));
+    await join(fixture,22,17,20,16);
+    assert.deepEqual(await current(fixture),expected);
+    assert.deepEqual((await versions(fixture)).map(v=>v.teams),[teams]);
+    assert.deepEqual((await queue(fixture)).slice(-4).map(s=>s.player_id),[22,17,20,16].map(id));
+  });
+
+  await check('a legacy lineup without opening flags keeps its manual swaps and public names',async () => {
+    const start=swap(draw([5,6,5,6])).map(({name,players})=>({name,players}));
+    start[1].players[0].name='Original display name';
+    await publish(other,start);
+    const expected=structuredClone(start);
+    expected[0].players.push(player(23));
+    await join(other,23);
+    assert.deepEqual(await current(other),expected);
+    assert.deepEqual(await previous(other),{teams:start,can_restore:false});
+  });
+
+  await check('late signups never create a draw or resurrect it after a player leaves',async () => {
+    await join(other,23);
+    assert.equal(await current(other),null);
+    assert.deepEqual(await versions(other),[]);
+    const {fixture,teams}=await shortGame([6,5,6]);
+    await db.exec('reset role');
+    await rows('delete from game_signups where game_id=$1 and player_id=$2',[fixture,id(2)]);
+    await join(fixture,18);
+    assert.equal(await current(fixture),null);
+    assert.deepEqual(await previous(fixture),{teams,can_restore:false});
+  });
+
+  await check('a replacement in one statement is not a pure addition',async () => {
+    const {fixture,teams}=await shortGame([6,5,6]);
+    await db.exec('reset role');
+    await rows(`with withdrawn as (
+      delete from game_signups where game_id=$1 and player_id=$2 returning game_id)
+      insert into game_signups(game_id,player_id) select game_id,$3 from withdrawn`,
+      [fixture,id(1),id(18)]);
+    await role();
+    assert.equal(await current(fixture),null);
+    assert.deepEqual(await previous(fixture),{teams,can_restore:false});
+  });
+
+  await check('a second club keeps its own draw, ignores blocked signups and uses only public player fields',async () => {
+    const fixture=id(105), teams=draw([2,1,2],200);
+    await db.exec(`reset role; insert into games(id,max_players,club_id) values ('${fixture}',18,2);
+      insert into players(id,full_name,status,club_id)
+      select ('00000000-0000-4000-8000-'||lpad((200+n)::text,12,'0'))::uuid,'Player '||(200+n),
+        case when n=6 then 'blocked' else 'approved' end,2 from generate_series(1,7) n`);
+    await join(fixture,201,202,203,204,205);
+    await publish(fixture,teams);
+    await join(fixture,206);
+    assert.deepEqual(await current(fixture),teams);
+    assert.deepEqual(await previous(fixture),none);
+    await join(fixture,207);
+    const expected=structuredClone(teams);
+    expected[1].players.push(player(207));
+    assert.deepEqual(await current(fixture),expected);
+    assert.deepEqual(await current(game),original);
+    assert.deepEqual(await previous(game),none);
+    await db.exec(`reset role; update players set status='blocked' where id='${id(207)}'`);
+    await role();
+    assert.equal(await current(fixture),null);
+    assert.deepEqual(await previous(fixture),{teams:expected,can_restore:false});
   });
 
   await check('an existing draw survives rollout, editing and restoring preserve opening pair and queue',async () => {

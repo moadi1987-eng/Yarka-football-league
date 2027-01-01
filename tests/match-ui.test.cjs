@@ -255,6 +255,47 @@ test('a simultaneous publication locks both reroll and save until the admin clea
   assert.match(await page.getByRole('alert').innerText(), /פורסמו/);
 });
 
+test('late signup keeps the published sides, refreshes a mixed read and confirms the assigned team', async () => {
+  await page.evaluate(() => {
+    window.published = size => ({
+      ...game, teams:['קבוצה א׳','קבוצה ב׳','קבוצה ג׳'].map((name,i) => ({
+        name, opens_match:i!==1, players:players.slice(6*i,Math.min(6*(i+1),size))
+          .map(p=>({id:p.id,name:p.full_name}))
+      }))
+    });
+    window.pendingRead = () => renderCard({
+      roster:players.slice(0,18), game:published(17), me:players[17],
+      onRefreshGame:()=>actions.push('refresh')
+    });
+    pendingRead();
+    pendingRead();
+  });
+  assert.deepEqual(await page.evaluate(()=>actions),['refresh']);
+  assert.equal(await page.locator('.yfm-published').count(),0);
+  assert.doesNotMatch(await page.locator('article').innerText(),/חלוקה מחדש/);
+  assert.doesNotMatch(await page.locator('.yfm-answer').innerText(),/קבוצה/);
+  await page.evaluate(() => renderCard({roster:players.slice(0,18),game:published(18),me:players[17]}));
+  assert.match(await page.locator('.yfm-answer').innerText(),/קבוצה ג׳/);
+  assert.deepEqual(await page.evaluate(()=>publicLineup.map(t=>[t.players.length,!!t.opens_match])),[[6,true],[6,false],[6,true]]);
+  assert.ok(await page.evaluate(()=>publicLineup[2].players.some(p=>p.id==='p18')));
+  await fits();
+  await page.evaluate(() => renderCard({roster:players.slice(0,19),game:published(18),me:players[18]}));
+  assert.match(await page.locator('.yfm-answer').innerText(),/המתנה/);
+  assert.doesNotMatch(await page.locator('.yfm-answer').innerText(),/קבוצה/);
+});
+
+test('manager sees where new registrations go for partial and full published rosters', async () => {
+  for (const n of [17,18]){
+    await page.evaluate(n=>renderCard({pane:'roster',isAdmin:true,
+      game:{...game,teams:LeagueBalance.split(players.slice(0,n))},
+      roster:players.slice(0,n),freePlayers:players.slice(n)}),n);
+    await page.getByRole('combobox',{name:/להוספה/}).selectOption('p20');
+    const text=await page.locator('.yfm-admin-content').innerText();
+    assert.match(text,n===17?/אוטומטית לקבוצה עם הכי מעט שחקנים/:/הסגל מלא.*לספסל/);
+    await fits();
+  }
+});
+
 test('admin add and remove keep the player ID and player object contracts, including the bench', async () => {
   await page.evaluate(() => renderCard({
     roster: players.slice(0, 18), waitlist: players.slice(18, 19), freePlayers: players.slice(19),

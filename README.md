@@ -64,7 +64,9 @@ The automatic draw keeps both team sizes and the counts of players strictly olde
 
 Players provide their full name, WhatsApp number, age in years and preferred foot. Returning players complete any missing fields once. A reported age increments on the anniversary of the report. For older records with only a birth year, the organizer sees an estimate based on the calendar year. Public lineups and team announcements omit ages, foot preferences and individual ratings. The roster on each pitch is sorted by name. The manager toolbar keeps the poll or saved teams available for sharing and shows rating completion across the active roster and bench.
 
-Once each team can have at least one player, the manager can preview and share a draft before saving and locking a lineup. The draft is marked as subject to change. Registration stays open after sharing or saving. When the active roster changes, the database clears the saved lineup.
+Once each team can have at least one player, the manager can preview and share a draft before saving and locking a lineup. The draft is marked as subject to change. Registration stays open after sharing or saving.
+
+When an extra starter joins a published lineup, the database adds the player to the smallest team and keeps the existing assignments and opening pair. Ties follow the published team order. The same rule applies when the manager adds players. Multiple arrivals are processed in registration order up to the match capacity. Further players go to the bench without changing the draw. A starter leaving or being replaced still moves the old draw to history for review. Apply `20270101231000_lineup_late_signup.sql` before publishing the updated match screen.
 
 Under ניהול המשחק, open עריכת חלוקה to swap two players on different teams. ביטול החלפה reverses the last swap. Closing discards the draft. שמירת השינויים publishes the changes without drawing new teams or changing the opener, registration or bench order.
 

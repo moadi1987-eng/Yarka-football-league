@@ -2905,7 +2905,7 @@ const gameCard=x=>__h(managing&&selectedGame?MatchManager:GameCard,{
    showToast(accepted?'אישרת הגעה למשחק ✓':'ויתרת על המקום במשחק');
    return loadPublic();
  },
- onJoin:joinGame,onLeave:leaveGame,onDecline:declineGame,meDeclined:declines.includes(x.game.id),
+ onJoin:joinGame,onLeave:leaveGame,onDecline:declineGame,onRefreshGame:loadPublic,meDeclined:declines.includes(x.game.id),
  declinedCount:adminDeclines.filter(d=>d.game_id===x.game.id).length,
  onRate:showRating,onSplit:openLineup,lineupDb:managing?supabase:null,
  onClearTeams:g=>confirm('להסיר את החלוקה שפורסמה? אפשר יהיה לשחזר אותה כל עוד הסגל ומספר הקבוצות תואמים. להחלפה בין שחקנים אפשר לבחור בעריכת חלוקה.')
